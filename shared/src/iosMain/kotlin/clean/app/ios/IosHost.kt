@@ -229,9 +229,13 @@ object IosHost {
 
     fun supportedOrientations(): UIInterfaceOrientationMask = if (landscapeOn) UIInterfaceOrientationMaskLandscape else UIInterfaceOrientationMaskPortrait
 
+    /** On an iPad, the rule that keeps the app to a phone's width (`MainViewController`); null on an iPhone. */
+    var widthCap: platform.UIKit.NSLayoutConstraint? = null
+
     fun setLandscape(on: Boolean) {
         landscapeOn = on
         onMain {
+            widthCap?.active = !on
             val top = topViewController()
             // Turning the screen from code is iOS 16's; on an older iPhone the chart stays upright until the phone is turned.
             if (top == null || !top.respondsToSelector(NSSelectorFromString("setNeedsUpdateOfSupportedInterfaceOrientations"))) return@onMain
