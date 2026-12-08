@@ -2,6 +2,7 @@ package clean.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 /** Round 47 (2026-12-04): spoken set names, short PR words, the small line's smallest span, the rest warning and time left. All data invented. */
@@ -20,7 +21,7 @@ class Round47Test {
     }
 
     @Test fun everyPrKindHasAShortWordNoLongerThanItsLabel() {
-        for (k in PrKind.entries) assert(k.short.length <= k.label.length) { k }
+        for (k in PrKind.entries) assertTrue(k.short.length <= k.label.length, k.name)
         assertEquals("Wt", PrKind.WEIGHT.short)
         assertEquals("Vol", PrKind.VOLUME_MATCHED.short)
         assertEquals("1RM", PrKind.ONE_RM.short)
