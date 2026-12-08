@@ -2,6 +2,7 @@
 
 package clean.app.ios
 
+import platform.Foundation.NSSelectorFromString
 import clean.app.RestTone
 import clean.app.currentMillis
 import clean.app.data.CleanDb
@@ -92,7 +93,8 @@ class IosNotifications(private val host: IosHost) {
             setTitle(title)
             if (body != null) setBody(body)
             if (category != null) setCategoryIdentifier(category)
-            if (quiet) setInterruptionLevel(UNNotificationInterruptionLevel.UNNotificationInterruptionLevelPassive)
+            // The quiet level is iOS 15's.
+            if (quiet && respondsToSelector(NSSelectorFromString("setInterruptionLevel:"))) setInterruptionLevel(UNNotificationInterruptionLevel.UNNotificationInterruptionLevelPassive)
             setUserInfo(info)
         }
 

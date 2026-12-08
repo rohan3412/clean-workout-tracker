@@ -1,5 +1,6 @@
 package clean.app
 
+import kotlin.coroutines.cancellation.CancellationException
 import clean.app.platform.LocalPlatform
 
 import clean.core.time.*
@@ -100,6 +101,9 @@ import androidx.compose.ui.unit.dp
 import clean.app.data.MeasurementImport
 import clean.app.data.WorkoutImport
 import clean.core.ImportFile
+import clean.core.NamePair
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.layout.heightIn
 import clean.core.ImportSource
 import clean.core.buildWorkouts
 import clean.core.exportFitNotes
@@ -158,8 +162,6 @@ fun SettingsScreen(model: AppModel) {
     }
 
     // Backup (Backup.kt); restoring one is in [rememberHistoryIn].
-    var withAnimations by remember { mutableStateOf(true) }
-    var backupChoice by remember { mutableStateOf(false) }
     var backingUp by remember { mutableStateOf(false) }
     var wipe by remember { mutableStateOf<BackupContents?>(null) }
     // Switching Health Connect off asks, once, whether what Clean already sent stays there.
@@ -169,7 +171,7 @@ fun SettingsScreen(model: AppModel) {
             backingUp = true
             model.message = "Backing up ${plural(model.allWorkouts.value.size, "workout")} and everything else…"
             try {
-                platform.writeBackup(uri, withAnimations)
+                platform.writeBackup(uri)
                 model.message = "Backup saved"
             } catch (e: Exception) {
                 model.message = e.message ?: "The backup could not be saved"
@@ -177,8 +179,7 @@ fun SettingsScreen(model: AppModel) {
             backingUp = false
         }
     }
-    // The switch for the animations is only worth a question when there are any.
-    fun startBackup() { if (platform.animationsBytes() > 0) backupChoice = true else saveBackup("Clean backup ${LocalDate.now()}.zip") }
+    fun startBackup() { saveBackup("Clean backup ${LocalDate.now()}.zip") }
     // Import and restore are the flows of Data, shared with the welcome questionnaire.
     val history = rememberHistoryIn(model)
     LaunchedEffect(model.importNow) {
@@ -223,21 +224,6 @@ fun SettingsScreen(model: AppModel) {
     // And when the first day of a workout reminder is chosen; refused, the days are kept but nothing can be shown.
     val askReminder = platform.rememberNotificationPermissionRequest { granted ->
         if (!granted) model.message = "Notifications are not allowed, so the reminders cannot be shown"
-    }
-    var animations by remember { mutableStateOf(platform.animationCount()) }
-    var importing by remember { mutableStateOf(false) }
-    val pickAnimations = platform.rememberFilePicker { uri ->
-        if (uri != null) scope.launch {
-            importing = true
-            val kept = runCatching { platform.importAnimations(uri, ExerciseInfos.media(platform)) }.getOrDefault(-1)
-            importing = false
-            animations = platform.animationCount()
-            model.message = when (kept) {
-                -1 -> "That file could not be read as a zip"
-                0 -> "No animations were found in that zip"
-                else -> "$kept animations imported"
-            }
-        }
     }
 
     // Round 37: a main page of nine rows, each with what it is set to now; each opens one short page, with jump chips when it has three groups or more.
@@ -349,7 +335,7 @@ fun SettingsScreen(model: AppModel) {
         LazyColumn(Modifier.fillMaxSize().then(if (page == null) Modifier.pulled(pull) else Modifier), listState) {
             if (page == null && query.isNotBlank()) {
                 val found = searchSettings(query).filter { platform.hasHealth || it.key != "s-health" }
-                if (found.isEmpty()) item(key = "none") { Text("No setting matches “${query.trim()}”.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (found.isEmpty()) item(key = "none") { Text("Nothing matches “${query.trim()}”", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 else item(key = "found") {
                     SettingsGroup(null) {
                         for (place in found) {
@@ -430,16 +416,6 @@ fun SettingsScreen(model: AppModel) {
                         val steps = model.flag("health.steps", false)
                         SettingsSwitch("Show today's steps on Home", steps, { on -> if (on) askSteps() else model.setOption("health.steps", "off") }, summary = "Read from Health Connect; nothing is shown when there are none.")
                     }
-                }
-            }
-            "s-animations" -> section("s-animations") {
-                SettingsGroup(
-                    "Exercise animations", Modifier.settleNext(),
-                    footer = "The steps on an exercise's Info tab can have a moving picture above them. The pictures are © Gym visual and are not part of Clean: for your own use, download the zip of github.com/hasaneyldrm/exercises-dataset (Code, Download ZIP, about 130 MB) in a browser and pick it here. Only the pictures are copied in; the app still never goes online.",
-                ) {
-                    SettingsRow("On this phone", value = if (animations == 0) "none" else "$animations")
-                    ActionRow(if (importing) "Importing…" else "Import animations from a zip", { pickAnimations() }, enabled = !importing)
-                    if (animations > 0) ActionRow("Remove the animations", { platform.clearAnimations(); animations = 0 }, danger = true)
                 }
             }
             "s-templates" -> section("s-templates") {
@@ -535,6 +511,15 @@ fun SettingsScreen(model: AppModel) {
                     ChoiceRow(null) { Choice(listOf("Smallest", "Small", "Medium", "Large", "Largest"), textSize, { it }) { model.setOption("textSize", it) } }
                 }
             }
+            "ap-figure" -> section("ap-figure") {
+                val chosen = model.figureChoice()
+                SettingsGroup(
+                    "Body figure", Modifier.settleNext(),
+                    footer = "The body on the muscle map and wherever a body is drawn. It is kept for this profile; until you pick one the male figure shows.",
+                ) {
+                    ChoiceRow(null) { Segmented(listOf("male", "female"), chosen ?: "male", { it.replaceFirstChar { c -> c.uppercase() } }) { model.setFigure(it) } }
+                }
+            }
             "ap-cbsafe" -> section("ap-cbsafe") {
                 SettingsGroup("Colours", Modifier.settleNext(), footer = "Blue and orange in place of green and red for PRs, fatigue, strength and BMI.") {
                     Toggle(model, "theme.cbsafe", "Colour-blind safe colours", default = false)
@@ -590,6 +575,14 @@ fun SettingsScreen(model: AppModel) {
                             grouped = true, summary = "After the first side of a left and right exercise, before the other",
                         )
                         SettingsRow("Rest by set type", summary = "Warm-up, failure and drop sets, and after a hard set", onClick = { restKinds = true }, chevron = true)
+                        Toggle(model, "rest.warn", "Warn 10 s before the end", "One short buzz, so you are at the bar when the rest is up. Rests under 20 s have none.") { on ->
+                            model.setOption("rest.warn", if (on) "on" else "off")
+                            if (on) model.platform.pulse(250)
+                        }
+                        Toggle(model, "rest.warn.tick", "Soft tick with the warning", default = false, enabled = model.flag("rest.warn")) { on ->
+                            model.setOption("rest.warn.tick", if (on) "on" else "off")
+                            if (on) model.platform.softTick()
+                        }
                     }
                     SettingsGroup(
                         "Rest in the background",
@@ -633,8 +626,17 @@ fun SettingsScreen(model: AppModel) {
                             },
                         )
                     }
-                    SettingsGroup("Finishing", footer = "A soft chime when a workout is finished.") {
+                    SettingsGroup("Finishing", footer = "A short sound when a workout is finished. A tap on a row picks it and plays it.") {
                         Toggle(model, "finish.chime", "Finish chime", default = false)
+                        val finish = FinishTone.of(model.options.collectAsState().value["finish.tone"])
+                        for (tone in FinishTone.entries) SettingsRow(
+                            tone.label, Modifier.selectable(tone == finish, role = Role.RadioButton) { model.setOption("finish.tone", tone.key); platform.finishSound(tone) },
+                            titleWeight = if (tone == finish) FontWeight.SemiBold else null,
+                            trailing = {
+                                if (tone == finish) Icon(CleanIcons.Check, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                IconButton({ platform.finishSound(tone) }) { Icon(CleanIcons.Play, "Play ${tone.label}") }
+                            },
+                        )
                     }
                 }
             }
@@ -709,6 +711,7 @@ fun SettingsScreen(model: AppModel) {
                 val stored by model.options.collectAsState()
                 SettingsGroup("In a workout", Modifier.settleNext()) {
                     Toggle(model, "workout.hint", "Suggest what to try", "Under an exercise's name: last time's best set and the set that would beat your best. Not shown where a progression is set.")
+                    Toggle(model, "workout.prs", "Show PRs during a workout", "A ticked set that beats a best gets its badges, the gold row and, for a new 1RM, a chime. Off, records wait for Finish.")
                     Toggle(model, "reward.celebrate", "Celebrate on finishing", "A target reached, a new badge or a shield earned shows at the top of the summary, with a chime and two taps. Silent with animations off.")
                     Toggle(model, "workout.summary", "Summary when a workout is finished", "Duration, volume, PRs and muscles, next to the last time you did the same routine.")
                     Toggle(model, "workout.rpe", "RPE on the number pad", "A key for how hard a set felt, 6 to 10. It is saved in the export's RPE column.")
@@ -741,6 +744,14 @@ fun SettingsScreen(model: AppModel) {
                     val unit = profile?.unit ?: "kg"
                     SettingsRow("Bar and plates", summary = "Your own bar and plates, for the plate calculator in a barbell set's menu", onClick = { plateUnit = unit }, chevron = true)
                     plateUnit?.let { PlateKitDialog(model, it) { plateUnit = null } }
+                    // Round 56: the gyms, the main one, and the gym of past workouts set many at once.
+                    var gymsOpen by remember { mutableStateOf(false) }
+                    val mainGym by model.mainGym.collectAsState()
+                    // Round 57: gyms can be switched off; what was set is kept for when they are switched on again.
+                    val gymsOn = model.flag(GYMS_KEY)
+                    Toggle(model, GYMS_KEY, "Track gyms", "Where each workout was, to compare lifts gym by gym. Off hides every gym; what you set is kept.")
+                    if (gymsOn) SettingsRow("Gyms", summary = "Your main gym, and where past workouts were", value = mainGym ?: "None", onClick = { gymsOpen = true }, chevron = true)
+                    if (gymsOpen && gymsOn) GymSettingsSheet(model) { gymsOpen = false }
                 }
             }
             // About and help
@@ -749,16 +760,18 @@ fun SettingsScreen(model: AppModel) {
                     // Just the address, to read or copy; the app has no internet access and opens nothing.
                     SelectionContainer { NoteRow(SOURCE_URL, color = MaterialTheme.colorScheme.primary) }
                 }
+                // Donations only (docs/distribution.md): no paid tier, no nagging. Shown as text like the source address.
+                SettingsGroup("Support Clean", footer = "Clean is free, with no ads and no paid tier. If it helps you, you can chip in.") {
+                    SelectionContainer { NoteRow(SPONSOR_URL, color = MaterialTheme.colorScheme.primary) }
+                }
             }
             "s-changes" -> section("s-changes") {
                 // Every version; the pop-up after an update shows only the newest.
                 val releases = remember { readChanges(platform) }
-                // Round 24: the latest is shown; the rest on request.
-                var allChanges by remember { mutableStateOf(false) }
+                // Only the running version is shown, never the earlier ones (Rohan, 2026-11-30).
                 if (releases.isNotEmpty()) SettingsGroup("What's new") {
                     ActionRow("Open the What's new page", { model.showWhatsNew() })
-                    for (r in if (allChanges) releases else releases.take(1)) ChoiceRow(null) { ChangeList(listOf(r)) }
-                    if (releases.size > 1) ActionRow(if (allChanges) "Show only the latest" else "Show all", { allChanges = !allChanges })
+                    for (r in releases.take(1)) ChoiceRow(null) { ChangeList(listOf(r)) }
                 }
             }
             "s-credits" -> section("s-credits") {
@@ -772,8 +785,19 @@ fun SettingsScreen(model: AppModel) {
                     NoteRow("The blur behind bars and sheets is done by Haze by Chris Banes (github.com/chrisbanes/haze), used under the Apache License 2.0 (apache.org/licenses/LICENSE-2.0).", quiet = true)
                 }
             }
+            "s-speed" -> section("s-speed") {
+                // Round 49: the app opens a few pages on its own and notes the phone's own frame times; the lines stay on the phone.
+                SettingsGroup("Speed check", Modifier.settleNext(), footer = "Opens the running workout, your most logged exercise and muscle, this week, Personal bests, Year in review, Trends and Progress on its own, and flings through the Library and History, three times each, then shows how long the frames took and how much of that was the app's own work, each beside the same step's number from the check before. It takes a little over a minute. The last five checks are kept on the phone and nothing leaves it; copy the lines if you want to send them.") {
+                    if (platform.canWatchFrames) ActionRow(if (model.speedChecking) "Checking…" else "Run the speed check", { model.checkSpeed() }, enabled = !model.speedChecking)
+                    else NoteRow("This phone does not report its frame times to apps yet.", quiet = true)
+                    // Round 51: the last run's lines again, against the run before it; the last five runs are kept on the phone.
+                    val runs = speedRuns(model.options.collectAsState().value[SPEED_RUNS])
+                    if (runs.isNotEmpty() && !model.speedChecking) ActionRow("Show the last check's lines", { model.speedReport = againstLast(runs, 0) })
+                }
+            }
             "s-tips" -> section("s-tips") {
                 SettingsGroup("Tips", Modifier.settleNext()) {
+                    ActionRow("Take the tour", { model.startTour() })
                     for (tip in TIPS) NoteRow(tip)
                 }
             }
@@ -796,6 +820,16 @@ fun SettingsScreen(model: AppModel) {
             confirmButton = { TextButton(onClick = { credits = false; datasetCredits = false }) { Text("Close") } },
         )
     }
+    model.speedReport?.let { report ->
+        // The check's lines, to read or copy; nothing is sent anywhere.
+        CleanDialog(
+            onDismissRequest = { model.speedReport = null },
+            title = { Text("Speed check") },
+            text = { SelectionContainer { Text(report, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) } },
+            confirmButton = { TextButton(onClick = { platform.copyToClipboard("Speed check", report); model.speedReport = null }) { Text("Copy") } },
+            dismissButton = { TextButton(onClick = { model.speedReport = null }) { Text("Close") } },
+        )
+    }
     wheel?.let { target ->
         val initial = STICKY_COLORS[stickyColor] ?: parseColor(stickyColor) ?: STICKY_COLORS.values.first()
         ColorPickerDialog(initial, onPick = { model.setOption(target, it.hex()) }) { wheel = null }
@@ -807,14 +841,14 @@ fun SettingsScreen(model: AppModel) {
             title = { Text("Rest by set type") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    // A kind of set can have a rest of its own; "Same" follows the default, and a warm-up left alone rests half of it.
+                    // A kind of set can have a rest of its own; "Same" follows the default, and a warm-up left alone has no rest (a stored 0 means the same).
                     for ((key, label) in listOf("rest.warmup" to "After a warm-up set", "rest.failure" to "After a set to failure", "rest.drop" to "After a drop set")) {
-                        val own = stored[key]?.toIntOrNull() ?: -1
+                        val own = (stored[key]?.toIntOrNull() ?: -1).let { if (key == "rest.warmup" && it == 0) -1 else it }
                         RestChoice(
-                            label, own, if (key == "rest.warmup") listOf(-1, 0, 15, 30, 60, 90, 120, 180, 300) else listOf(-1, 0, 30, 60, 90, 120, 180, 300),
+                            label, own, if (key == "rest.warmup") listOf(-1, 15, 30, 60, 90, 120, 180, 300) else listOf(-1, 0, 30, 60, 90, 120, 180, 300),
                             { model.setOption(key, if (it < 0) null else it.toString()) },
-                            value = if (own >= 0) restLabel(own) else if (key == "rest.warmup") "Half · ${restLabel(restDefault / 2)}" else "Same · ${restLabel(restDefault)}",
-                            unset = if (key == "rest.warmup") "Half" else "Same",
+                            value = if (own >= 0) restLabel(own) else if (key == "rest.warmup") "None" else "Same · ${restLabel(restDefault)}",
+                            unset = if (key == "rest.warmup") "None" else "Same",
                         )
                     }
                     val hard = stored["rest.hard"]?.toIntOrNull() ?: 0
@@ -832,21 +866,6 @@ fun SettingsScreen(model: AppModel) {
             val name = "${kind.file}${LocalDate.now()}"
             if (kind == ExportKind.JSON) saveJson("$name.json") else saveCsv("$name.csv")
         }
-    }
-    if (backupChoice) {
-        val megabytes = remember { (platform.animationsBytes() + 999_999) / 1_000_000 }
-        CleanDialog(
-            onDismissRequest = { backupChoice = false },
-            title = { Text("Back up everything") },
-            text = {
-                Row(Modifier.toggleable(withAnimations, role = Role.Switch, onValueChange = { withAnimations = it }).minTouch(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Include exercise animations ($megabytes MB)", Modifier.weight(1f))
-                    Switch(withAnimations, null)
-                }
-            },
-            confirmButton = { TextButton(onClick = { backupChoice = false; saveBackup("Clean backup ${LocalDate.now()}.zip") }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { backupChoice = false }) { Text("Cancel") } },
-        )
     }
     if (healthOffAsk) CleanDialog(
         onDismissRequest = { healthOffAsk = false },
@@ -900,6 +919,8 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
     val scope = rememberCoroutineScope()
     val profile by model.profile.collectAsState()
     var workoutImport by remember { mutableStateOf<WorkoutImport?>(null) }
+    // A file with names close to ones this profile or the library has: the review (I-049) comes before the summary.
+    var review by remember { mutableStateOf<Pair<WorkoutImport, List<NamePair>>?>(null) }
     var measurementImport by remember { mutableStateOf<MeasurementImport?>(null) }
     // A picked backup is inspected and held until the user confirms that it replaces everything.
     var restore by remember { mutableStateOf<PendingRestore?>(null) }
@@ -916,6 +937,11 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                 model.message = e.message ?: "That did not work"
             }
         }
+    }
+    /** Shows [import]'s summary, or first the review of its similar names when it has any. */
+    suspend fun offer(id: Long, import: WorkoutImport) {
+        val pairs = model.repo.similarNamesIn(id, import)
+        if (pairs.isEmpty()) workoutImport = import else review = import to pairs
     }
     suspend fun offerRestore(file: String) {
         try {
@@ -934,25 +960,48 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             }
         }
     }
+    // An import that fails keeps what happened on screen, step by step: on an iPhone one was reported to do nothing at all.
+    var failed by remember { mutableStateOf<List<String>?>(null) }
     val pickImport = platform.rememberFilePicker { uri ->
-        if (uri != null) task { id ->
-            // A Clean backup is a zip too, and goes to the restore instead.
-            model.message = "Reading the file…"
-            val picked = platform.stageFile(uri)
-            if (withContext(ioDispatcher) { platform.isBackup(picked) }) offerRestore(picked)
-            else {
-                val bytes = platform.takeStaged(picked)
-                model.message = "Reading ${thousands(maxOf(1, bytes.size / 1024).toLong())} KB…"
-                // Strong's measurements zip is the one thing here that is not a workout file.
-                val measurements = withContext(Dispatchers.Default) { runCatching { model.repo.previewMeasurements(id, bytes) }.getOrNull() }?.takeIf { it.files.isNotEmpty() }
-                if (measurements != null) measurementImport = measurements
+        val id = profile?.id
+        if (uri == null) model.message = "No file was chosen"
+        else if (id == null) failed = listOf("A file was chosen, but there is no profile to import into.")
+        else scope.launch {
+            val steps = mutableListOf("A file was chosen.")
+            try {
+                // A Clean backup is a zip too, and goes to the restore instead.
+                model.message = "Reading the file…"
+                val picked = platform.stageFile(uri)
+                steps += "It was copied into the app."
+                if (withContext(ioDispatcher) { platform.isBackup(picked) }) offerRestore(picked)
                 else {
-                    val file = withContext(Dispatchers.Default) { readImportFile(bytes) }
-                    if (file.source != ImportSource.STRONG && withContext(Dispatchers.Default) { needsUnit(file.text) }) awaitingUnit = file
-                    else workoutImport = model.repo.previewImport(id, file, profile?.unit == "lb")
+                    val bytes = platform.takeStaged(picked)
+                    steps += "It holds ${thousands(bytes.size.toLong())} bytes."
+                    model.message = "Reading ${thousands(maxOf(1, bytes.size / 1024).toLong())} KB…"
+                    // Strong's measurements zip is the one thing here that is not a workout file.
+                    val measurements = withContext(Dispatchers.Default) { runCatching { model.repo.previewMeasurements(id, bytes) }.getOrNull() }?.takeIf { it.files.isNotEmpty() }
+                    if (measurements != null) measurementImport = measurements
+                    else {
+                        val file = withContext(Dispatchers.Default) { readImportFile(bytes) }
+                        steps += "It was read as a workout file."
+                        if (file.source != ImportSource.STRONG && withContext(Dispatchers.Default) { needsUnit(file.text) }) awaitingUnit = file
+                        else offer(id, model.repo.previewImport(id, file, profile?.unit == "lb"))
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failed = steps + (e.message ?: e.toString())
             }
         }
+    }
+    failed?.let { steps ->
+        CleanDialog(
+            onDismissRequest = { failed = null },
+            title = { Text("The import did not work") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(Space.s)) { for (step in steps) Text(step) } },
+            confirmButton = { TextButton(onClick = { failed = null }) { Text("Close") } },
+        )
     }
     awaitingUnit?.let { file ->
         // Tapping outside cancels; the two buttons are the answers.
@@ -960,8 +1009,16 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             onDismissRequest = { awaitingUnit = null },
             title = { Text("Which unit are the weights in?") },
             text = { Text("This file does not say whether its weights are kilograms or pounds.") },
-            confirmButton = { TextButton(onClick = { awaitingUnit = null; task { workoutImport = model.repo.previewImport(it, file, false) } }) { Text("kg") } },
-            dismissButton = { TextButton(onClick = { awaitingUnit = null; task { workoutImport = model.repo.previewImport(it, file, true) } }) { Text("lb") } },
+            confirmButton = { TextButton(onClick = { awaitingUnit = null; task { offer(it, model.repo.previewImport(it, file, false)) } }) { Text("kg") } },
+            dismissButton = { TextButton(onClick = { awaitingUnit = null; task { offer(it, model.repo.previewImport(it, file, true)) } }) { Text("lb") } },
+        )
+    }
+    review?.let { (import, pairs) ->
+        NameReviewDialog(
+            pairs,
+            onContinue = { names -> review = null; task { workoutImport = model.repo.renameIncoming(it, import, names) } },
+            onSkip = { review = null; workoutImport = import },
+            onCancel = { review = null },
         )
     }
     workoutImport?.let { import ->
@@ -973,7 +1030,7 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                 if (import.newExercises > 0) "${import.newExercises} exercises new to this profile" else null,
                 if (import.weights.isNotEmpty()) "${import.weights.size} weigh-ins to add" else null,
                 "${import.alreadyThere} workouts already here, left as they are",
-            ) + import.skipped.map { (why, n) -> "$n left out: $why" },
+            ) + import.skipped.map { (why, n) -> "$n left out: $why" } + listOfNotNull(impossibleLine(import.impossible)),
             canImport = import.rows.isNotEmpty() || import.weights.isNotEmpty(),
             onConfirm = {
                 task {
@@ -1018,7 +1075,6 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                     Text("Profiles: ${found.profiles.joinToString(", ").ifEmpty { "none" }}")
                     Text("Workouts: ${found.workouts}" + if (found.first != null) ", ${prettyDay(found.first)} to ${prettyDay(found.last!!)}" else "")
                     Text("Weigh-ins: ${found.weighIns}, templates: ${found.templates}")
-                    if (r.found.animations) Text("With exercise animations")
                     Text("This replaces everything on this phone now (profiles: ${r.now.profiles.size}, workouts: ${r.now.workouts}, with their templates, options and imported files). It cannot be undone.")
                     SlideToConfirm("Slide to replace everything", "Restore this backup and replace everything", {
                         restore = null
@@ -1031,6 +1087,7 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                             } finally {
                                 platform.discardStaged(r.file)
                             }
+                            platform.restoreCheck = true
                             platform.restartApp()
                         }
                     }, Modifier.fillMaxWidth())
@@ -1122,6 +1179,20 @@ private fun ThemeSwatch(name: String, selected: Boolean, dark: Boolean, onHold: 
     }
 }
 
+private val MONTH_NAMES = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+/**
+ * The import preview's line for workouts dated on a day their month does not have (Round 54), or null when there are none:
+ * up to three named as written ("31 April 2025"), the rest counted. They are kept as written and shown on the month's last day.
+ */
+fun impossibleLine(dates: List<String>): String? {
+    if (dates.isEmpty()) return null
+    val named = dates.take(3).joinToString(", ") { d -> "${d.substring(8, 10).trimStart('0')} ${MONTH_NAMES[d.substring(5, 7).toInt() - 1]} ${d.take(4)}" }
+    val more = if (dates.size > 3) " and ${dates.size - 3} more" else ""
+    val what = if (dates.size == 1) "1 workout is dated on a day its month does not have" else "${dates.size} workouts are dated on days their month does not have"
+    return "$what ($named$more): kept as written, shown on the month's last day"
+}
+
 @Composable
 private fun ImportDialog(title: String, lines: List<String>, canImport: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     CleanDialog(
@@ -1130,6 +1201,36 @@ private fun ImportDialog(title: String, lines: List<String>, canImport: Boolean,
         text = { Column(verticalArrangement = Arrangement.spacedBy(Space.s)) { for (line in lines) Text(line) } },
         confirmButton = { TextButton(enabled = canImport, onClick = { onConfirm(); onDismiss() }) { Text("Import") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/**
+ * The review of similar names (I-049): one list for every name in the file that looks like an exercise already here, each a switch for logging its sets under the
+ * name already here. Everything starts off, so the file's own spelling stays unless the user says otherwise; "Skip" leaves them all as they are.
+ */
+@Composable
+private fun NameReviewDialog(pairs: List<NamePair>, onContinue: (Map<String, String>) -> Unit, onSkip: () -> Unit, onCancel: () -> Unit) {
+    val use = remember { mutableStateMapOf<String, Boolean>() }
+    CleanDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (pairs.size == 1) "One name looks familiar" else "${pairs.size} names look familiar") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Text("Switch one on to log its sets under the name you already have. Left off, the name stays as the file has it.")
+                Column(Modifier.testTag("name review").heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    for (pair in pairs) SettingsSwitch(
+                        pair.incoming, use[pair.incoming] == true, { use[pair.incoming] = it },
+                        Modifier.testTag("review ${pair.incoming}"), summary = "${pair.why.words} ${pair.suggested}",
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    TextButton(onClick = { for (p in pairs) use[p.incoming] = true }, modifier = Modifier.testTag("review all")) { Text("All on") }
+                    TextButton(onClick = { for (p in pairs) use[p.incoming] = false }) { Text("All off") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onContinue(pairs.filter { use[it.incoming] == true }.associate { it.incoming to it.suggested }) }, modifier = Modifier.testTag("review continue")) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onSkip, modifier = Modifier.testTag("review skip")) { Text("Skip") } },
     )
 }
 
@@ -1161,6 +1262,9 @@ private val THEME_NAMES = mapOf("dark" to "Dark", "light" to "Light", "phone" to
 
 /** The public repository; shown as text (to read or copy) under Settings, About and help. */
 const val SOURCE_URL = "https://github.com/rohan3412/clean-workout-tracker"
+
+/** Where donations go (GitHub Sponsors); shown as text, like [SOURCE_URL]. */
+const val SPONSOR_URL = "https://github.com/sponsors/rohan3412"
 
 private val TIPS = listOf(
     "Tap a set's Previous to copy last time's weight and reps into it.",

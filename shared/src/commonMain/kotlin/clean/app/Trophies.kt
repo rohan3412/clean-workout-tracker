@@ -69,10 +69,9 @@ fun TrophiesScreen(model: AppModel) {
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Trophies", model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             val c = loaded
-            if (c == null) {
-                item { PageSection("") { Text("Working it out…", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                return@LazyColumn
-            }
+            // Round 53: until the model's streaks are there (a moment after start-up; they are worked out off the main thread whenever the
+            // workouts or the target change, so there is nothing to start at the touch), the page shows its bar alone, as Year in review does.
+            if (c == null) return@LazyColumn
             val streak = c.streak
             val thisWeek = c.now
             val program = standing
@@ -161,7 +160,7 @@ fun TrophiesScreen(model: AppModel) {
                         Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                             for (row in mondays.chunked(CELLS / 2)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                                    for (monday in row) WeekCell(byMonday[monday], prettyDay(monday), Modifier.weight(1f).then(spots.mark(monday)), now = monday == weekStart(today)) { model.open(Screen.Week(monday.toString())) }
+                                    for (monday in row) WeekCell(byMonday[monday], prettyDay(monday), Modifier.weight(1f).then(spots.mark(monday)).onPressStart { model.warm(Screen.Week(monday.toString())) }, now = monday == weekStart(today)) { model.open(Screen.Week(monday.toString())) }
                                 }
                             }
                         }

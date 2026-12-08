@@ -69,12 +69,52 @@ fun volumeOf(workout: Workout, loadOf: LoadOf = LOGGED_LOAD): Double =
  * the best there was, which is worth a mention of its own. [WEIGHT] is the most reps at a weight
  * lifted before, which the user calls just "weight"; there is no kind for the heaviest weight as such.
  * [DURATION] is the longest hold. The order is the order of the badges on screen.
+ * Round 55: a [first] kind is an exercise's (a variation's) first session, which trivially sets every record; once the lifter is
+ * seasoned ([seasonedFrom]) it is quiet grey like a match, so gold is kept for a record beaten. Like a match it is not counted as a record.
  */
-enum class PrKind(val label: String, val matched: Boolean = false) {
-    ONE_RM("1RM"), WEIGHT("Weight"), VOLUME("Set vol."), REPS("Reps"),
-    ONE_RM_MATCHED("1RM", true), WEIGHT_MATCHED("Weight", true), VOLUME_MATCHED("Set vol.", true), REPS_MATCHED("Reps", true),
-    DURATION("Duration"), DURATION_MATCHED("Duration", true),
+enum class PrKind(val label: String, val matched: Boolean = false, val short: String = label, val first: Boolean = false) {
+    ONE_RM("1RM"), WEIGHT("Weight", short = "Wt"), VOLUME("Set vol.", short = "Vol"), REPS("Reps"),
+    ONE_RM_MATCHED("1RM", true), WEIGHT_MATCHED("Weight", true, "Wt"), VOLUME_MATCHED("Set vol.", true, "Vol"), REPS_MATCHED("Reps", true),
+    DURATION("Duration", short = "Time"), DURATION_MATCHED("Duration", true, "Time"),
+    ONE_RM_FIRST("1RM", true, first = true), VOLUME_FIRST("Set vol.", true, "Vol", true), REPS_FIRST("Reps", true, first = true),
+    DURATION_FIRST("Duration", true, "Time", true),
 }
+
+/** Round 55: the grey twin a first session's kind takes once the lifter is seasoned; null for a kind that has none (matched ones, "weight"). */
+val PrKind.firstTwin: PrKind? get() = when (this) {
+    PrKind.ONE_RM -> PrKind.ONE_RM_FIRST
+    PrKind.VOLUME -> PrKind.VOLUME_FIRST
+    PrKind.REPS -> PrKind.REPS_FIRST
+    PrKind.DURATION -> PrKind.DURATION_FIRST
+    else -> null
+}
+
+/** Round 55: a first session's kinds as a seasoned lifter sees them: grey. */
+fun Set<PrKind>.asFirstSession(): Set<PrKind> = if (isEmpty()) this else mapTo(LinkedHashSet()) { it.firstTwin ?: it }
+
+/** Round 55 (the user's pick): seasoned means at least this many workouts before, and ... */
+const val SEASONED_WORKOUTS = 12
+/** ... at least this many days since the first workout. Both, so neither a burst of workouts nor an idle install counts. */
+const val SEASONED_DAYS = 28
+
+/** Whether a workout on [date] with [workoutsBefore] workouts before it, the first on [firstDate], is a seasoned lifter's. */
+fun isSeasoned(workoutsBefore: Int, firstDate: String?, date: String): Boolean =
+    parseStrongDate(date)?.date?.let { isSeasonedOn(workoutsBefore, firstDate, it) } ?: false
+
+/** [isSeasoned] for a workout on [day], the one being logged today. */
+fun isSeasonedOn(workoutsBefore: Int, firstDate: String?, day: LocalDate): Boolean {
+    if (workoutsBefore < SEASONED_WORKOUTS || firstDate == null) return false
+    val first = parseStrongDate(firstDate)?.date ?: return false
+    return day.toEpochDays() - first.toEpochDays() >= SEASONED_DAYS
+}
+
+/** The date of the first of [workouts] (oldest first) from which the lifter is seasoned ([isSeasoned]); null while none is. */
+fun seasonedFrom(workouts: List<Workout>): String? {
+    val first = workouts.firstOrNull()?.date ?: return null
+    for (i in SEASONED_WORKOUTS until workouts.size) if (isSeasoned(i, first, workouts[i].date)) return workouts[i].date
+    return null
+}
+// [short]: the word a set's badge takes when the full words would not fit on one line beside the others (Round 47, the user's pick: "separate chips, short when tight").
 
 /** A set as the PR rule reads it: a hold has [seconds] and no [reps]. */
 data class PrSet(val type: SetType, val weight: Double?, val reps: Int?, val seconds: Double?, val rpe: Double? = null)
@@ -119,7 +159,7 @@ class PrBests {
  *   over a match, then the heaviest weight; an equal heaviest weight is judged by its reps at that weight,
  * - "duration": the longest hold, a set with seconds and no reps (and, at a weight held before, "weight" too).
  * An exercise's first ever workout earns all but "weight". Equalling the best gives the matched kind
- * instead. Warm-ups and drop sets set none, and cardio has no holds. With [commit] the workout is
+ * instead. Warm-ups set none (drop sets do, since Round 55), and cardio has no holds. With [commit] the workout is
  * folded into [before] afterwards; without it [before] is left as it was.
  */
 fun judgePrs(before: PrBests, sets: List<PrSet>, loadType: LoadType, bodyweight: Double?, rule: OneRm, commit: Boolean = true): List<Set<PrKind>> {
@@ -136,7 +176,8 @@ fun judgePrs(before: PrBests, sets: List<PrSet>, loadType: LoadType, bodyweight:
     var topAt = -1
     val assisted = loadType == LoadType.ASSISTED
     for ((index, set) in sets.withIndex()) {
-        if (set.type == SetType.WARMUP || set.type == SetType.DROP) continue
+        // Round 55, the user's word: drop sets count for every PR; only warm-ups never do.
+        if (set.type == SetType.WARMUP) continue
         val lifted = set.weight?.takeIf { it > 0 && loadType != LoadType.CARDIO && ((set.reps ?: 0) >= 1 || (set.seconds ?: 0.0) > 0) }
         if (lifted != null) {
             if (lifted > now.heaviest) { now.heaviest = lifted; if (!assisted) topAt = index }
@@ -312,17 +353,62 @@ fun prsOf(
 ): Map<String, List<Set<PrKind>>> {
     val best = HashMap<String, SidedBests>()
     val result = HashMap<String, List<Set<PrKind>>>()
-    for (w in workouts) {
+    val firstDate = workouts.firstOrNull()?.date
+    for ((number, w) in workouts.withIndex()) {
         val sets = w.blocks.flatMap { b -> b.sets.mapIndexed { i, set -> Triple(b.exercise, set, b.setSides[i]) } }
         val prs = MutableList(sets.size) { emptySet<PrKind>() }
+        val seasoned = isSeasoned(number, firstDate, w.date)
         for ((exercise, indexed) in sets.withIndex().groupBy { it.value.first }) {
             val type = loadTypeOf(exercise)
             val bodyweight = if (type == LoadType.BODYWEIGHT || type == LoadType.ASSISTED) bodyweightAt(w.date) else null
+            val firstSession = exercise !in best
             val kinds = best.getOrPut(exercise) { SidedBests() }
                 .judge(indexed.map { it.value.second.prSet() }, indexed.map { it.value.third }, type, bodyweight, rule)
-            for ((i, entry) in indexed.withIndex()) prs[entry.index] = kinds[i]
+            for ((i, entry) in indexed.withIndex()) prs[entry.index] = if (firstSession && seasoned) kinds[i].asFirstSession() else kinds[i]
         }
         result[w.date] = prs
+    }
+    return result
+}
+
+/**
+ * [prsOf] of [workouts] from the result [before] had for [beforeWorkouts] under the same rule, load types and weigh-ins (Round 49). An exercise's
+ * records depend on that exercise's sets alone, so only the exercises of the workouts that changed (as they were and as they are) are judged
+ * again, through the whole history; every other set keeps its kinds. A workout counts as unchanged when it is the same object as before
+ * ([WorkoutBuilder] keeps them). The result always equals `prsOf(workouts, ...)`; when two workouts share a start, it is that.
+ */
+fun prsAfterChange(
+    before: Map<String, List<Set<PrKind>>>,
+    beforeWorkouts: List<Workout>,
+    workouts: List<Workout>,
+    rule: OneRm,
+    loadTypeOf: (String) -> LoadType = { LoadType.NORMAL },
+    bodyweightAt: (String) -> Double? = { null },
+): Map<String, List<Set<PrKind>>> {
+    fun full() = prsOf(workouts, rule, loadTypeOf, bodyweightAt)
+    // Round 55: a workout put in or taken out before the lifter became seasoned moves that point, which changes other exercises' kinds too.
+    if (seasonedFrom(beforeWorkouts) != seasonedFrom(workouts)) return full()
+    val old = HashMap<String, Workout>(beforeWorkouts.size * 2)
+    for (w in beforeWorkouts) if (old.put(w.date, w) != null) return full()
+    val now = HashMap<String, Workout>(workouts.size * 2)
+    for (w in workouts) if (now.put(w.date, w) != null) return full()
+    val affected = HashSet<String>()
+    for (w in workouts) if (old[w.date] !== w) { w.blocks.forEach { affected += it.exercise }; old[w.date]?.blocks?.forEach { affected += it.exercise } }
+    for (w in beforeWorkouts) if (now[w.date] !== w) w.blocks.forEach { affected += it.exercise }
+    if (affected.isEmpty()) return before
+    // The affected exercises judged on their own, through every workout in order.
+    val judged = prsOf(workouts.map { w -> w.copy(blocks = w.blocks.filter { it.exercise in affected }) }, rule, loadTypeOf, bodyweightAt)
+    val result = HashMap<String, List<Set<PrKind>>>(workouts.size * 2)
+    for (w in workouts) {
+        val own = judged[w.date].orEmpty()
+        val kept = before[w.date]
+        if (old[w.date] !== w) { result[w.date] = own; continue }
+        if (kept == null || kept.size != w.blocks.sumOf { it.sets.size }) return full()
+        var at = 0
+        var mine = 0
+        val merged = ArrayList<Set<PrKind>>(kept.size)
+        for (b in w.blocks) for (i in b.sets.indices) { merged += if (b.exercise in affected) own[mine++] else kept[at]; at++ }
+        result[w.date] = merged
     }
     return result
 }
@@ -340,6 +426,17 @@ fun recordCount(workout: Workout, kindsPerSet: List<Set<PrKind>>): Double {
     var total = 0.0
     for (b in workout.blocks) for (set in b.sets) total += b.weightOf(set) * (kindsPerSet.getOrNull(at++)?.records() ?: 0)
     return total
+}
+
+/**
+ * Round 56: the exercises (a variation is one) whose first session [workout] was and whose PRs there turned grey because the lifter is seasoned
+ * ([asFirstSession]), in workout order, each once. [kindsPerSet] as for [recordCount]. Empty for a beginner, whose first PRs stay gold.
+ */
+fun firstTimes(workout: Workout, kindsPerSet: List<Set<PrKind>>): List<String> {
+    val names = LinkedHashSet<String>()
+    var at = 0
+    for (b in workout.blocks) for (set in b.sets) if (kindsPerSet.getOrNull(at++)?.any { it.first } == true) names += b.exercise
+    return names.toList()
 }
 
 /** How many PRs each workout set, by its date, counted by [recordCount]. */

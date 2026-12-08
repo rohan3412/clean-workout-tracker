@@ -1,5 +1,17 @@
 package clean.app
 
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import clean.app.platform.LocalPlatform
 
 import clean.core.time.*
@@ -104,7 +116,8 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
     val search = rememberSearchOpener().also { it.pinned = true; it.open = true }
     val query = search.query
     var picking by remember { mutableStateOf(false) }
-    val folders = remember(templates) { templates.map { it.folder }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() } }
+    var proposing by remember { mutableStateOf(false) }
+    val folders = remember(templates){ templates.map { it.folder }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() } }
     // The program decides first, else the Up next rule (see [upNextTemplate]).
     val upNextId = remember(plan, templates, workouts, splitOn, skipped) {
         plan?.candidates?.firstOrNull { it.day.templateId !in skipped }?.day?.templateId?.takeIf { id -> templates.any { it.id == id } }
@@ -156,7 +169,7 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
             }
         }
         if (menu) Sheet({ menu = false }, "Templates") {
-            SheetRow("Make from past workouts", CleanIcons.History) { menu = false; model.templatesFromHistory() }
+            SheetRow("Make from past workouts", CleanIcons.History) { menu = false; proposing = true }
             SheetRow("Import templates", CleanIcons.Down) { menu = false; open() }
             SheetRow("Export templates", CleanIcons.Up) { menu = false; save("clean_templates_${LocalDate.now()}.json") }
         }
@@ -174,15 +187,18 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
                     Column(Modifier.padding(horizontal = Space.xl, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                         SectionTitle("No templates yet")
                         Text("A template is a workout you repeat: its exercises and sets, ready to fill in.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Starter packs (the user's pick, 2026-11-30): ordinary templates to rename or delete.
+                        SectionTitle("Start from a pack", Modifier.padding(top = Space.m))
+                        for (pack in clean.core.STARTER_PACKS) StartCard(pack.name, pack.blurb, CleanIcons.Add, Modifier.fillMaxWidth().testTag("pack ${pack.key}")) { model.addStarterPack(pack) }
                         if (workouts.isNotEmpty()) {
-                            Text("Strong's export does not carry your templates, but your history does: Clean can make one per workout name, from the latest workout of that name.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            QuietButton("Make from past workouts", { model.templatesFromHistory() })
+                            Text("Strong's export does not carry your templates, but your history does: pick the workout names you want, and each template takes the exercises of the latest workout of that name.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            QuietButton("Make from past workouts", { proposing = true })
                         }
                     }
                 }
             }
             val shown = templates.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
-            if (templates.isNotEmpty() && shown.isEmpty()) item { Text("No template is called “${query.trim()}”.", Modifier.padding(horizontal = Space.xl, vertical = Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (templates.isNotEmpty() && shown.isEmpty()) item { Text("Nothing matches “${query.trim()}”", Modifier.padding(horizontal = Space.xl, vertical = Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // Each folder under its name; with the Current split switch on, that folder comes first. Without folders there is one list.
             val grouped = shown.sortedByDescending { lastDone[it.name] ?: "" }.groupBy { it.folder }
                 .sortedMergedBy(compareBy<String> { it.isEmpty() }.thenBy { !(splitOn && it.equals(CURRENT_SPLIT, ignoreCase = true)) }.thenBy { it.lowercase() })
@@ -194,6 +210,7 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
     }
 
     incoming?.let { list -> ImportTemplates(model, list, workouts) { incoming = null } }
+    if (proposing) ProposeTemplates(model) { proposing = false }
     if (picking) ExercisePicker(
         model, workouts, onPick = {}, onDismiss = { picking = false }, onPickMany = { names -> picking = false; model.startWithExercises(names) },
         title = "Pick exercises", multiOnly = true, confirm = "Start",
@@ -285,16 +302,40 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
             }) { Text("Save") }
         }
     }) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+        // Holding an exercise's name and dragging moves it, as on the workout page.
+        val list = rememberLazyListState()
+        val cards = rememberCardDrag(list, blocks.size, { 0f }) { i, by -> blocks = blocks.toMutableList().also { it.add(i + by, it.removeAt(i)) } }
+        val density = LocalDensity.current
+        val room = remember(density) {
+            object : PaddingValues {
+                override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 0.dp
+                override fun calculateRightPadding(layoutDirection: LayoutDirection) = 0.dp
+                override fun calculateTopPadding() = with(density) { cards.roomTop().toDp() }
+                override fun calculateBottomPadding() = with(density) { cards.roomBottom().toDp() }
+            }
+        }
+        // An exercise can be in a template twice, so a row is known by its name and which of that name it is.
+        val keys = blocks.mapIndexed { i, b -> "${b.exercise}#${blocks.take(i).count { it.exercise == b.exercise }}" }
+        val motion = LocalMotion.current
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list, contentPadding = room) {
             item { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(Space.l)) }
-            itemsIndexed(blocks) { index, block ->
+            itemsIndexed(blocks, key = { i, _ -> keys[i] }) { index, block ->
+                val at by rememberUpdatedState(index)
                 fun change(sets: List<SetType>?) {
                     // The planned values stay with the sets that stay.
-                    blocks = blocks.toMutableList().also { if (sets == null) it.removeAt(index) else it[index] = block.copy(sets = sets, targets = block.targets.take(sets.size)) }
+                    blocks = blocks.toMutableList().also { if (sets == null) it.removeAt(at) else it[at] = it[at].copy(sets = sets, targets = it[at].targets.take(sets.size)) }
                 }
+                val held = cards.held() == index
+                val place = if (held) Modifier.zIndex(1f).graphicsLayer { translationY = cards.offset() }.background(MaterialTheme.colorScheme.surfaceVariant)
+                else if (motion) Modifier.animateItem(placementSpec = Motion.part()) else Modifier
+                Box(place) {
                 SwipeToRemove(onRemove = { change(null) }) {
                 Row(Modifier.fillMaxWidth().padding(start = Space.l), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { touch -> cards.start(at, touch.y) }, onDragEnd = { cards.end() }, onDragCancel = { cards.end() },
+                        ) { change, amount -> change.consume(); cards.drag(amount.y) }
+                    }) {
                         Text(block.exercise)
                         Text(block.sets.joinToString(" ") { it.letter.ifEmpty { "•" } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -302,6 +343,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
                     Text(plural(block.sets.size, "set"))
                     TextButton(onClick = { change(block.sets + SetType.NORMAL) }) { Text("+") }
                     IconButton(onClick = { change(null) }) { Icon(CleanIcons.Close, "Remove exercise", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
                 }
                 }
             }
@@ -441,4 +483,39 @@ private fun StartCard(title: String, line: String, icon: androidx.compose.ui.gra
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Which templates to make from the history: nothing is ticked to begin with, newest first. */
+@Composable
+private fun ProposeTemplates(model: AppModel, onDismiss: () -> Unit) {
+    val proposals = remember { model.proposedTemplates() }
+    val chosen = remember { mutableStateMapOf<String, Boolean>() }
+    val count = proposals.count { chosen[it.latest.name] == true }
+    CleanDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Make templates") },
+        text = {
+            if (proposals.isEmpty()) Text("Every workout name already has a template.")
+            else LazyColumn(Modifier.testTag("template proposals")) {
+                items(proposals, key = { it.latest.name }) { p ->
+                    val name = p.latest.name
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(chosen[name] == true, role = Role.Checkbox) { chosen[name] = it }.padding(vertical = Space.s),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+                    ) {
+                        Checkbox(chosen[name] == true, null)
+                        Column(Modifier.weight(1f)) {
+                            Text(name, fontWeight = FontWeight.Bold)
+                            Text("${prettyDay(p.latest.date)} · done ${p.times}×", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(p.latest.blocks.joinToString(", ") { it.exercise }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { model.makeTemplates(proposals.filter { chosen[it.latest.name] == true }.map { it.latest }); onDismiss() }, enabled = count > 0) { Text(if (count > 0) "Make $count" else "Make") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

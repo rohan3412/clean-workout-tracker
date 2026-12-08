@@ -334,7 +334,7 @@ class Round39Test {
         launch(); val (photos, moments) = seed()
         val id = model.activeId.value!!
         val out = ByteArrayOutputStream()
-        Backup.write(context, out, withAnimations = false)
+        Backup.write(context, out)
         val opened = BackupFormat.open(out.toByteArray())
         val inside = opened.files.associate { it.first to it.second }
         for (p in photos) assertTrue("photos/$id/${p.name}", inside["photos/$id/${p.name}"]!!.contentEquals(p.readBytes()))

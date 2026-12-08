@@ -1,0 +1,20 @@
+Clean is a workout tracker that lives on your phone and nothing else. It has no account, no ads, no analytics and never asks for the internet permission.
+
+<b>Your log, your file</b>
+It reads and writes the Strong CSV export byte for byte: import your history, and export it again unchanged. Weights stay exactly as you logged them.
+
+<b>What it does</b>
+• Records per exercise variation: heaviest weight, estimated 1RM, set volume, and more, marked on the set that earned them
+• A workout screen that shows last time's numbers beside each set, with a rest timer, supersets, left and right sides and a plate calculator
+• Templates, programs and a weekly target with a streak
+• A body figure coloured by how much each muscle was trained: balance, fatigue and strength
+• Charts for every exercise, a calendar of trained days, and statistics you can tap into
+• Measurements and progress photos, with profiles for more than one person
+• Automatic backups to a folder you choose
+• Dark and Light looks, eight themes, text size and motion settings
+• Optional: writes workouts, weight and body fat to Health Connect, and reads today's steps, only when you switch it on
+
+<b>Private by design</b>
+Everything is stored in the app's private storage. Data leaves the phone only when you export, share or back it up yourself.
+
+Free and open source (MIT). Source and issues: https://github.com/rohan3412/clean-workout-tracker

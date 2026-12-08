@@ -25,6 +25,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import clean.app.android.*
 import clean.app.data.CleanDb
@@ -33,7 +34,10 @@ import clean.app.data.Repo
 import clean.app.data.RowEntity
 import clean.app.data.open
 import clean.app.ui.theme.Deficiency
-import clean.app.ui.theme.PR_COLOURS
+import clean.app.ui.theme.THEMES
+import clean.app.ui.theme.prFill
+import clean.app.ui.theme.prInk
+import clean.app.ui.theme.prNavy
 import clean.app.ui.theme.colorScheme
 import clean.app.ui.theme.colourDistance
 import clean.app.ui.theme.contrastRatio
@@ -227,64 +231,35 @@ class Round28Test {
     // ---- 3. The PR colour ----
 
     private fun looks() = buildList {
-        for (accent in PR_COLOURS.keys) for (theme in listOf("dark", "light")) for (black in listOf(false, true)) for (safe in listOf(false, true)) {
+        for (accent in THEMES.keys) for (theme in listOf("dark", "light")) for (black in listOf(false, true)) for (safe in listOf(false, true)) {
             if (black && theme == "light") continue
             add(resolveLook(theme, pureBlack = black, accent = accent, colourBlindSafe = safe))
         }
     }
     private fun name(l: clean.app.ui.theme.Look) = "${l.themeName}/${if (l.dark) "dark" else "light"}/black=${l.pureBlack}/safe=${l.colourBlindSafe}"
 
-    @Test fun everyThemeHasItsOwnPrColourClearOfItsAccentAndMeaningColours() {
+    // Round 42 (I-151): a PR has no colour of its own in a theme any more; every theme shows the one navy-and-gold plaque.
+    @Test fun thePlaqueIsReadableInEveryLookAndNeverTheAccentsFill() {
         for (l in looks()) {
-            val pr = l.prColour
-            val accent = l.orange
-            val a = accent.toOklch(); val p = pr.toOklch()
-            if (a.c > 0.03f) assertTrue("${name(l)}: PR ${p.h} is ${hueGap(p.h, a.h)} degrees from the accent ${a.h}", hueGap(p.h, a.h) >= 60f)
-            else assertTrue("${name(l)}: a neutral accent, the PR colour is chromatic (${p.c})", p.c >= 0.09f)
-            // Round 34: the proposal's worst is Saffron in Light, 11.82 (was 12 with the old golds).
-            assertTrue("${name(l)}: PR $pr is ${colourDistance(pr, accent)} from the accent", colourDistance(pr, accent) >= 11.8f)
-            val m = l.meaning()
-            for ((word, c) in listOf("done" to m.done, "ready" to m.ready, "failure" to m.failure, "fatigued" to m.fatigued, "danger" to m.danger)) {
-                // The colour-blind-safe set is Okabe-Ito, not the proposal's: a vermillion beside an olive or a mauve gold is 5.8 at the least (Saffron Light); the PR mark also carries a star and words.
-                assertTrue("${name(l)}: PR $pr is ${colourDistance(pr, c)} from $word", colourDistance(pr, c) >= if (l.colourBlindSafe) 5.5f else 10f)
-            }
-            // The chip: 3 : 1 against the page and card, its text 4.5 : 1 on its own tint.
-            for (behind in listOf(l.page, l.card, l.tile)) assertTrue("${name(l)}: PR on $behind ${contrastRatio(pr, behind)}", contrastRatio(pr, behind) >= 3f)
-            val chip = over(pr, prTint(l.dark), l.card)
-            assertTrue("${name(l)}: text on the chip ${contrastRatio(pr, chip)}", contrastRatio(pr, chip) >= 4.5f)
+            val fill = l.prFill; val ink = l.prInk
+            // What is written on the plaque: 4.5 : 1 or better.
+            assertTrue("${name(l)}: plaque text ${contrastRatio(ink, fill)}", contrastRatio(ink, fill) >= 4.5f)
+            // The mark that stands on a page or a card (a star, a count, a dot): 3 : 1 against the page, the card and the tile.
+            for (behind in listOf(l.page, l.card, l.tile)) assertTrue("${name(l)}: PR mark on $behind ${contrastRatio(l.prColour, behind)}", contrastRatio(l.prColour, behind) >= 3f)
+            // The pill itself stands out from the card it sits on (Saffron Dark's navy pill on its near-black card is the exception: its gold text carries it, and the user rejected an outline).
+            if (!(l.dark && l.prNavy)) assertTrue("${name(l)}: plaque against the card ${contrastRatio(fill, l.card)}", contrastRatio(fill, l.card) >= 1.3f)
         }
     }
 
-    @Test fun thePrColourIsToldApartFromTheAccentAndGoodAndBadWithColourBlindness() {
-        for (l in looks()) {
-            if (l.pureBlack) continue
-            val m = l.meaning()
-            for (d in listOf(Deficiency.DEUTERANOPIA, Deficiency.PROTANOPIA, Deficiency.TRITANOPIA)) {
-                val pr = l.prColour.seenWith(d)
-                // Apart from the accent always; from the good and bad colours on a dark page (on a light one the reds and the gold are one dark yellow-brown to a dichromat: the marks also carry a star and words).
-                val against = listOf("accent" to l.orange) + if (l.dark) listOf("done" to m.done, "failure" to m.failure) else emptyList()
-                for ((word, c) in against) {
-                    // Round 34: the proposal's Light PR is told apart from the accent for most themes but not three red-green cases (measured 2.46, 4.82 and 1.59; the proposal
-                    // checked series against the accent, not the PR mark): Crimson and Saffron under deuteranopia, Green under protanopia. The PR mark carries a star and words.
-                    val weak = !l.dark && word == "accent" && ((l.themeName == "Crimson" && d == Deficiency.DEUTERANOPIA) || (l.themeName == "Saffron" && d == Deficiency.DEUTERANOPIA) || (l.themeName == "Green" && d == Deficiency.PROTANOPIA))
-                    assertTrue("${name(l)} $d: PR and $word are ${colourDistance(pr, c.seenWith(d))} apart", colourDistance(pr, c.seenWith(d)) >= if (weak) 1.5f else 5f)
-                }
-            }
-        }
-    }
-
-    @Test fun twelveThemesAndNoneTakesTheAccent() {
-        assertEquals(12, PR_COLOURS.size)
-        for (name in PR_COLOURS.keys) for (dark in listOf(true, false)) {
+    @Test fun eightThemesShareOnePlaqueGoldOnDarkNavyOnLightAndNavyOnSaffronDark() {
+        assertEquals(8, THEMES.size)
+        for (name in THEMES.keys) for (dark in listOf(true, false)) {
             val l = resolveLook(if (dark) "dark" else "light", accent = name)
-            assertTrue("$name: the PR colour is not the accent", l.prColour != l.orange)
+            val navy = !dark || name == "Saffron"
+            assertEquals("$name dark=$dark: the pill is navy exactly in Light and in Saffron Dark", navy, l.prNavy)
+            assertEquals("$name dark=$dark: gold text on navy, navy text on gold", if (navy) 0xFFFFD147L else 0xFF151B36L, l.prInk.toArgb().toLong() and 0xFFFFFFFFL)
+            assertEquals("$name dark=$dark: the fill", if (navy) 0xFF151B36L else 0xFFFFC83DL, l.prFill.toArgb().toLong() and 0xFFFFFFFFL)
         }
-        // Round 34 (the proposal's rule): a gold unless the accent is within 60 degrees of gold; then the nearest hue that clears the accent, the good and the bad:
-        // lemon for Ember, mint for Saffron, apricot for Green (Dark).
-        assertTrue(resolveLook("dark", accent = "Ember").prColour.toOklch().h in 105f..130f)
-        assertTrue(resolveLook("dark", accent = "Saffron").prColour.toOklch().h in 135f..160f)
-        assertTrue(resolveLook("dark", accent = "Green").prColour.toOklch().h in 60f..85f)
-        for (n in listOf("Graphite", "Slate", "Crimson", "Teal", "Lagoon", "Cobalt", "Iris", "Orchid", "Rose")) assertTrue(n, resolveLook("dark", accent = n).prColour.toOklch().h in 80f..110f)
     }
 
     // ---- 4. The search that closes with the keyboard ----
@@ -445,7 +420,7 @@ class Round28Test {
     // ---- 10. The current set ----
 
     @Test fun theCurrentSetIsAnAccentTintWithABarAndANumberInTheAccent() {
-        for (dark in listOf(true, false)) for (name in PR_COLOURS.keys) {
+        for (dark in listOf(true, false)) for (name in THEMES.keys) {
             val l = resolveLook(if (dark) "dark" else "light", accent = name)
             val scheme = l.colorScheme()
             val skin = l.workoutSkin(scheme, l.meaning())
@@ -537,6 +512,6 @@ class Round28Test {
         go { model.cancelWorkout() }; settle(300)
         look("light"); tour("graphite-light")
         go { model.cancelWorkout() }; settle(300)
-        for (accent in PR_COLOURS.keys) for (dark in listOf(true, false)) tourTheme(accent, dark)
+        for (accent in THEMES.keys) for (dark in listOf(true, false)) tourTheme(accent, dark)
     }
 }

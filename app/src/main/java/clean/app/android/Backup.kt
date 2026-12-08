@@ -33,11 +33,12 @@ object Backup {
     const val MANIFEST = "clean-backup.json"
     private const val DB = "clean.db"
     private const val FILES = "files/"
+    private const val ASIDE = "before-restore"
     private const val FORMAT = "clean-backup"
     private const val VERSION = 1
 
     /** The folders of `filesDir` a backup carries (an imported font, a `font-…` file, was carried until 1.1.0 and is ignored now). */
-    private val FOLDERS = listOf("animations", "photos", "moments", "places", "avatars")
+    private val FOLDERS = listOf("photos", "moments", "places", "avatars")
 
     /** Raised with a sentence fit to show the user. */
     class Refused(message: String) : Exception(message)
@@ -58,14 +59,27 @@ object Backup {
     // --- Backing up ---
 
     /** The files a backup carries, by the name they have inside the zip. */
-    private fun carried(context: Context, withAnimations: Boolean): List<Pair<String, File>> {
+    private fun carried(context: Context): List<Pair<String, File>> {
         val root = context.filesDir
-        val inFolders = FOLDERS.filter { withAnimations || it != "animations" }.flatMap { File(root, it).walkTopDown().filter { f -> f.isFile }.toList() }
+        val inFolders = FOLDERS.flatMap { File(root, it).walkTopDown().filter { f -> f.isFile }.toList() }
         return inFolders.map { FILES + it.relativeTo(root).invariantSeparatorsPath to it }
     }
 
-    /** The size of the imported animations, which are most of a big backup. */
-    fun animationsBytes(context: Context): Long = File(context.filesDir, "animations").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    /** Null when SQLite finds the database sound (`PRAGMA integrity_check` answers one row, "ok"), else the first problem it reports. */
+    fun integrityProblem(query: (String) -> Cursor): String? =
+        query("PRAGMA integrity_check").use { c ->
+            val first = if (c.moveToFirst()) c.getString(0) else null
+            if (first == "ok") null else first ?: "no answer"
+        }
+
+    /**
+     * Refuses to back up a database that fails its own check: a damaged file kept as the newest backup would also push a good older one out
+     * of the five kept. Call it before anything is written or truncated. Blocking.
+     */
+    fun requireSound(context: Context) {
+        if (integrityProblem { CleanDb.open(context).openHelper.readableDatabase.query(it) } != null)
+            throw Refused("The database failed its integrity check, so no backup was made. Older backups are untouched")
+    }
 
     /**
      * A consistent copy of the live database in the cache, taken with `VACUUM INTO` through the open database (Android 11 and later, SQLite
@@ -86,7 +100,7 @@ object Backup {
     }
 
     /** Writes the backup zip to [out]. Blocking: call it off the main thread. */
-    fun write(context: Context, out: OutputStream, withAnimations: Boolean, now: LocalDateTime = LocalDateTime.now()) {
+    fun write(context: Context, out: OutputStream, now: LocalDateTime = LocalDateTime.now()) {
         val snap = snapshot(context)
         try {
             val dbFile = snap ?: run {
@@ -102,7 +116,7 @@ object Backup {
                 zip.putNextEntry(ZipEntry(DB))
                 dbFile.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
-                for ((name, file) in carried(context, withAnimations)) {
+                for ((name, file) in carried(context)) {
                     zip.putNextEntry(ZipEntry(name))
                     file.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
@@ -178,8 +192,7 @@ object Backup {
         try {
             extract(zip, entry, temp)
             val contents = read(temp)
-            val names = zip.entries().asSequence().map { it.name }.toList()
-            BackupInspected(manifest, contents, names.any { it.startsWith(FILES + "animations/") && !it.endsWith("/") })
+            BackupInspected(manifest, contents)
         } finally {
             deleteDb(temp)
         }
@@ -190,8 +203,8 @@ object Backup {
     /**
      * Replaces the phone's database and files with the backup's. It is all extracted into the cache and checked first, so a
      * zip that fails halfway leaves the phone as it was. The database is closed here; the app has to be [restart]ed afterwards.
-     * Only the database and the files Clean keeps (animations, photos, moments, places, avatars) are taken, and only from inside
-     * `files/`: any other entry, or a path that climbs out, is ignored. A backup without animations leaves the phone's alone.
+     * Only the database and the files Clean keeps (photos, moments, places, avatars) are taken, and only from inside
+     * `files/`: any other entry (the exercise animations older backups carried too), or a path that climbs out, is ignored.
      */
     fun apply(context: Context, file: File) {
         val stage = File(context.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
@@ -214,22 +227,35 @@ object Backup {
             }
             CleanDb.close()
             val live = context.getDatabasePath(DB)
+            setAside(context, live)
             deleteDb(live)
             move(stagedDb, live)
             // The photos and places belong to the database being put back, so the phone's own go either way (and a font file left by an older version goes).
             val root = context.filesDir
             root.listFiles { f -> f.name.startsWith("font-") }?.forEach { it.delete() }
-            for (name in FOLDERS) if (name != "animations" || File(stagedFiles, name).exists()) File(root, name).deleteRecursively()
+            for (name in FOLDERS) File(root, name).deleteRecursively()
             for (f in stagedFiles.listFiles().orEmpty()) move(f, File(root, f.name))
         } finally {
             stage.deleteRecursively()
         }
     }
 
-    /** Takes everything the app keeps off the phone: the database, animations, photos, moments, places and the cache. Then [restart]. */
+    /**
+     * Keeps the database a restore is about to replace in `files/before-restore/` (the database and its write-ahead log), so a backup chosen by
+     * mistake can be undone by hand. One copy only: the next restore replaces it. It is not part of a backup and a wipe removes it. If the copy
+     * cannot be made the restore stops here, before anything is deleted.
+     */
+    private fun setAside(context: Context, live: File) {
+        if (!live.exists()) return
+        val dir = File(context.filesDir, ASIDE).apply { deleteRecursively(); mkdirs() }
+        for (suffix in listOf("", "-wal")) File(live.path + suffix).takeIf { it.exists() }?.copyTo(File(dir, DB + suffix))
+    }
+
+    /** Takes everything the app keeps off the phone: the database, photos, moments, places and the cache. Then [restart]. */
     fun wipe(context: Context) {
         CleanDb.close()
         deleteDb(context.getDatabasePath(DB))
+        File(context.filesDir, ASIDE).deleteRecursively()
         val root = context.filesDir
         root.listFiles { f -> f.name.startsWith("font-") }?.forEach { it.delete() }
         for (name in FOLDERS) File(root, name).deleteRecursively()

@@ -24,6 +24,19 @@ fun restEndFeedback(stored: String?, oldSound: String?, oldAlert: String?): Rest
     }
 }
 
+/** Seconds before a rest ends that the warning buzz comes (Round 47, the user's pick; kv `rest.warn`, on unless "off"; kv `rest.warn.tick` adds a soft tick). */
+const val REST_WARN_SECONDS = 10
+
+/**
+ * When a rest of [totalSeconds] ending at [end] (milliseconds) gives its warning: [REST_WARN_SECONDS] before the end, or null when the rest is too
+ * short for a warning to mean anything (under 20 s, where it would come almost as the rest starts) or that moment has passed by [now].
+ */
+fun restWarnAt(end: Long, totalSeconds: Int, now: Long): Long? {
+    if (totalSeconds < 2 * REST_WARN_SECONDS) return null
+    val at = end - REST_WARN_SECONDS * 1000L
+    return at.takeIf { it > now }
+}
+
 /** The rest lengths offered as chips while resting (kv `rest.presets`, seconds joined by commas). */
 val DEFAULT_REST_PRESETS = listOf(60, 90, 120, 180)
 

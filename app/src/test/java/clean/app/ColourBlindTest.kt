@@ -41,10 +41,10 @@ class ColourBlindTest {
         // Round 20: a colour whose hue is far enough from the accent is exactly the set's own; Graphite has no hue and never shifts.
         assertEquals(resolveLook("dark").meaning(), resolveLook("dark", accent = "Graphite").meaning())
         val usual = resolveLook("dark").meaning()
-        val moss = resolveLook("dark", accent = "Green").meaning()
+        val moss = resolveLook("dark", accent = "Chartreuse").meaning()
         assertNotEquals(usual.ready, moss.ready) // Green's own good is a teal, cooler than its accent
         assertEquals(usual.warmup, moss.warmup)
-        assertEquals(usual.fatigued, moss.fatigued)
+        assertEquals(resolveLook("dark", accent = "Chartreuse").bad, moss.fatigued) // fatigued is the theme's own bad
         // Crimson draws what deletes in the text colour (its accent is red).
         assertEquals(resolveLook("dark", accent = "Crimson").text, resolveLook("dark", accent = "Crimson").meaning().danger)
     }

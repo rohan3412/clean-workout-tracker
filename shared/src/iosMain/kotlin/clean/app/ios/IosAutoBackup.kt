@@ -34,7 +34,7 @@ object IosAutoBackup {
             val existing = Fs.list(path)
             // Two backups in the same minute would share a name: the second is not written.
             if (name in existing) return@access name
-            if (!Fs.write(Fs.join(path, name), IosBackup.build(app, false, now))) throw IllegalStateException("The backup file could not be made in that folder")
+            if (!Fs.write(Fs.join(path, name), IosBackup.build(app, now))) throw IllegalStateException("The backup file could not be made in that folder")
             for (old in autoBackupsToDelete(existing.toSet() + name, keep)) Fs.delete(Fs.join(path, old))
             name
         } ?: throw IllegalStateException("The backup folder is not there any more")

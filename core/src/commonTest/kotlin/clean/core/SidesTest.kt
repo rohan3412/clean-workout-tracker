@@ -29,6 +29,7 @@ class SidesTest {
 
     @Test
     fun `removing a pair takes both of its sets`() {
+        fun pairIndices(isSet: List<Boolean>, index: Int) = pairHolding(isSet, index)?.let { listOfNotNull(it.first, it.second) }.orEmpty()
         val items = listOf(true, true, false, true, true, true)
         assertEquals(listOf(0, 1), pairIndices(items, 1))
         assertEquals(listOf(3, 4), pairIndices(items, 3))
@@ -50,14 +51,5 @@ class SidesTest {
         assertTrue(startsSidesRest(hasPartner = true, partnerDone = false))
         assertFalse(startsSidesRest(hasPartner = true, partnerDone = true))
         assertFalse(startsSidesRest(hasPartner = false, partnerDone = false))
-    }
-
-    @Test
-    fun `a template keeps one set kind per pair`() {
-        val types = listOf(SetType.WARMUP, SetType.WARMUP, SetType.NORMAL, SetType.NORMAL, SetType.DROP, SetType.DROP)
-        assertEquals(listOf(SetType.WARMUP, SetType.NORMAL, SetType.DROP), pairTypes(types))
-        // A pair counts when either half was done; an undone pair is left out.
-        assertEquals(listOf(SetType.WARMUP, SetType.DROP), pairTypes(types, listOf(true, false, false, false, false, true)))
-        assertEquals(listOf(SetType.NORMAL), pairTypes(listOf(SetType.NORMAL), listOf(true)))
     }
 }

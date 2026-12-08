@@ -279,10 +279,11 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, textAlign: TextAli
 fun cardFill(): Color = MaterialTheme.colorScheme.surfaceContainer
 
 @Composable
-fun LabelValue(label: String, value: String, spoken: String? = null, valueColor: Color = Color.Unspecified, onClick: (() -> Unit)? = null) {
+fun LabelValue(label: String, value: String, spoken: String? = null, valueColor: Color = Color.Unspecified, onPress: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val lines = LocalRowLines.current
     Row(
-        Modifier.fillMaxWidth().then(if (lines != null) Modifier.rowLine(lines) else Modifier).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        Modifier.fillMaxWidth().then(if (lines != null) Modifier.rowLine(lines) else Modifier)
+            .then(if (onClick != null && onPress != null) Modifier.onPressStart(onPress) else Modifier).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .then(if (lines != null) Modifier.padding(vertical = 6.dp) else Modifier)
             .then(if (spoken != null) Modifier.semantics(mergeDescendants = true) { contentDescription = spoken } else Modifier),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -309,18 +310,6 @@ fun CleanChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> U
 fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         for (option in options) CleanChip(selected = option == selected, onClick = { onSelect(option) }, label = { Text(label(option)) })
-    }
-}
-
-/** [Choice] whose selected chip's words are the page's side of a [MorphText] with the role [morph]: a card's word that travels into the chip when the card opens this page. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun <T> MorphChoice(options: List<T>, selected: T, label: (T) -> String, morph: String, onSelect: (T) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        for (option in options) CleanChip(
-            selected = option == selected, onClick = { onSelect(option) },
-            label = { if (option == selected) MorphText(label(option), morph, onPage = true) else Text(label(option)) },
-        )
     }
 }
 
@@ -434,13 +423,6 @@ fun AppModel.measurementRangeSelector(): RangeSelector {
         }
     }) { days = it.toString() }
     return RangeSelector(days.toLongOrNull() ?: 90L, { days = it.toString() })
-}
-
-/** The days [measurementRange] keeps, read without drawing its buttons: for a card that has no room for them (Home's Body weight; the buttons are on the weight page). */
-@Composable
-fun AppModel.measurementDays(): Long {
-    val days by remembered("measurementRange", "90")
-    return days.toLongOrNull() ?: 90L
 }
 
 /** A colour the user picked from the wheel is stored as `#AARRGGBB`; anything else is a name from one of the lists. */
@@ -559,6 +541,20 @@ fun AppModel.flag(key: String, default: Boolean = true): Boolean {
     val all = options.collectAsState()
     // Only this key's value is watched, so a change to any other option does not redraw the reader.
     return remember(key, default) { derivedStateOf { all.value[key]?.let { it == "on" } ?: default } }.value
+}
+
+/** The body figure of the active profile (kv `figure:<profileId>`, "male" or "female"; null until it has been asked, which draws the male one). */
+@Composable
+fun AppModel.figureChoice(): String? {
+    val all = options.collectAsState()
+    val id = activeId.collectAsState()
+    return remember { derivedStateOf { all.value["figure:${id.value}"] } }.value
+}
+
+/** Sets the active profile's body figure; null forgets the choice, so the intro's question would be asked of a new profile only. */
+fun AppModel.setFigure(choice: String?) {
+    val id = activeId.value ?: return
+    setOption("figure:$id", choice)
 }
 
 /** Whether the photos are shut (Round 31): "Lock photos" is on and the phone's lock has not been passed since the app came to the front. Read in composition. */

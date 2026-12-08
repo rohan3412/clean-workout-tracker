@@ -6,7 +6,6 @@ import clean.core.SetType
 import clean.core.lbToKg
 import clean.core.KG_PER_LB
 import clean.core.time.*
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.datetime.LocalDate
@@ -59,13 +58,16 @@ const val PULL_TO_SEARCH_DP = 72
 
 /**
  * Round 17 (19): while [on], a slow scale and fade pulse (the Finish button once every set is done); it stops the moment [on] turns off, and is
- * never there with animations off. Drawn in a graphics layer: nothing moves in the layout.
+ * never there with animations off. Drawn in a graphics layer: nothing moves in the layout. Round 48: [Motion.FINISH_BREATHS] breaths, then it
+ * rests (it breathed for as long as the page was open, a frame every 16 ms while the phone sat on the bench).
  */
 @androidx.compose.runtime.Composable
 fun Modifier.breathing(on: Boolean): Modifier {
     if (!on || !flourishOn()) return this
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "finish breath")
-    val breath = transition.animateFloat(0f, 1f, Motion.finishBreath(), label = "finish breath")
+    val breath = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        repeat(Motion.FINISH_BREATHS) { breath.animateTo(1f, Motion.finishBreath()); breath.animateTo(0f, Motion.finishBreath()) }
+    }
     return graphicsLayer { val b = breath.value; scaleX = 1f + 0.05f * b; scaleY = 1f + 0.05f * b; alpha = 1f - 0.18f * b }
 }
 

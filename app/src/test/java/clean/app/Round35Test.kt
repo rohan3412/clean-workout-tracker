@@ -160,13 +160,13 @@ class Round35Test {
         return render(b.width, b.height) { Backdrop(spec, look, look.page).draw(this, 1f) }
     }
 
-    @Test fun homeInEmberDarkRunsThePaperUpUnderTheStatusBar() {
+    @Test fun homeInSaffronDarkRunsThePaperUpUnderTheStatusBar() {
         launch()
-        go { model.tab = Tab.Home }; setLook("dark", "Ember"); background(BACKGROUND_THEME); settle(); pause(8)
+        go { model.tab = Tab.Home }; setLook("dark", "Saffron"); background("paper"); settle(); pause(8)
         val b = shot()
-        save(b, "round35-home-ember-dark")
-        val look = resolveLook("dark", accent = "Ember")
-        val ref = reference(b, "Ember", true, "paper")
+        save(b, "round35-home-saffron-dark")
+        val look = resolveLook("dark", accent = "Saffron")
+        val ref = reference(b, "Saffron", true, "paper")
         val band = agreement(b, ref, 0, status)
         val flat = flatShare(b, look.page.toArgb(), 0, status)
         assertTrue("window ${b.width}x${b.height}", b.width == 400 && b.height == 800)
@@ -188,12 +188,12 @@ class Round35Test {
 
     @Test fun settingsRunsThePatternBehindTheStatusBarAndTheBackBar() {
         launch()
-        setLook("dark", "Ember"); background(BACKGROUND_THEME)
+        setLook("dark", "Saffron"); background("paper")
         go { model.stack.clear(); model.settingsPage = null; model.open(Screen.Settings) }; settle(); pause(8)
         val b = shot()
-        save(b, "round35-settings-ember-dark")
-        val look = resolveLook("dark", accent = "Ember")
-        val ref = reference(b, "Ember", true, "paper")
+        save(b, "round35-settings-saffron-dark")
+        val look = resolveLook("dark", accent = "Saffron")
+        val ref = reference(b, "Saffron", true, "paper")
         val bar = status + 64
         assertTrue("the status bar band is the backdrop's (${agreement(b, ref, 0, status)})", agreement(b, ref, 0, status) > .97)
         // The bar holds a title and an icon; behind them the page shows through, not a flat block.

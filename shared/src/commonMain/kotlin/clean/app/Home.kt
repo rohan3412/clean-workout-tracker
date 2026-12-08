@@ -17,14 +17,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.delay
-import kotlin.math.exp
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +71,6 @@ import clean.app.ui.theme.SmallShape
 import clean.core.Workout
 import clean.core.anniversaryLine
 import clean.core.percentChange
-import clean.core.progressOf
 import clean.core.recordCount
 import clean.core.shortNumber
 import clean.core.volumeByDay
@@ -99,17 +102,29 @@ fun HomeTab(model: AppModel) {
     // D11: only the first time Home is up after the app starts, its cards settle in; once the first moments are over, never again in this run.
     LaunchedEffect(Unit) { delay(1500); ColdStart.armed = false }
     // E17: pulling down at the top moves the whole list down together (no scale, nothing overlaps), with rubber-band resistance and one tick at the threshold; release springs it back.
+    // Round 58: the end of the list does the same upward, and a fling that meets either end carries on a little and springs back, in place of the phone's stretch.
     val motion = LocalMotion.current
     val tick = rememberTick()
     val limit = with(LocalDensity.current) { PULL_LIMIT.toPx() }
     val pull = remember { PullDown(limit) }
     val connection = remember(state, motion) { pull.connection(state, motion, tick) }
+    // Round 53: at the top of the list, the first frame draws the date, Up next and Activity; the tiles (each working out its own figures) come in the
+    // next frame. A list coming back scrolled is drawn whole at once, so it is never cut short under its own position. Read in this order so the
+    // list's position is no longer read once the tiles are in.
+    var bodyNow by remember { mutableStateOf(false) }
+    // The tiles' 1RM lines start off the main thread now, so they are mostly there by the time the tiles are drawn.
+    LaunchedEffect(Unit) { model.warmHome(); androidx.compose.runtime.withFrameNanos { }; bodyNow = true }
+    val whole = bodyNow || state.firstVisibleItemIndex != 0 || state.firstVisibleItemScrollOffset != 0
+    if (!whole) TopFirstProbe.homeTiles = 0
     Box(Modifier.fillMaxSize().nestedScroll(connection)) {
-        LazyColumn(Modifier.fillMaxSize().graphicsLayer { translationY = pull.shown }, state) {
+        // No stretch at the ends (`overscrollEffect = null`): the stretch redrew the whole page into a layer of its own on every frame Home's short list met an
+        // end (the phone's trace, round 56); the pull above moves the list instead, which redraws nothing. It moves it by placing it lower (round 58; it was a
+        // layer's offset), as a scroll does, so what follows a card's place on screen (the frosted cards' blur, the shared Activity) follows the pull too.
+        LazyColumn(Modifier.fillMaxSize().offset { IntOffset(0, pull.shown.roundToInt()) }, state, overscrollEffect = null) {
             item {
                 // On the day a year or more on from the first logged workout the weekday line says so (core `anniversaryLine`).
                 val anniversary = remember(workouts, model.today) { anniversaryLine(workouts.firstOrNull()?.let { parseDate(it.date)?.toLocalDate() }, model.today) }
-                HomeHeader(model.today, model.steps, Modifier.coldIn(0), anniversary)
+                HomeHeader(model.today, model.steps, Modifier.coldIn(0), anniversary) { model.open(Screen.Calendar(model.today.toString())) }
             }
             if (workouts.isEmpty()) item {
                 // Nothing to show yet: the two ways to start, in place of cards full of zeros.
@@ -120,21 +135,24 @@ fun HomeTab(model: AppModel) {
                 }
             } else {
                 item(key = "upnext") { Box(Modifier.coldIn(1)) { CompositionLocalProvider(LocalCardKey provides "home:today") { TodayCard(model, templates, workouts) } } }
-                item(key = "activity") { Box(Modifier.coldIn(2)) { ActivityItem(model, Tab.Home, state) } }
-                item(key = "tiles") { HomeTiles(model, workouts.last()) }
+                item(key = "activity") { Box(Modifier.coldIn(2)) { ActivityItem(model, Tab.Home, state, resting = { pull.raw == 0f }) } }
+                if (whole) item(key = "tiles") { HomeTiles(model, workouts.last()) }
             }
             item { BarSpace() }
         }
     }
 }
 
-/** The weekday small and grey over the date large ("Wednesday", "18 November"); on an [anniversary] the weekday line goes on with it ("Friday · 1 year of training today"). */
+/**
+ * The weekday small and grey over the date large ("Wednesday", "18 November"); on an [anniversary] the weekday line goes on with it ("Friday · 1 year of training today").
+ * Round 55: a tap on the date opens the calendar at today ([onDate]), the user's ask.
+ */
 @Composable
-fun HomeHeader(date: LocalDate, steps: Long?, modifier: Modifier = Modifier, anniversary: String? = null) {
+fun HomeHeader(date: LocalDate, steps: Long?, modifier: Modifier = Modifier, anniversary: String? = null, onDate: (() -> Unit)? = null) {
     val weekday = remember(date) { date.dayOfWeek.localName(true) }
     val title = remember(date) { bestDayFormat("dMMMM", date) }
     Row(modifier.fillMaxWidth().padding(start = Space.l, end = Space.l, top = Space.xl, bottom = Space.m), verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).then(if (onDate == null) Modifier else Modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Open the calendar", role = Role.Button, onClick = onDate))) {
             Text(
                 if (anniversary == null) weekday else "$weekday · $anniversary", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -185,31 +203,25 @@ fun liftsByFrequency(workouts: List<Workout>, since: String): List<String> {
     return counts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key }
 }
 
-/** A lift's estimated 1RM (kg) by day, oldest first. */
-private class Lift(val name: String, val points: List<Pair<LocalDate, Double>>)
-
 /**
  * The two most logged lifts of the last twelve weeks that have an estimated 1RM to draw (at least two sessions with one; timed and cardio
- * lifts are passed over).
+ * lifts are passed over); null for the frame or two while Home's start is still working them out off the main thread (`PageWork.kt`).
  */
 @Composable
-private fun homeLifts(model: AppModel): List<Lift> {
+private fun homeLifts(model: AppModel): List<HomeLift>? {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
     val bodyweights by model.bodyweights.collectAsState()
     val rule by model.oneRm.collectAsState()
-    return remember(workouts, settings, bodyweights, rule) {
-        val since = LocalDate.now().minusDays(HOME_LIFT_DAYS.toLong()).toString()
-        liftsByFrequency(workouts, since).asSequence().map { name ->
-            Lift(name, progressOf(model.sessionsIn(workouts, name), rule, model.loadTypeOf(name), bodyweights::at).mapNotNull { p -> p.estimated1Rm?.let { e -> parseDate(p.date)?.toLocalDate()?.let { it to e } } })
-        }.filter { it.points.size >= 2 }.take(2).toList()
-    }
+    var made by remember { mutableStateOf(model.homeLiftsNow(workouts, settings, bodyweights, rule)) }
+    LaunchedEffect(workouts, settings, bodyweights, rule) { made = model.homeLiftsLater(workouts, settings, bodyweights, rule) }
+    return made?.lifts
 }
 
-/** Two tiles to a row, each as tall as the other; a lone last one keeps its half. */
+/** Two tiles to a row, each as tall as the other; a lone last one keeps its half. They come in together once the 1RM lines are worked out. */
 @Composable
 private fun HomeTiles(model: AppModel, last: Workout) {
-    val lifts = homeLifts(model)
+    val lifts = homeLifts(model) ?: return
     val tiles = mutableListOf<@Composable (Modifier) -> Unit>()
     tiles += { WeightTile(model, it) }
     tiles += { ThisWeekTile(model, it) }
@@ -317,7 +329,7 @@ private fun ThisWeekTile(model: AppModel, modifier: Modifier) {
 
 /** The estimated 1RM of a lift as a number, how far it moved over 8 weeks and its small chart; the tile opens that lift's charts. With no lift to show, one quiet line. */
 @Composable
-private fun OneRmTile(model: AppModel, lift: Lift?, rank: Int, modifier: Modifier) {
+private fun OneRmTile(model: AppModel, lift: HomeLift?, rank: Int, modifier: Modifier) {
     if (lift == null) {
         Tile("1RM", modifier) { TileLine("Log 2 sessions of a lift") }
         return
@@ -331,11 +343,13 @@ private fun OneRmTile(model: AppModel, lift: Lift?, rank: Int, modifier: Modifie
     val base = old ?: points.first()
     val change = current.second - base.second
     val moved = showEstimate(change, unit)
-    Tile(lift.name, modifier, "home:onerm$rank", onClick = { model.open(Screen.ExerciseDetail(lift.name, tab = 2)) }) {
+    Tile(lift.name, modifier.onPressStart { model.warm(Screen.ExerciseDetail(lift.name, tab = 2)) }, "home:onerm$rank", onClick = { model.open(Screen.ExerciseDetail(lift.name, tab = 2)) }) {
         TileNumber(showEstimate(current.second, unit), "$unit 1RM", "tile:home:onerm$rank")
         val span = if (old != null) "in 8 weeks" else "since ${base.first.format(SHORT_DAY)}"
         TileLine(if (moved == "0" || moved == "-0") "no change $span" else "${if (change > 0) "+" else ""}$moved $span")
-        Sparkline(points.takeLast(24).map { it.second }, Modifier.padding(top = Space.xs), height = 40.dp, morph = "chart:1rm", wash = true)
+        // At least 5 % of the lift tall (Round 47), so a 1 kg wobble is not a cliff.
+        val line = remember(points) { points.takeLast(24).map { it.second } }
+        Sparkline(line, Modifier.padding(top = Space.xs), height = 40.dp, morph = "chart:1rm", wash = true, minSpan = clean.core.liftSparkSpan(line))
     }
 }
 
@@ -373,7 +387,7 @@ private fun LastTile(model: AppModel, workout: Workout, modifier: Modifier) {
     val count = remember(workout, prs) { recordCount(workout, prs[workout.date].orEmpty()) }
     val day = parseDate(workout.date)?.toLocalDate()
     val line = listOfNotNull(day?.let { shortDay(it) }, hoursMinutes(workout.durationSeconds).takeIf { workout.durationSeconds > 0 }).joinToString(" · ")
-    Tile("Last workout", modifier, "home:last", workoutHold(model, workout), onClick = { model.open(Screen.WorkoutDetail(workout.date)) }) {
+    Tile("Last workout", modifier.onPressStart { model.warm(Screen.WorkoutDetail(workout.date)) }, "home:last", workoutHold(model, workout), onClick = { model.open(Screen.WorkoutDetail(workout.date)) }) {
         Text(workout.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (line.isNotEmpty()) TileLine(line)
         if (count > 0) {
@@ -404,30 +418,53 @@ fun Modifier.coldIn(index: Int): Modifier {
 /** E17: how far a pull down at the top of Home goes (past this a tick says so), and how far the header may stretch at most. */
 private val PULL_LIMIT = 72.dp
 
-/** The pull of E17: [raw] is the finger's travel (halved); [shown] is what the header is drawn with, a rubber band that tires toward 1.5 x [limit]. */
+/**
+ * The pull of E17: [raw] is the finger's travel (halved), down at the top (more than 0) or, since round 58, up at the end (less than 0); [shown] is what the
+ * list is drawn with, a rubber band that tires toward 1.5 x [limit] either way. A fling that meets an end carries the list a little past it with what is
+ * left of its speed and springs back. The tick is the top's alone.
+ */
 class PullDown(private val limit: Float) {
     var raw by mutableFloatStateOf(0f)
-    val shown: Float get() = limit * 1.5f * (1f - exp(-raw / (limit * 1.5f)))
+    val shown: Float get() = clean.core.rubberBand(raw, limit)
 
     fun connection(state: LazyListState, motion: Boolean, tick: () -> Unit) = object : NestedScrollConnection {
         var ticked = false
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (!motion || source != NestedScrollSource.UserInput || available.y <= 0f || state.canScrollBackward) return Offset.Zero
-            raw += available.y * 0.5f
-            if (!ticked && raw >= limit) { ticked = true; tick() }
-            return Offset(0f, available.y)
+            if (!motion || source != NestedScrollSource.UserInput) return Offset.Zero
+            val y = available.y
+            if (y > 0f && !state.canScrollBackward) {
+                raw += y * 0.5f
+                if (!ticked && raw >= limit) { ticked = true; tick() }
+                return Offset(0f, y)
+            }
+            if (y < 0f && !state.canScrollForward) { raw += y * 0.5f; return Offset(0f, y) }
+            return Offset.Zero
         }
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (raw <= 0f || available.y >= 0f) return Offset.Zero
-            val used = max(available.y, -raw)
-            raw += used
-            if (raw < limit * 0.5f) ticked = false
-            return Offset(0f, used)
+            // A move back toward the rest place takes the pull away first.
+            if (raw > 0f && available.y < 0f) {
+                val used = max(available.y, -raw)
+                raw += used
+                if (raw < limit * 0.5f) ticked = false
+                return Offset(0f, used)
+            }
+            if (raw < 0f && available.y > 0f) {
+                val used = min(available.y, -raw)
+                raw += used
+                return Offset(0f, used)
+            }
+            return Offset.Zero
         }
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            if (raw > 0f) animate(raw, 0f, animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> raw = v.coerceAtLeast(0f) }
+            if (raw != 0f) {
+                val from = raw
+                animate(from, 0f, animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> raw = if (from > 0f) v.coerceAtLeast(0f) else v.coerceAtMost(0f) }
+            } else if (motion && abs(available.y) > 1f) {
+                // A fling that met an end: out with what is left of its speed (halved, like a pull), back on a spring.
+                animate(0f, 0f, initialVelocity = available.y * 0.5f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> raw = v }
+            }
             raw = 0f; ticked = false
-            return Velocity.Zero
+            return if (motion) available.copy(x = 0f) else Velocity.Zero
         }
     }
 }

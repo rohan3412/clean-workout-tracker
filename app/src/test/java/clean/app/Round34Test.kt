@@ -95,7 +95,7 @@ class Round34Test {
             repo.dao.put(Kv("glass.reduce", "on")) // Haze cannot blur in Robolectric: solid glass
             repo.dao.put(Kv("whatsnew.seen", "1.1.0"))
             repo.dao.put(Kv("ui.motion", if (motion) "on" else "off"))
-            for (key in listOf(LOOK_BACKGROUND_KEY, LOOK_BACKGROUND_PHOTO_KEY, LOOK_THEME_KEY, LOOK_ACCENT_KEY, "photos.lock", "look.v1", "look.v2", "look.v3")) repo.dao.remove(key)
+            for (key in listOf(LOOK_BACKGROUND_KEY, LOOK_BACKGROUND_PHOTO_KEY, LOOK_THEME_KEY, LOOK_ACCENT_KEY, "photos.lock", "look.v1", "look.v2", "look.v3", "look.v4")) repo.dao.remove(key)
             for ((k, v) in seed) repo.dao.put(Kv(k, v))
             repo.dao.insertRows(history(id).map { RowEntity.of(id, it) })
         }
@@ -144,10 +144,10 @@ class Round34Test {
 
     private val looks = listOf("dark", "light").flatMap { mode -> THEMES.keys.map { mode to it } }
 
-    // ---- The 24 looks ----
+    // ---- The 16 looks (Round 42: eight themes) ----
 
-    @Test fun everyOfTheTwentyFourLooksIsTheProposalsWithItsComputedContrast() {
-        assertEquals(24, Round6Spec.rows.size)
+    @Test fun everyOfTheSixteenLooksIsTheProposalsWithItsComputedContrast() {
+        assertEquals(16, Round6Spec.rows.size)
         for (r in Round6Spec.rows) {
             val look = resolveLook(if (r.dark) "dark" else "light", accent = r.name)
             val tag = "${r.name} ${if (r.dark) "Dark" else "Light"}"
@@ -187,14 +187,14 @@ class Round34Test {
         assertEquals("Blueprint is Grid", "grid", model.background.value)
         assertEquals("1", model.options.value["look.v3"])
         // Once only: a later choice is left alone.
-        setLook("dark", "Slate")
-        assertEquals("Slate", model.look.value.themeName)
+        setLook("dark", "Sand")
+        assertEquals("Sand", model.look.value.themeName)
     }
 
     @Test fun aDroppedBackgroundFollowsTheTheme() {
         launch(seed = mapOf(LOOK_ACCENT_KEY to "Moss", "look.v2" to "1", LOOK_BACKGROUND_KEY to "ripple", "look.v1" to "1"))
-        until { model.options.value["look.v3"] == "1" }; until { model.look.value.themeName != "Graphite" }
-        assertEquals("Green", model.look.value.themeName)
+        until { model.options.value["look.v4"] == "1" }; until { model.look.value.themeName != "Graphite" }
+        assertEquals("Moss is Green is Chartreuse", "Chartreuse", model.look.value.themeName)
         assertEquals(BACKGROUND_THEME, model.background.value)
     }
 
@@ -206,18 +206,18 @@ class Round34Test {
     }
 
     @Test fun theThemeRowScrollsAndShowsTheChosenOne() {
-        launch(seed = mapOf(LOOK_ACCENT_KEY to "Rose", "look.v2" to "1", "look.v3" to "1", "look.v1" to "1"))
+        launch(seed = mapOf(LOOK_ACCENT_KEY to "Iris", "look.v2" to "1", "look.v3" to "1", "look.v4" to "1", "look.v1" to "1"))
         openAppearance()
         compose.onNodeWithTag("theme-row").assertExists()
-        // The chosen theme (the eleventh of twelve) is scrolled into view; the first is not on screen.
-        compose.onAllNodes(hasContentDescription("Rose")).onFirst().assertIsDisplayed()
+        // The chosen theme (the last of eight) is scrolled into view; the first is not on screen.
+        compose.onAllNodes(hasContentDescription("Iris")).onFirst().assertIsDisplayed()
         assertTrue("Graphite is off to the left", compose.onAllNodes(hasContentDescription("Graphite")).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("theme-row").performTouchInput { swipeRight(); swipeRight() }; settle(400)
         compose.onAllNodes(hasContentDescription("Graphite")).onFirst().assertIsDisplayed()
-        compose.onAllNodes(hasContentDescription("Slate")).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle(300)
-        until { model.look.value.themeName == "Slate" }
+        compose.onAllNodes(hasContentDescription("Sand")).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); settle(300)
+        until { model.look.value.themeName == "Sand" }
         compose.onNodeWithTag("theme-row").performTouchInput { swipeLeft(); swipeLeft(); swipeLeft() }; settle(400)
-        compose.onAllNodes(hasContentDescription("Rose")).onFirst().assertIsDisplayed()
+        compose.onAllNodes(hasContentDescription("Iris")).onFirst().assertIsDisplayed()
     }
 
     @Test fun theBackgroundRowShowsThemesOwnFirstThenTheTen() {
@@ -226,14 +226,14 @@ class Round34Test {
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToKey("ap-black"); settle(300)
         compose.onNode(hasTestTag("bg:theme")).assertExists()
         compose.onNode(hasTestTag("bg:plain")).assertExists()
-        assertEquals(10, BACKGROUNDS.size)
-        assertEquals(listOf("plain", "pools", "corner", "dots", "grid", "plus", "topo", "paper", "studio", "photo"), BACKGROUNDS.map { it.id })
+        assertEquals(13, BACKGROUNDS.size)
+        assertEquals(listOf("plain", "pools", "corner", "dots", "grid", "plus", "hatch", "stripes", "rings", "topo", "paper", "studio", "photo"), BACKGROUNDS.map { it.id })
     }
 
     // ---- Each theme's own background ----
 
     @Test fun eachThemesOwnBackgroundIsItsPairAndDrawsDifferentlyFromPlain() {
-        val expected = mapOf("Graphite" to "plain", "Slate" to "plus", "Crimson" to "pools", "Ember" to "paper", "Saffron" to "corner", "Green" to "topo", "Teal" to "dots", "Lagoon" to "pools", "Cobalt" to "grid", "Iris" to "dots", "Orchid" to "corner", "Rose" to "studio")
+        val expected = mapOf("Graphite" to "plain", "Sand" to "hatch", "Crimson" to "pools", "Saffron" to "corner", "Chartreuse" to "stripes", "Teal" to "dots", "Cobalt" to "grid", "Iris" to "rings")
         assertEquals(expected, THEME_BACKGROUND.mapValues { it.value.first })
         for (dark in listOf(true, false)) Paper.warm(dark)
         for ((mode, theme) in looks) {
@@ -286,7 +286,7 @@ class Round34Test {
             val a = render(360, 760) { drawRect(ground); drawRect(Paper.brush(1, dark), Offset.Zero, Size(360f, 760f), alpha = if (dark) .45f else .6f) }
             // Both layers (the app's own drawing: a background with no light and no mask, so only the texture).
             val spec = Background("p", "p", "", "", pattern = BgPattern.Paper, base = 1f, k = 1f)
-            val both = render(360, 760) { Backdrop(spec, resolveLook(if (dark) "dark" else "light", accent = "Ember"), ground).draw(this, 1f) }
+            val both = render(360, 760) { Backdrop(spec, resolveLook(if (dark) "dark" else "light", accent = "Saffron"), ground).draw(this, 1f) }
             fun luma(p: Int) = (android.graphics.Color.red(p) * 3 + android.graphics.Color.green(p) * 6 + android.graphics.Color.blue(p)).toDouble()
             fun corr(px: IntArray, shift: Int): Double {
                 val xs = ArrayList<Double>(); val ys = ArrayList<Double>()
@@ -487,7 +487,7 @@ class Round34Test {
         // Paper close up (3x, 120 dp square from the top left, where the light lies) in Dark and Light.
         for (dark in listOf(true, false)) attempt("round34-paper-$dark") {
             Paper.warm(dark)
-            val look = resolveLook(if (dark) "dark" else "light", accent = "Ember")
+            val look = resolveLook(if (dark) "dark" else "light", accent = "Saffron")
             val spec = BACKGROUNDS.first { it.id == "paper" }
             val px = render(1080, 2280, 3f) { Backdrop(spec, look, look.page).draw(this, 3f) }
             val crop = java.awt.image.BufferedImage(540, 540, java.awt.image.BufferedImage.TYPE_INT_RGB)
@@ -499,7 +499,7 @@ class Round34Test {
             javax.imageio.ImageIO.write(phone, "png", File("build/screens/default").resolve("round34-paper-page-${if (dark) "dark" else "light"}.png"))
         }
         for (mode in listOf("dark", "light")) attempt("round34-settings-$mode") {
-            setLook(mode, "Rose"); background(BACKGROUND_THEME)
+            setLook(mode, "Crimson"); background(BACKGROUND_THEME)
             openAppearance(); pause(4)
             save(shotPage(), "round34-settings-theme-row-$mode")
             compose.onAllNodes(hasScrollAction()).onFirst().performScrollToKey("ap-black"); settle(300); pause(4)

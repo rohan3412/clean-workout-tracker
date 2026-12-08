@@ -13,6 +13,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.material3.Surface
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.border
 import androidx.compose.runtime.derivedStateOf
@@ -117,6 +118,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import clean.app.ui.theme.orange
 import clean.app.ui.theme.prColour
+import clean.app.ui.theme.PR_GLOW
+import clean.app.ui.theme.PR_WASH
+import clean.app.ui.theme.prFill
+import clean.app.ui.theme.prInk
+import clean.app.ui.theme.prNavy
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.snap
@@ -141,6 +147,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -212,6 +221,18 @@ fun Modifier.pressable(enabled: Boolean = true, dip: Float = 0.96f, pressed: and
                 try { waitForUpOrCancellation() } finally { set(false) }
             }
         }
+}
+
+/**
+ * Calls [action] as a finger lands, before anyone knows whether it is a tap (Round 48): a row that opens a page starts working out what the page
+ * shows then, about a tenth of a second before the tap ends. It takes nothing from the tap, a hold or a scroll.
+ */
+@Composable
+fun Modifier.onPressStart(action: () -> Unit): Modifier {
+    val latest by rememberUpdatedState(action)
+    return pointerInput(Unit) {
+        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); latest() }
+    }
 }
 
 /**
@@ -295,11 +316,41 @@ fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
 }
 
 /**
- * The colour of every PR mark (round 28, replacing round 20's "PR = accent"): the theme's own PR colour (`PR_COLOURS`, `Look.prColour`), a gold for most themes and a violet in Ember, always clear of the accent, of the
- * meaning colours and of the goal colour. Chips, stars, counts and the finish summary's lines all read it from here; [PrChip] and [Badge] draw it at [prTint] for their fill.
+ * The colour of a PR mark that stands on a page or a card (a star, a count, a dot): the plaque's gold on a dark page and its navy on a light one (Round 42, I-151: a PR has the one
+ * navy-and-gold plaque in every theme; see `Look.prColour`). What is written on the plaque itself ([PrChip] and [Badge]) takes `Look.prInk`.
  */
 @Composable
 fun prColor(): Color = LocalLook.current.prColour
+
+/**
+ * The PR plaque behind a chip or badge (Round 42, I-151): a flat pill, gold on a dark page and navy on a light one ([prFill]), with the Dark look's centred warm glow (8 dp, 32 %) or
+ * the Light look's faint gold halo; no gradient, rim, bevel, shadow or outline. The glow is only ever on the pill, never on the small stars and dots.
+ */
+@Composable
+private fun Modifier.prPlaque(compact: Boolean = false): Modifier {
+    val look = LocalLook.current
+    // A badge on a set row (compact) is a small flat pill: the light is for a chip standing alone.
+    val glow = when {
+        compact -> null
+        look.dark && !look.prNavy -> Color(PR_GLOW).copy(alpha = 0.32f)
+        !look.dark -> Color(PR_WASH).copy(alpha = 0.22f)
+        else -> null
+    }
+    val reach = if (look.dark) 8.dp else 5.dp
+    return drawBehind {
+        if (glow != null) {
+            // Four rings, each wider and fainter than the last, so the light falls off softly from the pill's edge.
+            for (step in 1..4) {
+                val spread = reach.toPx() * step / 4f
+                val fade = (1f - step / 5f).let { it * it }
+                drawRoundRect(
+                    glow.copy(alpha = glow.alpha * fade), Offset(-spread, -spread), Size(size.width + 2 * spread, size.height + 2 * spread),
+                    androidx.compose.ui.geometry.CornerRadius(size.height / 2f + spread),
+                )
+            }
+        }
+    }.background(look.prFill, PillShape)
+}
 
 /** The colour of a goal or a target range (a goal line, a band, "within the weekly target"): the accent, like a PR, since both mean "the thing you aim for". */
 @Composable
@@ -308,26 +359,38 @@ fun goalColor(): Color = MaterialTheme.colorScheme.primary
 /** How strong the tint behind a PR chip or badge is: 12 % on a dark page, 8 % on a light one: kept light so the chip text stays within a hair of the accent's own contrast (Crimson Dark is 4.4 : 1 on its card). */
 fun prTint(dark: Boolean): Float = if (dark) 0.12f else 0.08f
 
-/** A PR chip: a star and the count in the PR colour on its tint ("3 PRs"). */
+/** The quiet gold wash (10 %) over a set row that earned a PR, on a light page only: the Dark look's plaque has its glow instead. */
+@Composable
+fun Modifier.prWash(on: Boolean): Modifier = if (on && !LocalLook.current.dark) background(Color(PR_WASH).copy(alpha = 0.10f)) else this
+
+/** A PR chip: the plaque with a four-point sparkle and the count ("3 PRs"). */
 @Composable
 fun PrChip(text: String, modifier: Modifier = Modifier) {
-    val color = prColor()
+    val ink = LocalLook.current.prInk
     Row(
-        modifier.background(color.copy(alpha = prTint(LocalLook.current.dark)), SmallShape).padding(horizontal = Space.s, vertical = Space.xxs),
+        modifier.prPlaque().padding(horizontal = Space.s, vertical = Space.xxs),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
-        Icon(CleanIcons.Star, null, Modifier.size(12.dp), tint = color)
-        Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = color)
+        Icon(CleanIcons.Sparkle, null, Modifier.size(12.dp), tint = ink)
+        Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = ink)
     }
 }
 
-/** A small rounded tag: a PR, a count. In the PR colour unless told otherwise. */
+/** A small rounded tag: a PR, a count. On the PR plaque unless a [color] is given (a quiet grey for a best that was only matched, which keeps its tint). */
 @Composable
-fun Badge(text: String, modifier: Modifier = Modifier, color: Color = prColor(), role: String? = null) {
-    // With a [role] the words travel to the same thing on the page a card opens ([MorphText]); the badge's own tint stays and fades with the card.
-    MorphText(
-        androidx.compose.ui.text.AnnotatedString(text), role, modifier.background(color.copy(alpha = prTint(LocalLook.current.dark)), SmallShape).padding(horizontal = Space.s, vertical = Space.xxs),
-        color = color, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium,
+fun Badge(text: String, modifier: Modifier = Modifier, color: Color? = null, role: String? = null, compact: Boolean = false, tight: Boolean = false) {
+    // With a [role] the words travel to the same thing on the page a card opens ([MorphText]); the badge's own fill stays and fades with the card.
+    // [compact] is the badge under a set (Round 42: the plaque looked too big on a row): smaller words and less padding.
+    // [tight]: a set's badges in their short words (Round 47), a little closer still so four of them fit on one line.
+    val across = if (tight) Space.xs else if (compact) Space.xs + Space.xxs else Space.s
+    val down = if (compact) 1.dp else Space.xxs
+    val style = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp) else MaterialTheme.typography.labelMedium
+    if (color == null) MorphText(
+        androidx.compose.ui.text.AnnotatedString(text), role, modifier.prPlaque(compact).padding(horizontal = across, vertical = down),
+        color = LocalLook.current.prInk, fontWeight = FontWeight.Bold, style = style,
+    ) else MorphText(
+        androidx.compose.ui.text.AnnotatedString(text), role, modifier.background(color.copy(alpha = prTint(LocalLook.current.dark)), SmallShape).padding(horizontal = across, vertical = down),
+        color = color, fontWeight = FontWeight.Bold, style = style,
     )
 }
 
@@ -506,10 +569,16 @@ fun SwipeToRemove(onRemove: () -> Unit, modifier: Modifier = Modifier, content: 
  */
 val LocalSwipeWatch = staticCompositionLocalOf<((Float) -> Unit)?> { null }
 
-/** How far a row must go, as a share of its width, for letting go to act; and the speed (dp/s) and least distance (dp) of a fling that acts early. */
-const val SWIPE_ACT = 0.4f
-const val SWIPE_FLING = 1000
-const val SWIPE_FLING_MIN = 32
+/**
+ * How far a row must go, as a share of its width, for letting go to act; and the speed (dp/s) and least distance (dp) of a fling that acts early.
+ * Round 55 (the user: removing a set "needs too long a swipe", "it is not easy"): from 40 % to 25 % of the width (about 100 dp on a phone), and a
+ * fling from 1000 to 600 dp/s and 32 to 24 dp. A removal still has Undo.
+ */
+const val SWIPE_ACT = 0.2f
+const val SWIPE_FLING = 400
+const val SWIPE_FLING_MIN = 16
+/** The share of the usual touch slop after which a swiping row takes a sideways drag, so a slanting thumb is not lost to the list's scroll. */
+const val SWIPE_SLOP = 0.5f
 
 /**
  * A row with an action for a swipe to the [left] and one for a swipe to the [right] (either may be null). The row follows the finger 1:1 (Round 30:
@@ -533,8 +602,8 @@ fun SwipeRow(
     val rightNow by rememberUpdatedState(right)
     val hapticNow by rememberUpdatedState(haptic)
     val watchNow by rememberUpdatedState(LocalSwipeWatch.current)
-    // How far letting go acts: a share of the row's width (110 dp until it is measured).
-    fun threshold() = if (width > 0) width * SWIPE_ACT else with(density) { 110.dp.toPx() }
+    // How far letting go acts: a share of the row's width (90 dp until it is measured).
+    fun threshold() = if (width > 0) width * SWIPE_ACT else with(density) { 90.dp.toPx() }
     // [raw] is how far the finger has gone; the speed is read from it, since the row moves under the finger and its own position does not.
     var raw by remember { mutableStateOf(0f) }
     val tracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
@@ -545,7 +614,9 @@ fun SwipeRow(
     // 0 nothing, 1 the colour only, 2 with the icon (Round 31: the word is gone, the icon is the meaning).
     val level by remember { derivedStateOf { val o = abs(offset.value); if (o <= 0f) 0 else if (o > show) 2 else 1 } }
     LaunchedEffect(past) { if (past) hapticNow?.let { buzz(it) } }
-    Box(modifier.keepSystemBackOff(left != null, right != null).onSizeChanged { width = it.width }) {
+    val usual = LocalViewConfiguration.current
+    val eager = remember(usual) { object : ViewConfiguration by usual { override val touchSlop get() = usual.touchSlop * SWIPE_SLOP } }
+    CompositionLocalProvider(LocalViewConfiguration provides eager) { Box(modifier.keepSystemBackOff(left != null, right != null).onSizeChanged { width = it.width }) {
         val action = if (toLeft) left else right
         // Round 31: the colour is the ground behind the row, as wide as the row has moved away and in the row's shape; its icon sits at the far edge, where the row came from.
         if (level > 0 && action != null) Box(Modifier.matchParentSize().padding(inset), contentAlignment = if (toLeft) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -602,8 +673,8 @@ fun SwipeRow(
                     scope.launch { offset.snapTo(raw) }
                 }
             }),
-        ) { content() }
-    }
+        ) { CompositionLocalProvider(LocalViewConfiguration provides usual) { content() } }
+    } }
 }
 
 /** How many [Sheet] windows are open; the page behind shrinks a little and dims while any is (B6). */
@@ -642,7 +713,9 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, origin: androidx.compose
     androidx.compose.ui.window.Dialog(close, fullScreenDialogProperties()) {
         if (grow) CutWindow() else BlinkWindow()
         Box(
-            Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.32f * open.value)) }.clickable(remember { MutableInteractionSource() }, null, onClick = close).statusBarsPadding(),
+            Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.32f * open.value)) }.clickable(remember { MutableInteractionSource() }, null, onClick = close).statusBarsPadding()
+                // Above the keyboard: a sheet with a text field (a gym, a tag, the main gym) was covered by it on a phone (2026-12-05).
+                .imePadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
@@ -1270,7 +1343,8 @@ fun frostOn(): Boolean = LocalFrost.current != null && !LocalSolidGlass.current
 /**
  * Round 32: a card's fill as frosted glass over the page's background. The blur is of the background alone (`canDrawArea`: the area of zIndex -1, not the cards
  * and lists above it), so a scroll changes nothing it reads; the card's own tone [fill] covers it at the background's least safe tint ([glassTint]) so text keeps 4.5 : 1.
- * Where frost is off it is the plain opaque [fill], as before.
+ * Where frost is off it is the plain opaque [fill], as before. Round 58: once the background's blur has been made ([Frost.still]), the card shows its part of that
+ * picture instead of blurring afresh on every frame it moves; Haze draws it only until then.
  */
 @OptIn(dev.chrisbanes.haze.ExperimentalHazeApi::class)
 @Composable
@@ -1278,6 +1352,8 @@ fun Modifier.frosted(shape: Shape, fill: Color): Modifier {
     val frost = LocalFrost.current
     if (frost == null || LocalSolidGlass.current) return background(fill, shape)
     val tone = frostTone(fill, MaterialTheme.colorScheme.background, frost.tint).copy(alpha = frost.tint)
+    val still = frost.still
+    if (still != null) return clip(shape).stillFrost(frost, still).background(tone, shape)
     return clip(shape).hazeEffect(frost.haze, GlassBlurStyle) { GlassBlurBlock(); canDrawArea = { it.zIndex < 0f } }.background(tone, shape)
 }
 

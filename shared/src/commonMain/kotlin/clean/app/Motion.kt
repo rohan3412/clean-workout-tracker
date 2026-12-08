@@ -314,7 +314,9 @@ object Motion {
     fun <T> beatRise(): TweenSpec<T> = tween(scaled(BEAT_RISE), easing = Decelerate)
     /** One breath of the Finish button (out and back is twice this), once every set is done. */
     const val FINISH_BREATH = 1400
-    fun finishBreath(): InfiniteRepeatableSpec<Float> = infiniteRepeatable(tween(scaled(FINISH_BREATH), easing = Standard), RepeatMode.Reverse)
+    fun finishBreath(): TweenSpec<Float> = tween(scaled(FINISH_BREATH), easing = Standard)
+    /** Round 48: how many breaths the Finish button takes before it rests, so a phone left at the end of a workout draws nothing. */
+    const val FINISH_BREATHS = 4
     /** The Snapshots cards settling flat after a scroll. */
     const val TILT_SETTLE = 400
     fun <T> tiltSettle(): TweenSpec<T> = tween(scaled(TILT_SETTLE), easing = Decelerate)

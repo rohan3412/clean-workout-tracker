@@ -61,6 +61,7 @@ import clean.app.BackupInspected
 import clean.app.ExerciseInfos
 import clean.app.Motion
 import clean.app.R
+import clean.app.FinishTone
 import clean.app.RestTone
 import clean.app.data.CleanDb
 import clean.app.data.open
@@ -171,6 +172,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     override fun createRepo(): Repo = Repo(CleanDb.open(app))
     override fun refreshWidgets() = clean.app.refreshWidgets(app)
+    override fun refreshWidgetsAtStart() = clean.app.refreshWidgetsIfStale(app)
     // A switched icon changes the launcher activity the shortcuts belong to, so they are published again.
     override fun applyAppIcon(theme: String) { if (AppIcon.applyIcon(app, theme)) clean.app.refreshWidgets(app) }
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency?) = AutoBackup.schedule(app, frequency)
@@ -178,9 +180,11 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     // ---- Sounds and buzzes
 
-    override fun prepareFeedback() = Feedback.init(app)
+    override fun prepareFeedback(rest: RestTone, finish: FinishTone) = Feedback.init(app, rest, finish)
     override fun bell(tone: RestTone) = Feedback.bell(tone)
     override fun chime(volume: Float) = Feedback.chime(volume)
+    override fun softTick() = Feedback.tick()
+    override fun finishSound(tone: FinishTone, volume: Float) = Feedback.finish(tone, volume)
     override fun haptic(kind: Haptic) {
         activity?.window?.decorView?.performHapticFeedback(AndroidHaptics.constantFor(kind, Build.VERSION.SDK_INT))
     }
@@ -272,7 +276,7 @@ class AndroidPlatform(private val app: Application) : Platform {
             val shot = PhotoFiles.capture(app)
             try {
                 shot.createNewFile()
-                launcher.launch(FileProvider.getUriForFile(app, "clean.app.files", shot))
+                launcher.launch(FileProvider.getUriForFile(app, app.packageName + ".files", shot))
                 true
             } catch (e: ActivityNotFoundException) {
                 false
@@ -287,6 +291,13 @@ class AndroidPlatform(private val app: Application) : Platform {
                 onPick(LocalDateTime(year, month + 1, day, hour, minute, initial.second))
             }, initial.hour, initial.minute, true).blinking().show()
         }, initial.year, initial.month.ordinal, initial.day)
+        dialog.datePicker.maxDate = System.currentTimeMillis()
+        dialog.blinking().show()
+    }
+
+    override fun pickDate(initial: kotlinx.datetime.LocalDate, onPick: (kotlinx.datetime.LocalDate) -> Unit) {
+        val context = activity ?: return
+        val dialog = DatePickerDialog(context, { _, year, month, day -> onPick(kotlinx.datetime.LocalDate(year, month + 1, day)) }, initial.year, initial.month.ordinal, initial.day)
         dialog.datePicker.maxDate = System.currentTimeMillis()
         dialog.blinking().show()
     }
@@ -306,6 +317,13 @@ class AndroidPlatform(private val app: Application) : Platform {
     override suspend fun readFile(handle: String): ByteArray = withContext(Dispatchers.IO) { open(handle)!!.use { it.readBytes() } }
     override suspend fun writeFile(handle: String, bytes: ByteArray) = withContext(Dispatchers.IO) { app.contentResolver.openOutputStream(Uri.parse(handle), "wt")!!.use { it.write(bytes) } }
     override fun folderName(handle: String): String? = DocumentFile.fromTreeUri(app, Uri.parse(handle))?.name
+    private val restorePrefs get() = app.getSharedPreferences("restore", Context.MODE_PRIVATE)
+    // Written at once: the app is restarted straight after it is set.
+    override var restoreCheck: Boolean
+        get() = restorePrefs.getBoolean("check", false)
+        set(value) { restorePrefs.edit().putBoolean("check", value).commit() }
+    override fun folderWritable(handle: String): Boolean = app.contentResolver.persistedUriPermissions.any { it.uri == Uri.parse(handle) && it.isWritePermission }
+    override suspend fun healthStepsAllowed(): Boolean = Health.stepsAllowed(app)
     override fun releaseFolder(handle: String) = app.contentResolver.releasePersistableUriPermission(Uri.parse(handle), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     override suspend fun stageFile(handle: String): String = withContext(Dispatchers.IO) { Backup.copyToCache(app, open(handle)!!).path }
     override fun discardStaged(path: String) { File(path).delete() }
@@ -316,7 +334,7 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun shareFile(name: String, bytes: ByteArray, mimeType: String) {
         val folder = File(app.cacheDir, "shared").apply { mkdirs() }
         val file = File(folder, name.replace(Regex("[^A-Za-z0-9._-]+"), "_")).apply { writeBytes(bytes) }
-        val address = FileProvider.getUriForFile(app, "clean.app.files", file)
+        val address = FileProvider.getUriForFile(app, app.packageName + ".files", file)
         val send = Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, address).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, null))
     }
@@ -331,6 +349,42 @@ class AndroidPlatform(private val app: Application) : Platform {
         if (from != null) from.startActivity(intent) else app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    // ---- The speed check (Round 49)
+
+    override val deviceLabel: String get() = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}"
+    override val canWatchFrames: Boolean get() = true
+
+    override fun startupMillis(firstFrameUptime: Long): Long = firstFrameUptime - android.os.Process.getStartUptimeMillis()
+
+    /**
+     * Android's own timing of each frame (FrameMetrics), noted on a thread of its own: the total, from when the frame should have started to
+     * when it was done; the app's own thread's part of it; and whether it missed its deadline (Android 12 on; before that, one refresh).
+     */
+    override fun watchFrames(): clean.app.platform.FrameWatch? {
+        val window = activity?.window ?: return null
+        val times = ArrayList<clean.app.platform.FrameTime>()
+        val refresh = (1e9 / (window.decorView.display?.refreshRate?.takeIf { it > 1f } ?: 60f)).toLong()
+        val thread = android.os.HandlerThread("clean-frames").apply { start() }
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, m, _ ->
+            val total = m.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+            val app = m.getMetric(android.view.FrameMetrics.INPUT_HANDLING_DURATION) + m.getMetric(android.view.FrameMetrics.ANIMATION_DURATION) +
+                m.getMetric(android.view.FrameMetrics.LAYOUT_MEASURE_DURATION) + m.getMetric(android.view.FrameMetrics.DRAW_DURATION) +
+                m.getMetric(android.view.FrameMetrics.SYNC_DURATION)
+            // Before Android 12 there is no deadline, and the total of a frame on time often runs past one refresh (the drawing overlaps the
+            // next frame), so then a frame is late when the app's own part alone took longer than a refresh.
+            // The frame's own length: from Android 12 its deadline, which follows a screen that changes its rate (60, 90, 120 Hz); before, one refresh.
+            val deadline = if (Build.VERSION.SDK_INT >= 31) m.getMetric(android.view.FrameMetrics.DEADLINE).takeIf { it > 0 } ?: refresh else refresh
+            val late = if (Build.VERSION.SDK_INT >= 31) total > deadline else app > refresh
+            synchronized(times) { times += clean.app.platform.FrameTime(total / 1e6, app / 1e6, late, deadline / 1e6) }
+        }
+        window.addOnFrameMetricsAvailableListener(listener, android.os.Handler(thread.looper))
+        return clean.app.platform.FrameWatch {
+            runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+            thread.quitSafely()
+            synchronized(times) { times.toList() }
+        }
+    }
+
     override fun copyToClipboard(label: String, text: String) {
         (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text))
     }
@@ -339,9 +393,9 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     // ---- Backup
 
-    override fun animationsBytes(): Long = Backup.animationsBytes(app)
-    override suspend fun writeBackup(handle: String, withAnimations: Boolean) = withContext(Dispatchers.IO) {
-        app.contentResolver.openOutputStream(Uri.parse(handle), "wt")!!.use { Backup.write(app, it, withAnimations) }
+    override suspend fun writeBackup(handle: String) = withContext(Dispatchers.IO) {
+        Backup.requireSound(app) // before the picked file is opened, which empties it
+        app.contentResolver.openOutputStream(Uri.parse(handle), "wt")!!.use { Backup.write(app, it) }
     }
     override fun isBackup(path: String): Boolean = Backup.isBackup(File(path))
     override fun inspectBackup(path: String): BackupInspected = Backup.inspect(app, File(path))
@@ -349,47 +403,6 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun applyBackup(path: String) = Backup.apply(app, File(path))
     override fun wipeEverything() = Backup.wipe(app)
     override fun restartApp(): Nothing = Backup.restart(app)
-
-    // ---- Animations
-
-    override fun animationCount(): Int = Animations.count(app)
-    override fun clearAnimations() = Animations.clear(app)
-    override suspend fun importAnimations(handle: String, wanted: Set<String>): Int = Animations.import(app, Uri.parse(handle), wanted)
-
-    @Composable
-    override fun rememberAnimationPicture(media: String): (@Composable (Modifier) -> Unit)? {
-        val drawable by produceState<Drawable?>(null, media) {
-            value = withContext(Dispatchers.IO) {
-                val file = Animations.file(app, media)
-                if (!file.exists()) null
-                else runCatching {
-                    // Moving pictures need Android 9; before that the first frame is shown still.
-                    if (Build.VERSION.SDK_INT >= 28) android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(file))
-                    else BitmapDrawable(app.resources, BitmapFactory.decodeFile(file.path))
-                }.getOrNull()
-            }
-        }
-        val picture = drawable ?: return null
-        return remember(picture) {
-            @Composable { modifier: Modifier ->
-                AndroidView(
-                    factory = { ImageView(it) },
-                    modifier = modifier,
-                    update = { view ->
-                        view.setImageDrawable(picture)
-                        if (Build.VERSION.SDK_INT >= 28) (picture as? AnimatedImageDrawable)?.start()
-                    },
-                )
-            }
-        }
-    }
-
-    override fun animationStill(media: String): ImageBitmap? {
-        val file = Animations.file(app, media).takeIf { it.exists() } ?: return null
-        // Half size is plenty for a thumbnail, and two bytes a dot keeps a long list light.
-        val options = BitmapFactory.Options().apply { inSampleSize = 2; inPreferredConfig = Bitmap.Config.RGB_565 }
-        return runCatching { BitmapFactory.decodeFile(file.path, options)?.asImageBitmap() }.getOrNull()
-    }
 
     // ---- Pictures
 

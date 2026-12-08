@@ -187,14 +187,15 @@ class Round19Test {
 
     // 2. Volume bars
     @Test fun holdingTheVolumeBarsShowsTheBucketAndSlidingSwitchesIt() {
+        val today = LocalDate.now()
+        // A day with a workout (3 days back) and, to slide to, one with none (4 days back), both in this month when it is late enough. Early in a month the page has no
+        // workouts to draw bars for, so the date is checked before the bars are looked for.
+        val busy = today.minusDays(3); val idle = today.minusDays(4)
+        org.junit.Assume.assumeTrue(busy.month == today.month && idle.month == today.month)
         val s = launch()
         go { model.tab = Tab.Progress }
         settle()
         val bars = scrollFind { boundsOfDescription("Volume lifted") }
-        val today = LocalDate.now()
-        // A day with a workout (3 days back) and, to slide to, one with none (4 days back), both in this month when it is late enough.
-        val busy = today.minusDays(3); val idle = today.minusDays(4)
-        org.junit.Assume.assumeTrue(busy.month == today.month && idle.month == today.month)
         val slot = bars.width / today.lengthOfMonth()
         fun at(day: LocalDate) = Offset(bars.left + slot * (day.dayOfMonth - 0.5f), bars.center.y)
         val card = holdAt(at(busy), "bars peek")

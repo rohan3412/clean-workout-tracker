@@ -84,7 +84,7 @@ class RecordsTest {
     }
 
     @Test
-    fun `records come from working sets, with drop sets counting for volume only`() {
+    fun `records come from working and drop sets, never warm-ups`() {
         val records = recordsOf(
             listOf(
                 session(
@@ -99,13 +99,14 @@ class RecordsTest {
             EPLEY_RULE,
         )
         assertEquals(Record(50.0, 50.0, 3, "2025-01-08 10:00:00"), records.weight)
-        assertEquals(Record(12.0, 40.0, 12, "2025-01-08 10:00:00"), records.reps)
+        // The drop set's 30 x 15 is the most reps (drop sets count for every record, Round 55); the warm-up's 100 x 20 counts for none.
+        assertEquals(Record(15.0, 30.0, 15, "2025-01-01 10:00:00"), records.reps)
         // 40 x 12 -> 40 * 1.4 = 56; 45 x 6 -> 54; 50 x 3 -> 55.
         assertEquals(Record(56.0, 40.0, 12, "2025-01-08 10:00:00"), records.estimated1Rm)
         assertEquals(Record(480.0, 40.0, 12, "2025-01-08 10:00:00"), records.setVolume)
         // Day one: 400 + 270 + 450 (drop) = 1120; day two: 480 + 150 = 630.
         assertEquals(Record(1120.0, null, null, "2025-01-01 10:00:00"), records.sessionVolume)
-        assertEquals(listOf(50.0 to 3, 45.0 to 6, 40.0 to 12), records.repsAtWeight.map { it.weight to it.reps })
+        assertEquals(listOf(50.0 to 3, 45.0 to 6, 40.0 to 12, 30.0 to 15), records.repsAtWeight.map { it.weight to it.reps })
     }
 
     @Test

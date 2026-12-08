@@ -1,6 +1,8 @@
 package clean.app
 
 import android.content.Context
+import android.database.MatrixCursor
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import clean.app.android.Backup
 import clean.app.data.CleanDb
@@ -14,6 +16,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,7 +42,7 @@ class BackupFormatTest {
         val id = seed()
         val photo = File(context.filesDir, "photos/$id/20261012-093000_front.jpg").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(1, 2, 3, 4)) }
         val out = ByteArrayOutputStream()
-        Backup.write(context, out, withAnimations = true)
+        Backup.write(context, out)
         val opened = BackupFormat.open(out.toByteArray())
         assertEquals(DB_VERSION, opened.manifest.db)
         assertTrue(opened.db.decodeToString(0, 15).startsWith("SQLite format 3"))
@@ -51,7 +55,7 @@ class BackupFormatTest {
         seed()
         runBlocking { Repo(CleanDb.open(context)).createProfile("Second") }
         val out = ByteArrayOutputStream()
-        Backup.write(context, out, withAnimations = false)
+        Backup.write(context, out)
         // The VACUUM INTO file is a temporary: gone once the zip is written.
         assertTrue(!File(context.cacheDir, "backup-snapshot.db").exists())
         val file = File(context.cacheDir, "snap.zip").apply { writeBytes(out.toByteArray()) }
@@ -78,6 +82,35 @@ class BackupFormatTest {
         val inspected = Backup.inspect(context, file)
         assertEquals(listOf("Rohan"), inspected.contents.profiles)
         assertEquals("1.2.3", inspected.manifest.app)
+    }
+
+    @Test fun integrityCheckAnswersOkOrTheFirstProblem() {
+        fun answer(vararg rows: String) = MatrixCursor(arrayOf("integrity_check")).apply { rows.forEach { addRow(arrayOf(it)) } }
+        assertNull(Backup.integrityProblem { answer("ok") })
+        assertEquals("*** in database main ***", Backup.integrityProblem { answer("*** in database main ***", "Page 3 is never used") })
+        assertEquals("no answer", Backup.integrityProblem { answer() })
+    }
+
+    @Test fun aSoundDatabasePassesTheCheckBeforeABackup() {
+        seed()
+        Backup.requireSound(context) // would throw Backup.Refused otherwise
+    }
+
+    @Test fun aRestoreKeepsTheReplacedDatabaseAsideAndAWipeRemovesIt() {
+        seed()
+        val out = ByteArrayOutputStream()
+        Backup.write(context, out)
+        val zip = File(context.cacheDir, "before-restore.zip").apply { writeBytes(out.toByteArray()) }
+        runBlocking { Repo(CleanDb.open(context)).createProfile("Second") }
+        Backup.apply(context, zip)
+        val aside = File(context.filesDir, "before-restore/clean.db")
+        assertTrue(aside.exists())
+        // The kept copy is what the phone held before the restore: both profiles, where the restored backup has only the first.
+        val kept = SQLiteDatabase.openDatabase(aside.path, null, SQLiteDatabase.OPEN_READONLY).use { db -> Backup.contents { db.rawQuery(it, null) }.profiles }
+        assertEquals(listOf("Rohan", "Second"), kept)
+        assertEquals(listOf("Rohan"), Backup.current(context).profiles)
+        Backup.wipe(context)
+        assertFalse(aside.exists())
     }
 
     @Test fun manifestsAreTheSame() {

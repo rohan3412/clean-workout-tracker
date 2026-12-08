@@ -23,6 +23,8 @@ object AppIcon {
      */
     private val ICON_OF = NAMES.associateWith { it } + mapOf(
         "Slate" to "Graphite", "Saffron" to "Ember", "Green" to "Moss", "Teal" to "Moss", "Lagoon" to "Ice", "Cobalt" to "Ocean", "Iris" to "Plum", "Orchid" to "Rose",
+        // Round 42: the eight themes; Sand (a warm neutral) wears Graphite's icon and Chartreuse Moss's.
+        "Sand" to "Graphite", "Chartreuse" to "Moss",
     )
 
     /** The alias class name for a theme; an unknown name gives Graphite's. */

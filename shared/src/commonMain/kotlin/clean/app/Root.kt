@@ -24,6 +24,16 @@ fun CleanRoot(model: AppModel, platform: Platform, phoneStill: Boolean) {
     val look by model.look.collectAsState()
     val systemDark = isSystemInDarkTheme()
     LaunchedEffect(systemDark) { model.systemDark.value = systemDark }
+    // The speed check's fling runs on this composition's frame clock; it is let go with the window (the model outlives it).
+    LaunchedEffect(Unit) {
+        val clock = coroutineContext[androidx.compose.runtime.MonotonicFrameClock]
+        model.frameClock = clock
+        try { kotlinx.coroutines.awaitCancellation() } finally { if (model.frameClock === clock) model.frameClock = null }
+    }
+    // The speed check's start-up: the first frame drawn with the stored data in it, once per process.
+    LaunchedEffect(model.loaded) {
+        if (model.loaded && model.firstFullFrameAt == null) { androidx.compose.runtime.withFrameNanos { }; model.firstFullFrameAt = platform.uptimeMillis() }
+    }
     Motion.moving = model.flag("ui.motion") && !phoneStill
     val textSize by model.textSize.collectAsState()
     val scale = when (textSize) {

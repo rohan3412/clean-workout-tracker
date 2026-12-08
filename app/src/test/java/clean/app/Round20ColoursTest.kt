@@ -13,6 +13,8 @@ import clean.app.ui.theme.hueGap
 import clean.app.ui.theme.meaning
 import clean.app.ui.theme.orange
 import clean.app.ui.theme.over
+import clean.app.ui.theme.prFill
+import clean.app.ui.theme.prInk
 import clean.app.ui.theme.prColour
 import clean.app.ui.theme.resolveLook
 import clean.app.ui.theme.seenWith
@@ -71,24 +73,23 @@ class Round20ColoursTest {
         }
     }
 
-    @Test fun `Green and Ember shift the colours that sat on their accent and Graphite shifts nothing`() {
+    @Test fun `Chartreuse and Saffron shift the colours that sat on their accent and Graphite shifts nothing`() {
         val graphite = resolveLook("dark").meaning()
-        val moss = resolveLook("dark", accent = "Green").meaning()
-        val ember = resolveLook("dark", accent = "Ember").meaning()
+        val moss = resolveLook("dark", accent = "Chartreuse").meaning()
+        val ember = resolveLook("dark", accent = "Saffron").meaning()
         assertNotEquals(graphite.done, moss.done); assertNotEquals(graphite.ready, moss.ready)
         assertNotEquals(graphite.recovering, ember.recovering); assertNotEquals(graphite.warmup, ember.warmup)
-        assertEquals(graphite.fatigued, moss.fatigued)
+        assertEquals(resolveLook("dark", accent = "Chartreuse").bad, moss.fatigued) // fatigued is the theme's own bad
         // Green's good colour (the proposal's own, a teal) lies on the cool side of the accent, Ember's warm ones toward yellow.
-        assertTrue(moss.done.toOklch().h > resolveLook("dark", accent = "Green").orange.toOklch().h)
+        assertTrue(moss.done.toOklch().h > resolveLook("dark", accent = "Chartreuse").orange.toOklch().h)
         assertTrue(ember.recovering.toOklch().h > ember.warmup.toOklch().h - 40f)
     }
 
-    /** Round 28: a PR is no longer the accent: the theme's own PR colour (`prColour`), whose text on its chip keeps 4.5 : 1 (Round28Test asserts the rest). */
+    /** Round 42 (I-151): the PR plaque's text keeps 4.5 : 1 on its pill in every theme and look (Round28Test asserts the rest). */
     @Test fun `the PR chip reads in every theme`() {
         for (l in looks()) {
             if (l.colourBlindSafe || l.pureBlack) continue
-            val chip = over(l.prColour, clean.app.prTint(l.dark), l.card)
-            assertTrue("${name(l)}: ${contrastRatio(l.prColour, chip)}", contrastRatio(l.prColour, chip) >= 4.5f)
+            assertTrue("${name(l)}: ${contrastRatio(l.prInk, l.prFill)}", contrastRatio(l.prInk, l.prFill) >= 4.5f)
         }
     }
 
@@ -101,16 +102,16 @@ class Round20ColoursTest {
             if (accent.c > 0.03f && lch.c > 0.03f) assertTrue("${name(l)}: tertiary $t is ${hueGap(lch.h, accent.h)} degrees from the accent", hueGap(lch.h, accent.h) >= MEANING_HUE_GAP - 1f)
             assertTrue("${name(l)}: tertiary $t on the card is ${contrastRatio(t, l.card)}", contrastRatio(t, l.card) >= if (l.dark) 3f else 4.0f)
             // Still an amber or a yellow-olive, for "matched" and "favourite": a warm hue between orange and green.
-            // (Round 34: Saffron's accent sits on the amber, so its amber turns to the orange-brown side, hue 46 to 50.)
-            if (lch.c > 0.03f) assertTrue("${name(l)}: tertiary $t has hue ${lch.h}", lch.h in 45f..125f)
+            // (Round 34: Saffron's accent sits on the amber, so its amber turns to the orange-brown side, hue 46 to 50. Round 42: Sand Light's muted brown does too, to a red-brown at hue 30, hence 25 and not 45.)
+            if (lch.c > 0.03f) assertTrue("${name(l)}: tertiary $t has hue ${lch.h}", lch.h in 25f..125f)
         }
     }
 
-    @Test fun `Ember moves tertiary off its orange and the other themes keep the amber`() {
+    @Test fun `Saffron moves tertiary off its amber and the other themes keep the amber`() {
         for (dark in listOf(true, false)) {
             val plain = resolveLook(if (dark) "dark" else "light", accent = "Graphite").colorScheme().tertiary
-            assertNotEquals(plain, resolveLook(if (dark) "dark" else "light", accent = "Ember").colorScheme().tertiary)
-            for (theme in listOf("Crimson", "Green", "Cobalt", "Iris", "Lagoon", "Rose")) assertEquals("$theme dark=$dark", plain, resolveLook(if (dark) "dark" else "light", accent = theme).colorScheme().tertiary)
+            assertNotEquals(plain, resolveLook(if (dark) "dark" else "light", accent = "Saffron").colorScheme().tertiary)
+            for (theme in listOf("Crimson", "Chartreuse", "Cobalt", "Iris", "Teal")) assertEquals("$theme dark=$dark", plain, resolveLook(if (dark) "dark" else "light", accent = theme).colorScheme().tertiary)
         }
     }
 }

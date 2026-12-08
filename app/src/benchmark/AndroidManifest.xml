@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round 55: only in the benchmark and profiling builds (app id clean.app.benchmark), never in the APK handed out.
+     tools/speed/benchmark.sh sends this broadcast once after installing, so the timings run against three years of invented workouts. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="clean.app.android.BenchmarkSeed"
+            android:exported="true" />
+    </application>
+</manifest>

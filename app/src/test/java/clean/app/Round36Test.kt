@@ -265,7 +265,7 @@ class Round36Test {
             openData()
             compose.onNode(hasTestTag("back up now")).performScrollTo().performClick()
             repeat(200) { if (model.message?.startsWith("Backup failed") == true) return@repeat; Thread.sleep(50); compose.waitForIdle() }
-            assertEquals("Backup failed: the backup folder is not there any more", model.message)
+            assertEquals("Backup failed. The backup folder is not there any more.", model.message)
             assertEquals("The backup folder is not there any more", model.options.value[AutoBackupKeys.ERROR])
             compose.onNode(hasTestTag("back up now")).assertIsEnabled()
             save(shot(), "round36-backup-failed")

@@ -22,6 +22,8 @@ kotlin {
             implementation(kotlin("test"))
         }
         jvmTest.dependencies {
+            // Property tests (FixedBugsPropertyTest): many generated inputs per fixed bug and hard rule; tests only, never in the app.
+            implementation(libs.kotest.property)
             implementation(libs.junit)
         }
     }

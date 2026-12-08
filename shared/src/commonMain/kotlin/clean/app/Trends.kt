@@ -30,8 +30,13 @@ fun TrendsScreen(model: AppModel) {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
     val bodyweights by model.bodyweights.collectAsState()
-    // settings and bodyweights are keys only so the volume is worked out again when they change.
-    val weeks = remember(workouts, settings, bodyweights) { weeklyTotals(workouts, model::loadOf) }
+    // Round 51: the model keeps each week's totals, worked out off the main thread whenever the workouts, load types or weigh-ins change
+    // (the Home tiles read them), so the page takes those instead of adding up the whole history on the main thread as it opens. Only
+    // before the model's first are there (the first moment after start-up) does it add them up itself, as before.
+    val kept by model.weekTotals.collectAsState()
+    val pick = rememberGymPick(model, workouts)
+    val atGym = remember(pick.gym, pick.workouts, settings, bodyweights) { pick.gym?.let { weeklyTotals(pick.workouts, model::loadOf) } }
+    val weeks = atGym ?: if (kept.isNotEmpty() || workouts.isEmpty()) kept else remember(workouts, settings, bodyweights) { weeklyTotals(workouts, model::loadOf) }
     var range by model.remembered("trendRange", "365")
     val days = range.toLongOrNull() ?: 365L
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Trends", model::back) }) { padding ->
@@ -41,6 +46,7 @@ fun TrendsScreen(model: AppModel) {
         val focus = remember { TREND_TITLES.indexOfFirst { lines?.containsKey("$from/chart:$it/card") == true } }
         LazyColumn(Modifier.padding(padding).fillMaxSize(), rememberLazyListState(initialFirstVisibleItemIndex = if (focus > 0) focus + 1 else 0)) {
             item {
+                GymFilter(pick.gyms, pick.gym, pick.select)
                 PageSection("", Modifier.settleIn(0)) {
                     Segmented(listOf(90L, 365L, 0L), days, { if (it == 90L) "3M" else if (it == 365L) "1Y" else "All" }) { range = it.toString() }
                     Text("One point a week, Monday to Sunday. A week with no workout counts as nothing, so a break shows as a dip. The week still running is dashed and left out of the trend.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

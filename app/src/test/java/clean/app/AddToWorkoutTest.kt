@@ -39,10 +39,12 @@ class AddToWorkoutTest {
 
     @Test
     fun `rest sounds keep the keys 1_0_4 stored and fall back to the deep bell`() {
-        assertEquals(RestTone.Deep, RestTone.of(null))
-        assertEquals(RestTone.Deep, RestTone.of("nonsense"))
-        assertEquals(listOf("deep", "bright", "gong", "soft", "wood"), RestTone.entries.map { it.key })
+        assertEquals(RestTone.SoftBell, RestTone.of(null))
+        assertEquals(RestTone.SoftBell, RestTone.of("nonsense"))
+        assertEquals(listOf("soft-bell", "boxing-bell", "glass-ping", "marimba", "two-note-rise", "deep", "bright", "gong", "soft", "wood"), RestTone.entries.map { it.key })
         for (tone in RestTone.entries) assertEquals(tone, RestTone.of(tone.key))
-        assertEquals("Deep bell", RestTone.entries.first().label)
+        assertEquals("Soft bell", RestTone.entries.first().label)
+        assertEquals(FinishTone.RisingTriad, FinishTone.of(null))
+        for (tone in FinishTone.entries) assertEquals(tone, FinishTone.of(tone.key))
     }
 }

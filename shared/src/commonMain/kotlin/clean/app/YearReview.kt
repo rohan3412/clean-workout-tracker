@@ -17,11 +17,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +60,7 @@ fun YearInReviewLine(model: AppModel) {
     if (!yearReviewSeason(today) || !has) return
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Open your $year in review") { model.open(Screen.YearReview(year)) }.minTouch().padding(horizontal = Space.l),
+        Modifier.fillMaxWidth().onPressStart { model.warm(Screen.YearReview(year)) }.clickable(onClickLabel = "Open your $year in review") { model.open(Screen.YearReview(year)) }.minTouch().padding(horizontal = Space.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Your $year", Modifier.weight(1f), color = grey)
@@ -74,15 +76,17 @@ fun YearReviewScreen(model: AppModel, year: Int) {
     val bodyweights by model.bodyweights.collectAsState()
     val rule by model.oneRm.collectAsState()
     val years = remember(workouts) { yearsWithWorkouts(workouts) }
-    var shown by remember(year) { mutableStateOf(year) }
-    val review by produceState<YearReview?>(null, workouts, prs, settings, bodyweights, rule, shown) {
-        value = withContext(Dispatchers.Default) {
-            yearReview(
-                workouts, shown, { volumeOf(it, model::loadOf) },
-                { exercise, sessions -> progressOf(sessions, rule, model.loadTypeOf(exercise), bodyweights::at) }, prs,
-            )
-        }
-    }
+    var shown by rememberSaveable(year) { mutableStateOf(year) }
+    // Round 51: worked out off the main thread from the touch that opened the page (`AppModel.warm`) and kept for the next visit
+    // (`PageWork.kt`). Until it is there the page shows its bar and the years alone; before, it said "No workouts in 2026" for that moment.
+    var figures by remember(shown) { mutableStateOf(model.yearReady(shown, workouts, prs, settings, bodyweights, rule)) }
+    LaunchedEffect(shown, workouts, prs, settings, bodyweights, rule) { figures = model.yearLater(shown, workouts, prs, settings, bodyweights, rule) }
+    val pick = rememberGymPick(model, workouts)
+    val atGym = remember(shown, pick.gym, pick.workouts, prs, settings, bodyweights, rule) { pick.gym?.let { model.makeYear(shown, pick.workouts, prs, bodyweights, rule) } }
+    val here = atGym ?: figures
+    val review = here?.review
+    // The years either side, ready for their chips.
+    LaunchedEffect(shown, figures != null) { if (figures != null) for (y in years) if (y == shown - 1 || y == shown + 1) model.warm(Screen.YearReview(y)) }
     val platform = LocalPlatform.current
     Scaffold(containerColor = pageContainer(), topBar = {
         BackBar("Year in review", model::back) {
@@ -96,7 +100,9 @@ fun YearReviewScreen(model: AppModel, year: Int) {
                     items(years, key = { it }) { y -> CleanChip(selected = y == shown, onClick = { shown = y }, label = { Text(y.toString()) }) }
                 }
             }
+            item(key = "gyms") { GymFilter(pick.gyms, pick.gym, pick.select) }
             val r = review
+            if (here == null) return@LazyColumn
             if (r == null) {
                 item { Text("No workouts in $shown.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 return@LazyColumn
@@ -153,7 +159,7 @@ fun YearReviewScreen(model: AppModel, year: Int) {
                         }
                     }
                     LabelValue("Best streak", "${plural(r.longestStreakWeeks, "week")} in a row")
-                    LabelValue("PRs", shortNumber(r.records)) { model.open(Screen.PersonalBests) }
+                    LabelValue("PRs", shortNumber(r.records), onPress = { model.warm(Screen.PersonalBests) }) { model.open(Screen.PersonalBests) }
                 }
             }
             if (r.topExercises.isNotEmpty()) item(key = "most-$shown") {

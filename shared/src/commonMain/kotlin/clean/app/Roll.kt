@@ -156,12 +156,6 @@ fun Modifier.settleIn(index: Int): Modifier = composed {
     Modifier.graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * rise }
 }
 
-/** [content] as one of a page's first rows: see [settleIn]. */
-@Composable
-fun Settle(index: Int, content: @Composable () -> Unit) {
-    Box(Modifier.settleIn(index), propagateMinConstraints = true) { content() }
-}
-
 // --- The calendar filling in a diagonal wave, the first time it is seen in a session ---
 
 /**

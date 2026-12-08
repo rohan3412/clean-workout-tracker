@@ -56,6 +56,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.drawBehind
 import clean.app.ui.theme.workoutSkin
 import clean.core.parseRestPresets
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -152,12 +157,46 @@ fun RestDisplay(
     }
 }
 
+/**
+ * How much of a rest is left, 1 at its start and 0 at its end, for a line or a ring that drains while it runs ([end] in epoch ms, [totalMillis] its
+ * length). It drains in [steps] even steps, the drawn length in pixels, each at its exact moment, and changes only when it reaches the next one: so the
+ * screen is drawn again only when the line can be seen to move (a two-minute rest across a 1080-pixel phone is 9 times a second), where following it
+ * frame by frame redrew the bar and its blur 60 to 120 times a second for the whole rest (measured on the emulator, 2026-12-03). A change of the
+ * rest's end or length (+15 s, -15 s) glides to the new place. With animations off it moves once a second with the clock ([now]); nothing then waits
+ * on a frame, so a screen with a rest running still comes to rest. Read the value when drawing, not in composition.
+ */
+@Composable
+internal fun rememberRestLeft(end: Long?, totalMillis: Long, now: Long, steps: Int, motion: Boolean): State<Float> {
+    fun at(time: Long) = if (end == null || totalMillis <= 0) 0f else ((end - time) / totalMillis.toFloat()).coerceIn(0f, 1f)
+    if (!motion) return rememberUpdatedState(at(now))
+    val left = remember { Animatable(at(currentMillis())) }
+    LaunchedEffect(end, totalMillis, steps) {
+        if (end == null || totalMillis <= 0) { left.snapTo(0f); return@LaunchedEffect }
+        val n = steps.coerceAtLeast(1)
+        val stepMs = totalMillis.toDouble() / n
+        var first = true
+        while (true) {
+            val remaining = end - currentMillis()
+            val stepsLeft = if (remaining <= 0) 0.0 else ceil(remaining / stepMs).coerceAtMost(n.toDouble())
+            val target = (stepsLeft / n).toFloat()
+            // A jump of more than a step (the rest changed, or the screen came back to it) glides there; the steps themselves are drawn at once.
+            if (first && abs(left.value - target) * n > 2f) left.animateTo(target, Motion.short()) else left.snapTo(target)
+            first = false
+            if (stepsLeft <= 0.0) break
+            val untilNext = remaining - (stepsLeft - 1) * stepMs
+            delay(untilNext.toLong().coerceAtLeast(16L) + 1)
+        }
+    }
+    return left.asState()
+}
+
 /** The bar itself, with E14's swipe: down follows the finger with resistance, then either hides it or springs back. [kept] is the rest's end and its length in seconds. */
 @Composable
-private fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (Int) -> Unit, onSkip: () -> Unit, onHide: () -> Unit, onOptions: () -> Unit) {
+internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (Int) -> Unit, onSkip: () -> Unit, onHide: () -> Unit, onOptions: () -> Unit, mark: Modifier = Modifier) {
     val now = nowMillis()
     val left = ((kept[0] - now) / 1000).coerceAtLeast(0)
-    val drain = animateFloatAsState(((kept[0] - now) / (kept[1] * 1000f)).coerceIn(0f, 1f), Motion.clock(), label = "rest bar")
+    var width by remember { mutableStateOf(0) }
+    val drain = rememberRestLeft(kept[0], kept[1] * 1000L, now, width, motion)
     val drag = remember { Animatable(0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var height by remember { mutableStateOf(1) }
@@ -193,7 +232,7 @@ private fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (In
         },
     ) {
         Column(
-            Modifier.fillMaxWidth().testTag("rest bar").glass(GlassWindowShape, lift = 12.dp).clip(GlassWindowShape)
+            Modifier.fillMaxWidth().testTag("rest bar").then(mark).onSizeChanged { width = it.width }.glass(GlassWindowShape, lift = 12.dp).clip(GlassWindowShape)
                 .drawBehind { drawRect(track, Offset(0f, size.height - line), androidx.compose.ui.geometry.Size(size.width * drain.value, line)) }
                 .padding(start = Space.l, end = Space.s, top = Space.xs, bottom = Space.m),
         ) {

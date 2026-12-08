@@ -59,14 +59,16 @@ class LookTest {
     }
 
     @Test
-    fun `there are twelve themes, Graphite first, and an unknown one is Graphite`() {
+    fun `there are eight themes, Graphite first, and an unknown one is Graphite`() {
         assertEquals(ACCENT_CHOICES, ACCENTS.keys.toList())
         assertEquals(ACCENT_CHOICES, THEMES.keys.toList())
-        assertEquals(12, THEMES.size)
+        assertEquals(8, THEMES.size)
         assertEquals("Graphite", resolveLook(accent = "Mono").themeName)
         // The old six are not themes: the migration turns them into one, the look itself falls back.
         assertEquals("Graphite", resolveLook(accent = "Blue").themeName)
-        assertEquals("Ember", resolveLook(accent = "Ember").themeName)
+        assertEquals("Saffron", resolveLook(accent = "Saffron").themeName)
+        // The four dropped in Round 42 fall back (the migration moves anyone who chose one).
+        assertEquals("Graphite", resolveLook(accent = "Ember").themeName)
     }
 
     @Test
@@ -108,7 +110,7 @@ class LookTest {
     fun `Crimson draws what deletes in the text colour, the others in red`() {
         val crimson = resolveLook("dark", accent = "Crimson")
         assertEquals(crimson.text, crimson.meaning().danger)
-        assertNotEquals(resolveLook("dark", accent = "Ember").text, resolveLook("dark", accent = "Ember").meaning().danger)
+        assertNotEquals(resolveLook("dark", accent = "Saffron").text, resolveLook("dark", accent = "Saffron").meaning().danger)
     }
 
     @Test
@@ -135,7 +137,7 @@ class LookTest {
             assertEquals(light.accent.second, light.scale.last())
         }
         // A different accent gives a different scale; the old orange ramp is gone.
-        assertNotEquals(resolveLook(accent = "Graphite").scale, resolveLook(accent = "Green").scale)
+        assertNotEquals(resolveLook(accent = "Graphite").scale, resolveLook(accent = "Chartreuse").scale)
     }
 
     @Test
