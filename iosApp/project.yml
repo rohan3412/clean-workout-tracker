@@ -48,7 +48,9 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Ember AppIcon-Crimson AppIcon-Moss AppIcon-Ocean AppIcon-Plum AppIcon-Ice AppIcon-Rose"
         # embedAndSignAppleFrameworkForXcode puts the framework here.
         FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
-        OTHER_LDFLAGS: "$(inherited) -framework Shared"
+        # UIKit is linked weakly so that a class newer than the deployment target (the guarded calls in iosMain) is nil on an older
+        # iPhone instead of stopping the app as it opens.
+        OTHER_LDFLAGS: "$(inherited) -framework Shared -weak_framework UIKit"
     preBuildScripts:
       - name: Build the Shared framework (Gradle)
         basedOnDependencyAnalysis: false
