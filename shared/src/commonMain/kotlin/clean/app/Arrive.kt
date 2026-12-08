@@ -28,34 +28,17 @@ fun rememberLanding(kinds: Set<PrKind>): Set<PrKind> {
 }
 
 /**
- * A PR badge that has just been earned: it scales in with [Motion.reward]'s bounce and one light highlight sweeps across it once
- * ([Motion.shimmer]). [on] false (a badge that was already there) is no change.
+ * A PR plaque that has just been earned: it pops once, scaling in with [Motion.reward]'s bounce (Round 42, I-151: the plaque has no highlight sweep, since it is a flat pill).
+ * [on] false (a badge that was already there) is no change.
  */
 @Composable
 fun Modifier.landing(on: Boolean): Modifier {
     if (!on || !LocalMotion.current) return this
     val pop = remember { Animatable(0f) }
-    val sweep = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        launch { pop.animateTo(1f, Motion.reward()) }
-        sweep.animateTo(1f, Motion.shimmer())
-    }
+    LaunchedEffect(Unit) { pop.animateTo(1f, Motion.reward()) }
     return graphicsLayer {
         scaleX = pop.value; scaleY = pop.value
         alpha = pop.value.coerceIn(0f, 1f)
-        // The highlight is drawn only where the badge is, so it needs a layer of its own.
-        compositingStrategy = CompositingStrategy.Offscreen
-    }.drawWithContent {
-        drawContent()
-        val s = sweep.value
-        if (s > 0f && s < 1f) {
-            val band = size.width * 0.5f
-            val x = -band + (size.width + 2f * band) * s
-            drawRect(
-                Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.6f), Color.Transparent), startX = x - band / 2f, endX = x + band / 2f),
-                blendMode = BlendMode.SrcAtop,
-            )
-        }
     }
 }
 

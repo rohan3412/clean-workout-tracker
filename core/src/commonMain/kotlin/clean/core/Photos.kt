@@ -173,7 +173,7 @@ fun photosSummary(pics: List<Pic>, now: LocalDateTime): String {
     val first = pics.minOf { it.at }
     val last = pics.maxOf { it.at }
     val lastText = relativeTime(last, now)?.let { if (it == "just now") "last one just now" else "last $it" }
-        ?: "last ${last.dayOfMonth} ${last.month.englishName(false)}"
+        ?: "last ${last.day} ${last.month.englishName(false)}"
     return listOfNotNull(
         "${pics.size} ${if (pics.size == 1) "photo" else "photos"}",
         if (progress > 0) "$progress progress" else null,

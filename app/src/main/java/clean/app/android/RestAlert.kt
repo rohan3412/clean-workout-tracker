@@ -36,6 +36,8 @@ import kotlinx.coroutines.runBlocking
 object RestAlert {
     private const val COUNTDOWN = "clean.app.REST_COUNTDOWN"
     private const val END = "clean.app.REST_END"
+    /** Round 47: the warning [clean.core.REST_WARN_SECONDS] before the end (kv `rest.warn`, on unless "off"). */
+    internal const val WARN = "clean.app.REST_WARN"
     internal const val ADD = "clean.app.REST_ADD"
     internal const val SKIP = "clean.app.REST_SKIP"
     /** Seconds the notification's "+15 s" adds. */
@@ -95,6 +97,9 @@ object RestAlert {
         val alarms = context.getSystemService(AlarmManager::class.java)
         set(alarms, maxOf(System.currentTimeMillis(), end - 5000), alarmFor(context, COUNTDOWN, end, PendingIntent.FLAG_UPDATE_CURRENT))
         set(alarms, end, alarmFor(context, END, end, PendingIntent.FLAG_UPDATE_CURRENT))
+        // The warning is always set for a rest long enough to have one; the receiver reads whether it is wanted when it goes off.
+        clean.core.restWarnAt(end, total, System.currentTimeMillis())?.let { set(alarms, it, alarmFor(context, WARN, end, PendingIntent.FLAG_UPDATE_CURRENT)) }
+            ?: alarmFor(context, WARN, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
         // With the workout notification on, it carries the countdown and the buttons itself (WorkoutNotice), so there is only one notification.
         if (inWorkoutNotice) context.getSystemService(NotificationManager::class.java).cancel(RUNNING_ID) else post(context, end, key, total, next)
     }
@@ -109,6 +114,10 @@ object RestAlert {
         if (!manager.areNotificationsEnabled()) return
         channels(context)
         val left = (end - System.currentTimeMillis()).coerceAtLeast(0)
+        if (Build.VERSION.SDK_INT >= 36) {
+            manager.notify(RUNNING_ID, liveUpdate(context, QUIET_CHANNEL, "Rest", next, end, total, key, next).build())
+            return
+        }
         // The collapsed view is the one-line form, since the shade shows a silent notification collapsed and the larger
         // layout does not fit there; the system's own arrow opens the larger one.
         val small = RemoteViews(context.packageName, R.layout.notif_rest_compact)
@@ -130,10 +139,28 @@ object RestAlert {
         )
     }
 
+    /**
+     * Round 55 (the user's ask: a rest timer "similar to how BeReal uses it and Zomato uses it"): on Android 16 and later the countdown is a Live
+     * Update, the kind of notification Android promotes to a chip in the status bar counting down, kept at the top of the lock screen and the shade.
+     * Android only promotes a notification in its own standard look, so this one has no layout of its own: the title, the next set and a
+     * countdown to [end], which the status-bar chip shows, with "+15 s" and "Skip". No progress bar: Android does not move one by itself,
+     * and redrawing it every second would wake the phone for nothing. It needs the
+     * POST_PROMOTED_NOTIFICATIONS permission (in the manifest, granted on install; the user can turn Live Updates off for the app in Settings,
+     * and then it is an ordinary notification). As before, only while the app is behind or the screen is off.
+     */
+    internal fun liveUpdate(context: Context, channel: String, title: String, text: String?, end: Long, total: Int, key: String?, next: String?): Notification.Builder {
+        val builder = builder(context, channel).setContentTitle(title).setContentText(text)
+            .setWhen(end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(button(context, "+$MORE s", ADD, end, key, total, next)).addAction(button(context, "Skip", SKIP, end, key, total, next))
+        if (Build.VERSION.SDK_INT >= 36) builder.setRequestPromotedOngoing(true)
+        return builder
+    }
+
     /** Takes back the alarms and both notifications: the app is in front again, or the rest is over or skipped. */
     fun cancel(context: Context) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        for (action in listOf(COUNTDOWN, END)) alarmFor(context, action, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
+        for (action in listOf(COUNTDOWN, END, WARN)) alarmFor(context, action, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel(RUNNING_ID)
         manager.cancel(OVER_ID)
@@ -155,6 +182,28 @@ object RestAlert {
         // Alarm usage, so the phone does not drop the buzzes because the app is not in front.
         if (Build.VERSION.SDK_INT >= 33) vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
         else vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+    }
+
+    /**
+     * The warning that the rest is nearly up (Round 47): one short buzz, as an alarm so the phone does not drop it while the app is behind, and with
+     * [tick] the wood block quietly at the alarm volume.
+     */
+    @Suppress("DEPRECATION")
+    internal fun warn(context: Context, tick: Boolean) {
+        val vibrator = context.getSystemService(Vibrator::class.java)
+        val effect = VibrationEffect.createOneShot(250, VibrationEffect.DEFAULT_AMPLITUDE)
+        if (vibrator != null) {
+            if (Build.VERSION.SDK_INT >= 33) vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+            else vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+        }
+        if (tick) runCatching {
+            val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            android.media.MediaPlayer.create(context, R.raw.wood_block, attributes, context.getSystemService(android.media.AudioManager::class.java).generateAudioSessionId())?.apply {
+                setVolume(0.45f, 0.45f)
+                setOnCompletionListener { it.release() }
+                start()
+            }
+        }
     }
 
     /** "Rest over", with the sound chosen, or quietly when [tone] is null. */
@@ -195,6 +244,7 @@ class RestAlertReceiver : BroadcastReceiver() {
         val dao = CleanDb.open(context).dao()
         when (intent.action) {
             "clean.app.REST_COUNTDOWN" -> if (restEndOf(dao).vibrate) RestAlert.countdown(context, intent.getLongExtra("end", 0))
+            RestAlert.WARN -> if (dao.get("rest.warn") != "off") RestAlert.warn(context, dao.get("rest.warn.tick") == "on")
             RestAlert.ADD, RestAlert.SKIP -> {
                 // The app is gone: the alarms and the stored rest are changed here.
                 val add = intent.action == RestAlert.ADD

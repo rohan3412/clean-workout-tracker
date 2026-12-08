@@ -92,7 +92,95 @@ def chime():
     return out
 
 
+def additive(pitches, length, partials, attack=0.005, vol=1.0, shape="sine"):
+    """Notes made of [partials] (ratio, loudness): each (frequency, start seconds, ring seconds) rises in [attack] and then
+    falls to nothing over its ring time, higher partials a little sooner (a struck bar or bell dies from the top)."""
+    out = [0.0] * int(RATE * length)
+    for freq, start, ring in pitches:
+        for ratio, amp in partials:
+            life = ring / (1 + ratio * 0.18) if ratio > 1 else ring
+            for n in range(int(RATE * (life + 0.05))):
+                t = n / RATE
+                i = int((start + t) * RATE)
+                if i >= len(out):
+                    break
+                env = min(1.0, t / attack) * math.exp(-t * 9.21 / life)
+                ph = 2 * math.pi * freq * ratio * t
+                wave_ = math.sin(ph) if shape == "sine" else (2 / math.pi) * math.asin(math.sin(ph))
+                out[i] += vol * amp * env * wave_
+    for n in range(200):
+        out[-1 - n] *= n / 200
+    return out
+
+
+def ring_strike(freq, start, out, loud=1.0):
+    """One strike of a ring bell added into [out]: a ringing set of inharmonic partials and a short burst of high noise."""
+    random.seed(11)
+    parts = [(1, 1.0), (1.5, 0.3), (2, 0.55), (2.76, 0.5), (4.1, 0.35), (5.4, 0.25), (6.9, 0.15)]
+    for ratio, amp in parts:
+        life = 2.4 / (1 + ratio * 0.18) if ratio > 1 else 2.4
+        for n in range(int(RATE * (life + 0.05))):
+            t = n / RATE
+            i = int((start + t) * RATE)
+            if i >= len(out):
+                break
+            out[i] += loud * 0.2 * amp * min(1.0, t / 0.002) * math.exp(-t * 9.21 / life) * math.sin(2 * math.pi * freq * ratio * t)
+    prev = 0.0
+    for n in range(int(RATE * 0.04)):
+        i = int((start + n / RATE) * RATE)
+        if i >= len(out):
+            break
+        raw = random.uniform(-1, 1)
+        out[i] += loud * 0.16 * (1 - n / (RATE * 0.04)) ** 3 * (raw - prev)  # first difference: noise with the lows taken out
+        prev = raw
+
+
+def soft_bell():
+    return additive([(784.0, 0.0, 1.6)], 1.8, [(1, 1.0), (2.76, 0.45), (5.4, 0.2)])
+
+
+def two_note_rise():
+    return additive([(659.0, 0.0, 0.5), (988.0, 0.16, 0.9)], 1.2, [(1, 1.0)])
+
+
+def marimba():
+    return additive([(523.0, 0.0, 0.35), (659.0, 0.13, 0.35), (784.0, 0.26, 0.5)], 0.9, [(1, 1.0), (4, 0.3)])
+
+
+def glass_ping():
+    return additive([(1318.0, 0.0, 1.8)], 2.0, [(1, 1.0), (3.01, 0.25)])
+
+
+def boxing_bell():
+    out = [0.0] * int(RATE * 2.8)
+    ring_strike(1180.0, 0.0, out)
+    ring_strike(1180.0, 0.16, out)
+    for n in range(200):
+        out[-1 - n] *= n / 200
+    return out
+
+
+def finish_triad():
+    return additive([(523.0, 0.0, 0.9), (659.0, 0.14, 0.9), (784.0, 0.28, 0.9)], 1.4, [(1, 1.0), (2, 0.3)])
+
+
+def finish_chord():
+    return additive([(392.0, 0.0, 1.8), (494.0, 0.0, 1.8), (587.0, 0.0, 1.8)], 2.0, [(1, 1.0)], shape="triangle")
+
+
+def finish_flourish():
+    return additive([(523.0, 0.0, 0.4), (659.0, 0.09, 0.4), (784.0, 0.18, 0.4), (1047.0, 0.27, 1.2)], 1.6, [(1, 1.0), (2, 0.25)])
+
+
 OUT.mkdir(parents=True, exist_ok=True)
+write("soft_bell.wav", soft_bell())
+write("two_note_rise.wav", two_note_rise())
+write("marimba.wav", marimba())
+write("glass_ping.wav", glass_ping())
+write("boxing_bell.wav", boxing_bell())
+write("finish_triad.wav", finish_triad(), -4.0)
+write("finish_chord.wav", finish_chord(), -4.0)
+write("finish_flourish.wav", finish_flourish(), -4.0)
 write("bell.wav", bright_bell())
 write("bell_deep.wav", deep_bell())
 write("gong.wav", gong())

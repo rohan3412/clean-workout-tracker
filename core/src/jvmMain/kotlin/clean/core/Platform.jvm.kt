@@ -40,4 +40,5 @@ actual class ConcurrentCache<K : Any, V : Any> actual constructor() {
     actual operator fun get(key: K): V? = map[key]
     actual operator fun set(key: K, value: V) { map[key] = value }
     actual fun getOrPut(key: K, make: () -> V): V = map.getOrPut(key, make)
+    actual fun remove(key: K) { map.remove(key) }
 }

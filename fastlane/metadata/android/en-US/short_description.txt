@@ -1,0 +1,1 @@
+Offline workout tracker: records per exercise, body map, Strong CSV in and out

@@ -82,7 +82,7 @@ class Round23Test {
     private val bench = names[0]
 
     /** A profile with thirty weeks of three workouts a week, one in the week still running, a height and three kinds of measurement. */
-    private fun launch(unit: String = "kg", measurements: Boolean = true): ActivityScenario<MainActivity> {
+    private fun launch(unit: String = "kg", measurements: Boolean = true, workoutThisMonth: Boolean = false): ActivityScenario<MainActivity> {
         runBlocking {
             val repo = Repo(CleanDb.open(ApplicationProvider.getApplicationContext()))
             val id = repo.createProfile("Rohan")
@@ -109,6 +109,9 @@ class Round23Test {
             }
             // The week still running has a workout in it (the Monday, or today when it is Monday), earlier in the day than any other.
             add(clean.core.weekStart(LocalDate.now()), 7)
+            // On the first days of a month the three-a-week pattern has not reached it yet (the week's Monday may still be last month's): a test that needs this month to have
+            // a workout asks for one, on the 1st, so it does not depend on the date it runs on.
+            if (workoutThisMonth && rows.none { it.date.startsWith(java.time.YearMonth.now().toString()) }) add(LocalDate.now().withDayOfMonth(1), 6)
             repo.dao.insertRows(rows.map { RowEntity.of(id, it) })
             for (t in listOf("Push", "Pull", "Legs")) {
                 val blocks = names.take(6).joinToString(",") { "{\"exercise\":\"$it\",\"sets\":[\"\",\"\",\"\"]}" }
@@ -322,7 +325,7 @@ class Round23Test {
     // ---- 3. Month ----
 
     @Test fun theMonthPageHasAHeroACalendarBarsAndStepsBetweenMonths() {
-        val s = launch()
+        val s = launch(workoutThisMonth = true)
         val now = YearMonth.now()
         open(Screen.Month(now.toString()))
         for (word in listOf("Volume", "Month before", "Month after", "Calendar", "Sets per muscle", "Workouts")) see(word)

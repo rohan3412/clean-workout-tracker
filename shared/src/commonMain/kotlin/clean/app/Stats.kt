@@ -191,15 +191,6 @@ fun weighIns(model: AppModel): List<Pair<LocalDate, Double>> {
 fun weightLine(weights: List<Pair<LocalDate, Double>>): List<Double> =
     weights.filter { it.first >= LocalDate.now().minusWeeks(WEEKS.toLong()) }.groupBy { weekStart(it.first) }.toList().sortedBy { it.first }.map { it.second }.map { w -> w.sumOf { it.second } / w.size }
 
-/** The PRs set in the last 30 days, as the tile and Progress count them. */
-@Composable
-fun recentPrCount(model: AppModel): Double {
-    val workouts by model.workouts.collectAsState()
-    val allPrs by model.prs.collectAsState()
-    val since = LocalDate.now().minusDays(30).toString()
-    return remember(workouts, allPrs, since) { workouts.filter { it.day >= since }.sumOf { w -> recordCount(w, allPrs[w.date].orEmpty()) } }
-}
-
 /**
  * Activity, the same on Home and on Progress, on the page with no card: the title with "since <month>" at its right, a Time / Volume switch,
  * the calendar scrolling back to the first workout (it opens at the present), and under it how far back it goes and the colour scale. The
@@ -270,7 +261,7 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
  * (the pager draws one copy of it above both pages while they slide, at the y between the two) and is hidden while that copy is up.
  */
 @Composable
-fun ActivityItem(model: AppModel, tab: Tab, state: androidx.compose.foundation.lazy.LazyListState) {
+fun ActivityItem(model: AppModel, tab: Tab, state: androidx.compose.foundation.lazy.LazyListState, resting: () -> Boolean = { true }) {
     val y = model.activityY.getValue(tab)
     val height = model.activityH.getValue(tab)
     val nat = model.activityNat.getValue(tab)
@@ -286,7 +277,8 @@ fun ActivityItem(model: AppModel, tab: Tab, state: androidx.compose.foundation.l
     val gap = if (mine.isNaN() || theirs.isNaN()) 0f else (theirs - mine).coerceAtLeast(0f)
     Column(
         Modifier.fillMaxWidth().onGloballyPositioned {
-            if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) {
+            // Not while Home's list is pulled past an end (round 58: the pull now places the list lower, which moves this too).
+            if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 && resting()) {
                 val at = it.positionInRoot().y
                 nat.floatValue = at
                 if (abs(at - stored(tab)).let { d -> d.isNaN() || d > 0.5f }) model.setOption("activity.nat.${tab.name}", at.toString())
@@ -439,9 +431,6 @@ fun HoldPeekBox(tag: String, peek: (@Composable ColumnScope.() -> Unit)?, modifi
     }
 }
 
-private val SHORT_DAY = LocalePattern("d MMM")
-
-
 /**
  * A tile (Lit): a smaller card on Home, the tint at 4.5 % with a lit edge, at least 132 dp tall. [label] is its small grey caption, with [action]
  * (a round button) at the right; the whole tile opens a page, growing out of the card [key]. In a row the tiles take the row's height.
@@ -532,15 +521,15 @@ private fun FitValue(text: String, style: androidx.compose.ui.text.TextStyle, ro
  * to side above a faint fill to the bottom; with [wash] a soft wash of the accent fades under the line and a dot marks its end.
  */
 @Composable
-fun Sparkline(values: List<Double>, modifier: Modifier = Modifier, edge: Boolean = false, height: Dp = if (edge) 44.dp else 28.dp, morph: String? = null, wash: Boolean = false, goal: Double? = null, reveal: () -> Float = { 1f }) {
+fun Sparkline(values: List<Double>, modifier: Modifier = Modifier, edge: Boolean = false, height: Dp = if (edge) 44.dp else 28.dp, morph: String? = null, wash: Boolean = false, goal: Double? = null, reveal: () -> Float = { 1f }, minSpan: Double = 0.0) {
     val color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
     val density = LocalDensity.current
     val pad = with(density) { 2.dp.toPx() }
     val padX = if (edge) 0f else pad
     val top = if (edge) with(density) { 4.dp.toPx() } else pad
     val bottom = if (edge) with(density) { 10.dp.toPx() } else pad
-    val low = minOf(values.min(), goal ?: Double.MAX_VALUE)
-    val span = (maxOf(values.max(), goal ?: Double.MIN_VALUE) - low).takeIf { it > 0 }
+    // The scale is at least [minSpan] tall ([clean.core.sparkRange]), so a small wobble is drawn small.
+    val (low, span) = clean.core.sparkRange(values, goal, minSpan)
     fun line(size: Size): Pair<FloatArray, FloatArray> = FloatArray(values.size) { padX + it.toFloat() / (values.size - 1) * (size.width - 2 * padX) } to
         // A level line runs along the middle.
         FloatArray(values.size) { if (span == null) size.height / 2 else top + (1 - ((values[it] - low) / span).toFloat()) * (size.height - top - bottom) }
@@ -701,9 +690,19 @@ private fun Calendar(
                 val seen = scroll.value
                 val from = ((seen / c).toInt() - 3).coerceAtLeast(0)
                 val to = (((seen + viewport) / c).toInt() + 1).coerceAtMost(weeks - 1)
+                val labelAlpha = paint.alpha
                 for (week in from..to) {
-                    // Label the column in which a month begins; January carries the year.
-                    labels[week]?.let { paint.draw(drawContext.canvas, it, week * c, c * 0.7f) }
+                    // Label the column in which a month begins; January carries the year. A label sliding off the left edge fades as it goes, so a
+                    // cut-off end of a month's name ("n" of Jun) is never left at the edge.
+                    labels[week]?.let {
+                        val x = week * c
+                        val shown = if (x >= seen) 1f else (1f - (seen - x) / (c * 1.5f)).coerceIn(0f, 1f)
+                        if (shown > 0f) {
+                            paint.alpha = (labelAlpha * shown).toInt()
+                            paint.draw(drawContext.canvas, it, x, c * 0.7f)
+                            paint.alpha = labelAlpha
+                        }
+                    }
                     for (day in 0 until 7) {
                         val at = week * 7 + day
                         if (at > todayAt) continue

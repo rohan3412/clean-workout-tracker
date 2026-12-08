@@ -23,6 +23,24 @@ class BodyPathsTest {
     }
 
     @Test
+    fun `the female figure has the same limbs twinned and shades every muscle and head the male one does`() {
+        for ((name, view) in listOf("front" to BODY_FRONT_FEMALE, "back" to BODY_BACK_FEMALE)) {
+            val counts = view.filter { it.side != null }.groupingBy { Triple(it.muscle, it.head, it.side) }.eachCount()
+            for ((key, n) in counts) {
+                val other = if (key.third == Side.LEFT) Side.RIGHT else Side.LEFT
+                assertEquals("female $name ${key.first} ${key.second}", n, counts[Triple(key.first, key.second, other)])
+            }
+        }
+        val male = (BODY_FRONT + BODY_BACK)
+        val female = (BODY_FRONT_FEMALE + BODY_BACK_FEMALE)
+        assertEquals(male.mapNotNull { it.muscle }.toSet(), female.mapNotNull { it.muscle }.toSet())
+        assertEquals(male.mapNotNull { it.head }.toSet(), female.mapNotNull { it.head }.toSet())
+        // The upper back is shaded on the female back by the rhomboids' own outlines, and the lats by the two big ones.
+        assertTrue(BODY_BACK_FEMALE.any { it.muscle == clean.core.Muscle.UPPER_BACK && it.head == null })
+        assertEquals(2, BODY_BACK_FEMALE.count { it.muscle == clean.core.Muscle.LATS })
+    }
+
+    @Test
     fun `only the neck's centre, the head and the hair lie across the midline`() {
         val across = (BODY_FRONT + BODY_BACK).filter { it.side == null }
         assertTrue(across.all { it.muscle == null || it.muscle == clean.core.Muscle.NECK })

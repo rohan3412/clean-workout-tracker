@@ -45,6 +45,12 @@ object WorkoutNotice {
                 .setContentTitle(name.ifBlank { "Workout" })
                 .setContentIntent(PendingIntent.getActivity(context, 4, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true)
+        if (rest != null && android.os.Build.VERSION.SDK_INT >= 36) {
+            // Round 55: on Android 16 and later the rest is a Live Update, a counting-down chip in the status bar (RestAlert.liveUpdate).
+            manager.notify(ID, RestAlert.liveUpdate(context, CHANNEL, name.ifBlank { "Workout" }, listOfNotNull("Rest", rest.next).joinToString(" · "), rest.end, rest.total, rest.key, rest.next)
+                .setContentIntent(PendingIntent.getActivity(context, 4, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
+            return
+        }
         if (rest != null) {
             // The chronometer counts down to the end of the rest, as the rest notification's own does.
             builder.setContentText(listOfNotNull("Rest", rest.next).joinToString(" · "))
@@ -53,6 +59,9 @@ object WorkoutNotice {
                 .addAction(RestAlert.button(context, "Skip", RestAlert.SKIP, rest.end, rest.key, rest.total, rest.next))
         } else {
             builder.setContentText(text).setWhen(startMillis).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(false)
+            // Round 56 (the user's pick): on Android 16 and later the whole workout is a Live Update too, its time counting up in the status bar's
+            // chip, and during a rest the same notification counts the rest down (above). Shown only while the app is behind, as before.
+            if (android.os.Build.VERSION.SDK_INT >= 36) builder.setRequestPromotedOngoing(true)
             if (setDone) builder.addAction(
                 Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Set done", PendingIntent.getActivity(context, 7, tick, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build(),
             )

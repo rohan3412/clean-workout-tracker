@@ -27,6 +27,9 @@ object AutoBackupKeys {
     const val FREQ = "autobackup.freq"
     const val LAST = "autobackup.last"
     const val ERROR = "autobackup.error"
+    /** Round 57 (the user: the Back up button "just says failed without giving a reason"): the sentence when Clean may no longer write to the chosen
+     * folder (its permission was taken back, or the folder is gone); the notice then offers to choose it again. */
+    const val FOLDER_LOST = "Clean is no longer allowed to write to the backup folder. Choose it again"
 }
 
 /** How often the "Last backup" line is worked out again while the page is open, so "12 minutes ago" keeps up. */
@@ -67,7 +70,7 @@ fun AutoBackupSection(model: AppModel) {
             "Folder", value = if (folder.isEmpty()) "Not chosen" else null, summary = folderName, onClick = { pick() }, chevron = folder.isEmpty(),
             trailing = if (folder.isEmpty()) null else ({
                 SmallButton(
-                    if (model.backingUpNow) "Backing up" else "Back up", { model.backUpNow() }, Modifier.testTag("back up now"),
+                    if (model.backingUpNow) "Backing up" else "Back up", { model.backUpNow(chooseFolder = pick) }, Modifier.testTag("back up now"),
                     enabled = !model.backingUpNow, busy = model.backingUpNow, description = if (model.backingUpNow) "Backing up now" else "Back up now",
                 )
             }),

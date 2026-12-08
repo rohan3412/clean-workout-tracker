@@ -62,6 +62,14 @@ object Health {
         false
     }
 
+    suspend fun stepsAllowed(context: Context): Boolean = try {
+        available(context) && STEPS_PERMISSION in HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+
     /** Today's steps from every app that wrote them, or null when Health Connect is not on the phone, the reading is not allowed, it fails, or there are none. */
     suspend fun stepsToday(context: Context): Long? = try {
         if (!available(context)) null else {

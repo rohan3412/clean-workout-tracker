@@ -1,5 +1,7 @@
 package clean.app
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -139,13 +141,14 @@ fun SetsBar(value: Double, scaleMax: Double, color: Color, modifier: Modifier = 
 
 /**
  * A month's days as a small calendar, Monday first: a day trained is shaded by the time spent that day (the Calendar's own scale, [palette], faintest to
- * strongest), a rest day is the quiet fill. Tapping a day (not one still to come) is [onDay]; the day says what it holds to a screen reader.
+ * strongest), a rest day is the quiet fill. Days still to come are not drawn, and today sits on a disc, as on the Calendar. Tapping a day is [onDay];
+ * the day says what it holds to a screen reader.
  */
 @Composable
 fun MonthGrid(month: YearMonth, seconds: Map<LocalDate, Long>, counts: Map<LocalDate, Int>, today: LocalDate, palette: List<Color>, onDay: (LocalDate) -> Unit) {
     val top = seconds.values.maxOrNull()?.takeIf { it > 0 } ?: 1L
     val empty = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    val cells: List<LocalDate?> = List(month.atDay(1).dayOfWeek.isoDayNumber - 1) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
+    val cells: List<LocalDate?> = List(month.atDay(1).dayOfWeek.isoDayNumber - 1) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }.filter { it <= today }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
         Row {
             for (d in "MTWTFSS") Text(d.toString(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -155,17 +158,20 @@ fun MonthGrid(month: YearMonth, seconds: Map<LocalDate, Long>, counts: Map<Local
                 if (day == null) { Spacer(Modifier.weight(1f)); continue }
                 val s = seconds[day] ?: 0L
                 val n = counts[day] ?: 0
-                val future = day > today
                 val fill = if (s <= 0L) empty else shade(palette, s.toDouble() / top)
                 Box(
                     Modifier.weight(1f).height(32.dp).background(fill, SmallShape)
-                        .then(if (future) Modifier else Modifier.clickable { onDay(day) })
+                        .clickable { onDay(day) }
                         .semantics(mergeDescendants = true) { contentDescription = "${prettyDay(day)}, " + (if (n == 0) "no workout" else plural(n, "workout")) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        day.dayOfMonth.toString(), style = MaterialTheme.typography.labelSmall, fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
-                        color = if (future) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else if (s <= 0L) MaterialTheme.colorScheme.onSurfaceVariant else fill.readableOn(),
+                    if (day == today) Box(
+                        Modifier.size(24.dp).background(MaterialTheme.colorScheme.onSurface, clean.app.ui.theme.PillShape).testTag("today"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.surface) }
+                    else Text(
+                        day.dayOfMonth.toString(), style = MaterialTheme.typography.labelSmall,
+                        color = if (s <= 0L) MaterialTheme.colorScheme.onSurfaceVariant else fill.readableOn(),
                     )
                 }
             }
@@ -197,9 +203,9 @@ fun PrChipRow(model: AppModel, row: PrRow, onClick: () -> Unit) {
 
 /** One muscle's line on the Month and Week pages: its name (opens the muscle), a bar drawn by [bar] and the figure, with a quieter [sub] under it. */
 @Composable
-fun SetsRow(label: String, value: String, spoken: String, sub: String? = null, onClick: () -> Unit, bar: @Composable (Modifier) -> Unit) {
+fun SetsRow(label: String, value: String, spoken: String, sub: String? = null, onPress: (() -> Unit)? = null, onClick: () -> Unit, bar: @Composable (Modifier) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.xxs).semantics(mergeDescendants = true) { contentDescription = spoken },
+        Modifier.fillMaxWidth().then(if (onPress != null) Modifier.onPressStart(onPress) else Modifier).clickable(onClick = onClick).padding(vertical = Space.xxs).semantics(mergeDescendants = true) { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.width(96.dp), maxLines = 1)

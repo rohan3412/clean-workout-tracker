@@ -22,7 +22,7 @@ object BackupFormat {
     private const val VERSION = 1
 
     /** The folders of the app's storage a backup carries. */
-    val FOLDERS = listOf("animations", "photos", "moments", "places", "avatars")
+    val FOLDERS = listOf("photos", "moments", "places", "avatars")
 
     /** Raised with a sentence fit to show the user. */
     class Refused(message: String) : Exception(message)
@@ -52,7 +52,7 @@ object BackupFormat {
     }
 
     /** What is in a backup zip: the manifest, the database file and the carried files (name below `files/`; only the folders Clean keeps, nothing that climbs out). */
-    class Opened(val manifest: BackupManifest, val db: ByteArray, val files: List<Pair<String, ByteArray>>, val hasAnimations: Boolean)
+    class Opened(val manifest: BackupManifest, val db: ByteArray, val files: List<Pair<String, ByteArray>>)
 
     /** Whether [bytes] is a zip holding a manifest. */
     fun isBackup(bytes: ByteArray): Boolean = runCatching { readZipItems(bytes) { it == MANIFEST }.isNotEmpty() }.getOrDefault(false)
@@ -67,20 +67,15 @@ object BackupFormat {
 
     /** Opens the zip, or throws [Refused] saying why it cannot be restored. [withFiles] false leaves the carried files unread (for looking inside). */
     fun open(bytes: ByteArray, withFiles: Boolean = true): Opened {
-        var animations = false
         val all = try {
-            readZipItems(bytes) { name ->
-                val carried = carriedName(name)
-                if (carried != null && carried.startsWith("animations/")) animations = true
-                name == MANIFEST || name == DB || (withFiles && carried != null)
-            }
+            readZipItems(bytes) { name -> name == MANIFEST || name == DB || (withFiles && carriedName(name) != null) }
         } catch (e: Exception) {
             throw Refused("That file is not a zip")
         }
         val manifest = readManifest(all.firstOrNull { it.name == MANIFEST }?.bytes?.decodeToString() ?: throw Refused("This zip is not a Clean backup"))
         val db = all.firstOrNull { it.name == DB }?.bytes ?: throw Refused("This backup has no database in it")
         val carried = all.mapNotNull { item -> carriedName(item.name)?.let { it to item.bytes } }
-        return Opened(manifest, db, carried, animations)
+        return Opened(manifest, db, carried)
     }
 
     /** The SQL the counts shown to the user are read with, in the order [contents] reads them. */

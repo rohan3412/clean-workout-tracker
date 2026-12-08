@@ -15,10 +15,12 @@ package clean.core
  * - not: the name has none of these (`-` for nothing).
  * - equipment: what the name says it is done with (`*` for anything); `none` is a name with no equipment in it.
  * A label is left out where the library already has that exercise under a name of its own
- * (`Lat Pulldown - Wide Grip (Cable)`, `Incline Bench Press (Barbell)`, `Hammer Curl (Dumbbell)`).
+ * (`Lat Pulldown (Cable) (Wide Grip)`, `Incline Bench Press (Barbell)`, `Hammer Curl (Dumbbell)`).
+ * Round 57 (the user's rules): labels stack, `Lat Pulldown (Cable) (Neutral Grip) (Shoulder Width)`, each label one the exercise's
+ * parent gets ([variationBase]); and a variation's page is its parent's, `Exercise (Equipment)` ([variationParent]).
  */
 private const val RULES = """
-Wide Grip, Close Grip | upper | pulldown, pull up, chin up, row, bench press, chest press, overhead press, shoulder press, military press, push up, curl | single, one arm, wrist, concentration, straight arm, hammer, diamond | barbell, ez bar, smith machine, cable, machine, plate loaded, band, bodyweight, weighted, assisted, none
+Wide Grip, Close Grip, Shoulder Width | upper | pulldown, pull up, chin up, row, bench press, chest press, overhead press, shoulder press, military press, push up, curl | single, one arm, wrist, concentration, straight arm, hammer, diamond | barbell, ez bar, smith machine, cable, machine, plate loaded, band, bodyweight, weighted, assisted, none
 Supinated, Neutral Grip | upper | pulldown, pull up | straight arm, reverse, kipping, scapular, negative | cable, machine, plate loaded, band, bodyweight, weighted, assisted, none
 Supinated, Pronated, Neutral Grip | upper | row, raise, pushdown, triceps extension | reverse, upright, lever, plate | dumbbell, cable, machine, plate loaded, band, kettlebell, bodyweight, suspension, none
 Supinated, Pronated | upper | row, raise | reverse, upright | barbell, ez bar, smith machine
@@ -27,6 +29,7 @@ Pronated | upper | curl | wrist, reverse | barbell, ez bar
 Neutral Grip | upper | bench press, chest press, overhead press, shoulder press | arnold | dumbbell, machine, plate loaded
 Single Arm | upper | row, pulldown, press, curl, raise, fly, pushdown, extension, kickback, pullover, shrug, crossover | push press, landmine | dumbbell, cable, machine, plate loaded, kettlebell, band
 Rope, Straight Bar, V Bar | upper | pushdown, triceps extension, curl, row, pulldown | single, one arm, bar, straight arm, upright, crossover | cable
+Seated | upper | face pull | - | cable, band
 Seated | upper | overhead press, shoulder press, military press, curl, lateral raise, front raise, triceps extension | standing, lying, incline, decline, preacher, concentration, spider, kneeling, bent over, wrist | dumbbell, barbell, ez bar, kettlebell, band
 Incline, Decline | upper | bench press, chest press, fly, push up, squeeze press | seated, standing, floor, pike, handstand, reverse, rear, low to high, high to low, feet up | *
 Incline | upper | curl, lateral raise, front raise | seated, standing, lying, preacher, concentration, spider, wrist, bent over | dumbbell
@@ -93,7 +96,8 @@ private val NOT_A_WORD = Regex("[^a-z0-9.]+")
 
 private fun words(name: String): String = name.lowercase().replace(NOT_A_WORD, " ").trim()
 
-private fun has(words: String, phrase: String): Boolean = " $words ".let { " $phrase " in it || " ${phrase}s " in it }
+/** Whether the lower-case [words] hold [phrase] as whole words, a plural counted (also what the heads rules use). */
+internal fun hasPhrase(words: String, phrase: String): Boolean = " $words ".let { " $phrase " in it || " ${phrase}s " in it }
 
 private fun key(words: String): String = words.split(' ').sorted().joinToString(" ")
 
@@ -105,9 +109,33 @@ private val LIBRARY_KEYS: Set<String> by lazy { LIBRARY.mapTo(HashSet()) { key(w
  * brackets hold something else (`Pull Up (Wide Grip)`): such a name is a variation already.
  */
 private fun equipmentOf(name: String): String? {
-    if (!name.endsWith(")")) return EQUIPMENT.firstOrNull { has(words(name), it.first) }?.second ?: "none"
+    if (!name.endsWith(")")) return EQUIPMENT.firstOrNull { hasPhrase(words(name), it.first) }?.second ?: "none"
     val inner = words(name.substringAfterLast('('))
-    return (EQUIPMENT + BRACKET_EQUIPMENT).firstOrNull { has(inner, it.first) }?.second
+    return (EQUIPMENT + BRACKET_EQUIPMENT).firstOrNull { hasPhrase(inner, it.first) }?.second
+}
+
+/** The equipment named in any of a name's brackets (Round 57: `Lat Pulldown (Cable) (Wide Grip)` is done with a cable), `none` when none names one. */
+private fun equipmentIn(name: String): String {
+    if (!name.endsWith(")")) return equipmentOf(name) ?: "none"
+    for (part in name.split('(').drop(1)) (EQUIPMENT + BRACKET_EQUIPMENT).firstOrNull { hasPhrase(words(part), it.first) }?.let { return it.second }
+    return "none"
+}
+
+// Round 56: the equipment that weighs the same at any gym.
+// Barbells are not: bars differ in weight between gyms (the user, 2026-12-05).
+private val GYM_FREE = setOf("dumbbell", "kettlebell", "plate", "band", "bodyweight", "weighted")
+
+/**
+ * Whether the gym makes no difference to an exercise (Round 56, the user's ask: "for things like dumbbells, maybe the gym shouldn't
+ * be counted, because it's independent of the gym"): dumbbells, kettlebells, a plate, a band and body weight are the same anywhere;
+ * machines, cables, a Smith machine, plate-loaded and assisted machines, and barbells (bars differ in weight) are not. A name without an equipment word is free only when it is logged as body
+ * weight or time ([load]); otherwise ("Leg Press") it is taken to depend on the gym.
+ */
+fun gymFree(name: String, load: LoadType): Boolean {
+    val all = words(name)
+    EQUIPMENT.firstOrNull { hasPhrase(all, it.first) }?.let { return it.second in GYM_FREE }
+    if (name.endsWith(")") && BRACKET_EQUIPMENT.any { hasPhrase(words(name.substringAfterLast('(')), it.first) }) return false
+    return load == LoadType.BODYWEIGHT || load == LoadType.TIMED
 }
 
 private fun same(label: String): List<String> = listOf(words(label)) + SAME_AS[label].orEmpty()
@@ -127,11 +155,11 @@ private fun labelsOf(exercise: LibraryExercise): List<String> {
     val siblings = OVERALL[name]?.let { VARIATIONS[it] }.orEmpty().filter { it != name }
     // The library has it already: the same words plus the label, or a sibling that says the label and is done with the same thing.
     fun covered(label: String) = same(label).any { said ->
-        key("$n $said") in LIBRARY_KEYS || siblings.any { has(words(it), said) && equipmentOf(it).let { e -> e == null || e == "none" || e == equipment } }
+        key("$n $said") in LIBRARY_KEYS || siblings.any { hasPhrase(words(it), said) && equipmentIn(it).let { e -> e == "none" || e == equipment } }
     }
     return PARSED.filter { rule ->
-        who in rule.who && (rule.words.isEmpty() || rule.words.any { has(n, it) }) && rule.not.none { has(n, it) } &&
-            (rule.equipment.isEmpty() || equipment in rule.equipment) && rule.labels.none { label -> same(label).any { has(n, it) } }
+        who in rule.who && (rule.words.isEmpty() || rule.words.any { hasPhrase(n, it) }) && rule.not.none { hasPhrase(n, it) } &&
+            (rule.equipment.isEmpty() || equipment in rule.equipment) && rule.labels.none { label -> same(label).any { hasPhrase(n, it) } }
     }.flatMap { it.labels }.distinct().filter { !covered(it) }
 }
 
@@ -155,6 +183,57 @@ fun generatedVariations(exercise: String): List<String> {
  */
 fun variationBase(name: String): String? {
     val open = name.lastIndexOf(" (")
-    if (open <= 0 || !name.endsWith(")") || name.substring(open + 2, name.length - 1) !in LABELS) return null
-    return name.take(open).takeIf { name in generatedVariations(it) }
+    if (open <= 0 || !name.endsWith(")")) return null
+    val label = name.substring(open + 2, name.length - 1)
+    if (label !in LABELS) return null
+    val rest = name.take(open)
+    if (name in generatedVariations(rest)) return rest
+    // Round 57: a label stacked on a variation (`Lat Pulldown (Cable) (Neutral Grip)` plus `Shoulder Width`) is one its parent gets on its
+    // own, put on a variation that is itself the library's or a rule-made one, never twice.
+    val parent = variationParent(rest)
+    if (parent == rest) return null
+    // Labels on one rule line are alternatives: a grip is wide or close, never both.
+    val already = brackets(rest).second
+    if (PARSED.any { r -> label in r.labels && r.labels.any { it in already } }) return null
+    val known = libraryExercise(rest) != null || variationBase(rest) != null
+    val offered = "$parent ($label)" in generatedVariations(parent) || libraryExercise("$parent ($label)") != null
+    return rest.takeIf { known && offered }
+}
+
+/** Bracket groups at the end of a name, outermost last: `Lat Pulldown (Cable) (Wide Grip)` is `Lat Pulldown` and [Cable, Wide Grip]. */
+private fun brackets(name: String): Pair<String, List<String>> {
+    val groups = ArrayList<String>()
+    var rest = name.trimEnd()
+    while (rest.endsWith(")")) {
+        val open = rest.lastIndexOf(" (")
+        if (open <= 0) break
+        val inner = rest.substring(open + 2, rest.length - 1)
+        if ('(' in inner || ')' in inner) break
+        groups.add(0, inner)
+        rest = rest.take(open)
+    }
+    return rest to groups
+}
+
+/** Words that make a first bracket the equipment, beyond [EQUIPMENT]: what a page of its own is kept for. */
+private val MORE_EQUIPMENT = listOf("treadmill", "bike", "rower", "elliptical", "chair", "ball", "trx", "rings", "ring", "box", "bench", "sled", "wheel", "roller", "landmine", "rope", "ez bar")
+
+/** Whether a bracket names equipment (a machine, a cable, a band...) rather than a way of doing the exercise. */
+private fun isEquipment(bracket: String): Boolean {
+    val w = words(bracket)
+    return EQUIPMENT.any { hasPhrase(w, it.first) } || MORE_EQUIPMENT.any { hasPhrase(w, it) }
+}
+
+/**
+ * Round 57 (the user's rule: "keep major equipment changes (like Barbell vs. Dumbbell) as separate parent exercises ... group grip,
+ * stance, and attachment variations as filterable chips under that parent page"): the exercise whose page a name belongs on,
+ * `Exercise (Equipment)`. Its brackets after the equipment are variations: `Lat Pulldown (Cable) (Wide Grip)` and
+ * `Triceps Pushdown (Cable) (Rope)` are on `Lat Pulldown (Cable)` and `Triceps Pushdown (Cable)`. A name whose first bracket is no
+ * equipment is a variation of the bare exercise (`Pull Up (Neutral Grip)` of `Pull Up`); a name with only its equipment
+ * (`Pull Up (Assisted)`, `Walking (Treadmill)`) or none is its own parent.
+ */
+fun variationParent(name: String): String {
+    val (movement, groups) = brackets(name)
+    if (groups.isEmpty() || movement.isBlank()) return name
+    return if (isEquipment(groups[0])) { if (groups.size == 1) name else "$movement (${groups[0]})" } else movement
 }

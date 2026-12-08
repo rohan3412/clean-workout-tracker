@@ -2,6 +2,7 @@
 
 package clean.app.ios
 
+import platform.Foundation.NSSelectorFromString
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.SavedStateHandle
@@ -231,7 +232,10 @@ object IosHost {
     fun setLandscape(on: Boolean) {
         landscapeOn = on
         onMain {
-            topViewController()?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            val top = topViewController()
+            // Turning the screen from code is iOS 16's; on an older iPhone the chart stays upright until the phone is turned.
+            if (top == null || !top.respondsToSelector(NSSelectorFromString("setNeedsUpdateOfSupportedInterfaceOrientations"))) return@onMain
+            top.setNeedsUpdateOfSupportedInterfaceOrientations()
             val scene = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstOrNull()
             scene?.requestGeometryUpdateWithPreferences(UIWindowSceneGeometryPreferencesIOS(supportedOrientations())) { }
         }
@@ -246,6 +250,8 @@ object IosHost {
         // Round 34: the twelve themes wear the nearest of these eight icons.
         "Slate" to null, "Saffron" to "AppIcon-Ember", "Green" to "AppIcon-Moss", "Teal" to "AppIcon-Moss", "Lagoon" to "AppIcon-Ice",
         "Cobalt" to "AppIcon-Ocean", "Iris" to "AppIcon-Plum", "Orchid" to "AppIcon-Rose",
+        // Round 42: the eight themes; Sand wears Graphite's icon and Chartreuse Moss's.
+        "Sand" to null, "Chartreuse" to "AppIcon-Moss",
     )
 
     fun applyIcon(theme: String) = onMain {

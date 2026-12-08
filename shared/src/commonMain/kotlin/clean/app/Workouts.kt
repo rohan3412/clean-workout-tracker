@@ -10,6 +10,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
@@ -89,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import clean.core.LoadType
 import clean.core.NoteItem
 import clean.core.Side
@@ -124,9 +127,19 @@ fun HistoryScreen(model: AppModel) {
     // The tag chips (only there when some workout has a tag) narrow the list to one tag; a tag nobody has any more filters nothing.
     val tags by model.tagsInUse.collectAsState()
     val tagOf by model.workoutTags.collectAsState()
-    var tagPicked by remember { mutableStateOf<String?>(null) }
+    var tagPicked by rememberSaveable { mutableStateOf<String?>(null) }
     val tagFilter = tagPicked?.takeIf { it in tags }
-    val listed = remember(workouts, tagOf, tagFilter) { if (tagFilter == null) workouts else workouts.filter { tagOf[it.date] == tagFilter } }
+    // Round 55: and the gym chips (only there with more than one gym) to one gym (Round 57: a workout with no gym named is at none).
+    val gymsOn = model.flag(GYMS_KEY)
+    val gymsInUse by model.gymsInUse.collectAsState()
+    val gyms = if (gymsOn) gymsInUse else emptyList()
+    val gymOf by model.workoutGyms.collectAsState()
+    val mainGym by model.mainGym.collectAsState()
+    var gymPicked by rememberSaveable { mutableStateOf<String?>(null) }
+    val gymFilter = gymPicked?.takeIf { it in gyms }
+    val listed = remember(workouts, tagOf, tagFilter, gymOf, gymFilter, mainGym) {
+        workouts.filter { w -> (tagFilter == null || tagOf[w.date] == tagFilter) && (gymFilter == null || gymOf[w.date] == gymFilter) }
+    }
     // A workout matches by its name, by any exercise in it, or by a note (on an exercise or on the workout). The searchable text is
     // built once per change of the history, off the main thread; the stored text is not changed, only lower-cased on a copy.
     val searchable by produceState(emptyList<Searchable>(), listed) { value = withContext(Dispatchers.Default) { listed.map(::Searchable) } }
@@ -149,6 +162,10 @@ fun HistoryScreen(model: AppModel) {
         IconButton(onClick = { model.open(Screen.Calendar()) }) { Icon(CleanIcons.Calendar, "Calendar") }
     }
     val listState = rememberLazyListState()
+    DisposableEffect(listState) {
+        model.historyList = listState
+        onDispose { if (model.historyList === listState) model.historyList = null }
+    }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("History", model::back, actions) }) { padding ->
     val pull = rememberPullToSearch(listState, search, enabled = !search.open)
     Column(Modifier.padding(padding).fillMaxSize()) {
@@ -157,11 +174,12 @@ fun HistoryScreen(model: AppModel) {
     PullHint(pull, Modifier.align(Alignment.TopCenter))
     LazyColumn(Modifier.fillMaxSize().pulled(pull), listState) {
         if (tags.isNotEmpty()) item(key = "tags") { TagFilter(tags, tagFilter) { tagPicked = it } }
-        if (search.open && query.isNotBlank() && shown.isEmpty()) item { Section("") { Text("No workout matches.") } }
+        if (gyms.size > 1) item(key = "gyms") { GymFilter(gyms, gymFilter) { gymPicked = it } }
+        if (search.open && query.isNotBlank() && shown.isEmpty()) item { Section("") { Text("Nothing matches") } }
         if (workouts.isEmpty()) item { EmptyPreview("Finished workouts appear here, newest first.", "Start a workout", { model.stack.clear(); model.openWorkoutSheet() }, Modifier.padding(Space.l)) { PreviewSamples.Rows(96.dp) } }
         for ((month, list) in byMonth) {
             item(key = month, contentType = "month") {
-                Row(Modifier.fillMaxWidth().clickable { model.open(Screen.Month(month)) }.padding(start = Space.l, end = Space.l, top = Space.l, bottom = Space.xxs), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().onPressStart { model.warm(Screen.Month(month)) }.clickable { model.open(Screen.Month(month)) }.padding(start = Space.l, end = Space.l, top = Space.l, bottom = Space.xxs), horizontalArrangement = Arrangement.SpaceBetween) {
                     Caption(LocalDate.parse("$month-01").format(MONTH))
                     Text(plural(list.size, "workout"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -238,6 +256,19 @@ private class Searchable(val workout: Workout) {
     }
 }
 
+/**
+ * Round 56 (the user's pick): a set's figures as text; holding them shows the set's weight ([kg], as stored) in the other unit above the finger,
+ * "100 kg = 220.5 lb", and letting go hides it. Nothing is switched or stored. A tap goes on to whatever is under it, as before.
+ */
+@Composable
+fun SetValuesText(text: String, kg: Double?, unit: String, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium) {
+    val peek: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = kg?.takeIf { it > 0.0 }?.let { w ->
+        val other = if (unit == "lb") "kg" else "lb"
+        ({ Text("${showWeight(w, unit)} $unit = ${showWeight(w, other)} $other", fontWeight = FontWeight.Bold) })
+    }
+    HoldPeekBox("unit peek", peek, modifier) { Text(text, style = style) }
+}
+
 /** `1 PR`, `1.5 PRs`: a left and right workout's count can end in a half. */
 fun prsText(count: Double) = "${shortNumber(count)} ${if (count == 1.0) "PR" else "PRs"}"
 
@@ -311,7 +342,8 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
             Box(Modifier.matchParentSize().clearAndSetSemantics { }.graphicsLayer { alpha = if (rowsMoving()) 1f else 0f }) { asRow { row() } }
         }
     }
-    Section("", onClick = { model.open(Screen.WorkoutDetail(workout.date)) }, spacing = Space.s, inner = Space.m, outer = Space.xs, hold = workoutHold(model, workout)) {
+    // Round 53: the workout's page starts its work as the finger lands.
+    Section("", Modifier.onPressStart { model.warm(Screen.WorkoutDetail(workout.date)) }, onClick = { model.open(Screen.WorkoutDetail(workout.date)) }, spacing = Space.s, inner = Space.m, outer = Space.xs, hold = workoutHold(model, workout)) {
         Column {
             // Nothing inside the card takes a tap of its own: the lines are too small to aim at, so the whole card opens the workout.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -346,6 +378,10 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
                 MorphText(androidx.compose.ui.text.AnnotatedString(model.volume(volume)), "volume", style = small, color = quiet, maxLines = 1)
             }
             if (workout.notes.isNotEmpty()) Text(workout.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Round 55: a workout away from the main gym says where, in its own colour.
+            val gymOf by model.workoutGyms.collectAsState()
+            val mainGym by model.mainGym.collectAsState()
+            if (model.flag(GYMS_KEY)) AwayGym(gymOf[workout.date], mainGym)
             if (snippet != null) Text(snippet, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column {
@@ -537,22 +573,47 @@ fun RoundRows(model: AppModel, block: Block, kinds: List<Set<PrKind>>, estimate:
     }
 }
 
-/** A set's PRs, one badge each, and one more naming whatever it only matched. */
+/**
+ * A set's PRs, one badge each, and one more naming whatever it only matched, on one line: in full words when they fit, else in short ones
+ * ("1RM Wt Vol", [PrKind.short]; Round 47, the user's pick: "separate chips, short when tight"), so a set with several records no longer grows a
+ * second line. In short words the badges and the gaps are a little tighter, so four fit on a 400 dp screen; only if even they do not fit (on a 360 dp phone, three or more) do they wrap. A screen reader always hears the full names.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrBadges(kinds: Set<PrKind>, modifier: Modifier = Modifier, sides: Map<PrKind, Set<Side>> = emptyMap(), landing: Set<PrKind> = emptySet()) {
     if (kinds.isEmpty()) return
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        // The theme's own PR colour (`prColor`, round 28; gold for most); a best that was only equalled is quiet grey; the word is only which kind.
+    val gap = Space.xs + Space.xxs
+    @Composable
+    fun badges(short: Boolean) {
+        // A PR is the plaque (`Look.prFill`); a best that was only equalled, or a seasoned lifter's first go at an exercise, is quiet grey; the word is only which kind.
         for (kind in PrKind.entries) if (kind in kinds) {
             // Left and right: the side or sides that earned it follow the kind ("1RM L", "Weight L R").
             val earned = sides[kind].orEmpty().sorted()
-            val label = kind.label + earned.joinToString("") { if (it == Side.LEFT) " L" else " R" }
+            val label = (if (short) kind.short else kind.label) + earned.joinToString("") { if (it == Side.LEFT) " L" else " R" }
             val spoken = kind.label + if (earned.isEmpty()) "" else " " + earned.joinToString(" and ") { if (it == Side.LEFT) "left" else "right" }
             // Colour alone says matched or new, so the spoken name says it too.
-            if (kind.matched) Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = "$spoken, matched" }, MaterialTheme.colorScheme.onSurfaceVariant)
-            else Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = "$spoken, new PR" })
+            // Round 55: a seasoned lifter's first session of an exercise is grey too, and says so.
+            if (kind.matched) Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = if (kind.first) "$spoken, first time" else "$spoken, matched" }, MaterialTheme.colorScheme.onSurfaceVariant, compact = true, tight = short)
+            else Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = "$spoken, new PR" }, compact = true, tight = short)
         }
+    }
+    // The full words' width on one line, read from the words themselves (the badge's own type and padding), so only one row is ever composed
+    // and a screen reader hears each badge once.
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val fullWidth: Int = remember(kinds, sides, style, density) {
+        val shown = PrKind.entries.filter { it in kinds }
+        var words = 0
+        for (k in shown) words += measurer.measure(k.label + sides[k].orEmpty().joinToString("") { " L" }, style).size.width
+        // Each badge's padding on both sides and a pixel or two of slack, and the gaps between them.
+        val perBadge = with(density) { (Space.xs + Space.xxs + Space.xs + Space.xxs + 2.dp).roundToPx() }
+        val between = with(density) { gap.roundToPx() }
+        words + shown.size * perBadge + (shown.size - 1) * between
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val short = constraints.hasBoundedWidth && fullWidth > constraints.maxWidth
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(if (short) Space.xs else gap), verticalArrangement = Arrangement.spacedBy(Space.xs)) { badges(short) }
     }
 }
 
@@ -648,9 +709,9 @@ fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: Lis
                         val r = item.reps
                         // The estimate for this set alone, on its real load; blank where there is none to give, and beside a warm-up.
                         val estimate = if (w != null && r != null && item.type != SetType.WARMUP) realLoad(loadType, w, bodyweight)?.let { estimate1Rm(it, r, rule.shown(), item.rpe) } else null
-                        Row {
+                        Row(Modifier.prWash(mine.any { !it.matched })) {
                             Text(setNames.getOrElse(setIndex - 1 - firstSet[blockIndex]) { item.row.setOrder }, Modifier.width(36.dp), style = MaterialTheme.typography.bodyMedium, color = typeColor(item.type), fontWeight = FontWeight.Bold)
-                            Text((if (w != null && r != null) plus else "") + setValues(item, unit), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            SetValuesText((if (w != null && r != null) plus else "") + setValues(item, unit), w, unit, Modifier.weight(1f))
                             if (estimate != null) MorphText(
                                 androidx.compose.ui.text.AnnotatedString(showWeight(roundHalfUp(estimate).toDouble(), unit)), if (setIndex - 1 - firstSet[blockIndex] == bestEstimate) "est" else null,
                                 Modifier.clickable { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }, onPage = true,
@@ -678,8 +739,8 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
     var sharing by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current
     if (sharing && workout != null) ShareWorkoutDialog(model, workout) { sharing = false }
-    var showPrs by remember { mutableStateOf(false) }
-    var showVolume by remember { mutableStateOf(false) }
+    var showPrs by rememberSaveable { mutableStateOf(false) }
+    var showVolume by rememberSaveable { mutableStateOf(false) }
     // The block (by its place in the workout) whose options are open.
     var optionsFor by remember { mutableStateOf<Int?>(null) }
     Scaffold(containerColor = pageContainer(), topBar = {
@@ -716,13 +777,15 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
                 // The name is in the bar above; the day leads to its month.
                 MorphText(
                     androidx.compose.ui.text.AnnotatedString(parseDate(workout.date)?.format(LONG) ?: workout.date), "date",
-                    Modifier.fillMaxWidth().clickable { model.open(Screen.Month(workout.day.take(7))) }.padding(horizontal = Space.l, vertical = Space.s), onPage = true,
+                    Modifier.fillMaxWidth().onPressStart { model.warm(Screen.Month(workout.day.take(7))) }.clickable { model.open(Screen.Month(workout.day.take(7))) }.padding(horizontal = Space.l, vertical = Space.s), onPage = true,
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 var note by remember(workout.date, workout.notes) { mutableStateOf(workout.notes) }
                 val tags by model.workoutTags.collectAsState()
+                val gyms by model.workoutGyms.collectAsState()
                 NoteLine(note, { note = it }, Modifier.padding(horizontal = Space.l), onDone = { model.setWorkoutNote(workout.date, note) }) {
                     TagLine(model, tags[workout.date].orEmpty()) { model.setWorkoutTag(workout.date, it) }
+                    GymLine(model, gyms[workout.date].orEmpty(), live = false, Modifier.padding(start = Space.l)) { model.setWorkoutGym(workout.date, it) }
                 }
             }
             items(workoutCards(model, workout), key = { it.first() }, contentType = { "card" }) { card ->

@@ -89,6 +89,9 @@ abstract class CleanWidget : AppWidgetProvider() {
     /** Title, main line, small line, and the action a tap sends to the app. */
     abstract fun content(data: WidgetData): List<String>
 
+    /** Everything this widget shows from [data], as text (Round 48): when the app's refresh finds it the same as last drawn, the widget is left alone. */
+    open fun signature(data: WidgetData): String = content(data).joinToString("\u0001")
+
     /** Draws this widget on each of [ids] from [data], which the caller has already read. */
     open fun render(context: Context, manager: AppWidgetManager, ids: IntArray, data: WidgetData) {
         val (title, main, small, action) = content(data)
@@ -106,7 +109,9 @@ abstract class CleanWidget : AppWidgetProvider() {
         val pending = goAsync()
         Thread {
             try {
-                render(context, manager, ids, WidgetData.load(context))
+                val data = WidgetData.load(context)
+                render(context, manager, ids, data)
+                noteDrawn(context, manager, this, ids, data)
             } catch (e: Exception) {
                 // A widget that cannot be filled keeps what it showed before.
             } finally {
@@ -204,6 +209,14 @@ class TodayWidget : CleanWidget() {
     override fun render(context: Context, manager: AppWidgetManager, ids: IntArray, data: WidgetData) {
         val views = build(context, data)
         for (id in ids) manager.updateAppWidget(id, views)
+    }
+
+    /** What [build] draws from: the slot, the streak, the week's dots and the look's colours. */
+    override fun signature(data: WidgetData): String {
+        val today = LocalDate.now()
+        val streak = consistency(data.workouts, targetsOrDefault(decodeTargets(data.goal), data.workouts, today), today).streak.length
+        val marks = weekMarks(today, data.workouts.mapTo(HashSet()) { it.day })
+        return listOf(data.inProgress, upNext(data), streak, marks, data.colours, data.coloursNight).joinToString("\u0001")
     }
 
     /** The widget as it is drawn from [data]. */
@@ -316,14 +329,61 @@ fun refreshWidgets(context: Context) {
     Thread {
         runCatching {
             val data = WidgetData.load(context)
-            runCatching { applyShortcuts(context, data) }
+            val stamps = widgetStamps(context)
+            val edit = stamps.edit()
+            val stamp = widgetStamp(context)
+            // Round 48: a widget, or the shortcuts, whose words are the same as when last drawn (by this version, on the same widgets) are left alone,
+            // so the launcher does not redraw them for nothing. A widget the system asks to draw (onUpdate: added, resized, after a restart) always is.
+            val shortcuts = "$stamp|${data.inProgress}|${upNext(data)}|${AppIcon.enabledComponent(context)}"
+            if (stamps.getString("sig:shortcuts", null) != shortcuts) {
+                runCatching { applyShortcuts(context, data) }.onSuccess { edit.putString("sig:shortcuts", shortcuts) }
+            }
             WidgetMidnight.schedule(context)
             if (manager != null) for (widget in WIDGETS) {
                 val ids = manager.getAppWidgetIds(ComponentName(context, widget.javaClass))
-                if (ids.isNotEmpty()) widget.render(context, manager, ids, data)
+                if (ids.isEmpty()) continue
+                val sig = drawnSignature(stamp, ids, widget, data)
+                if (stamps.getString(widget.sigKey, null) == sig) continue
+                widget.render(context, manager, ids, data)
+                edit.putString(widget.sigKey, sig)
             }
+            edit.putString(STAMP, stamp).apply()
         }
     }.start()
+}
+
+/**
+ * The refresh the app asks for as it starts (Round 47, the user's pick): only when the widgets were last drawn by another version of the app or on
+ * another day. Everything that changes what they show goes through the app, which redraws them there and then (and the midnight alarm takes the
+ * day), so at a start they are almost always current; reading and building every workout again for nothing cost CPU in the first seconds.
+ */
+fun refreshWidgetsIfStale(context: Context) {
+    if (widgetStamps(context).getString(STAMP, null) != widgetStamp(context)) refreshWidgets(context)
+}
+
+private const val STAMP = "drawn"
+
+/** Where what a kind of widget last showed is kept: [drawnSignature]. */
+private val CleanWidget.sigKey get() = "sig:${javaClass.simpleName}"
+
+/** What a kind of widget shows on [ids] from [data], drawn by this version on this day; the same text means the same widget. */
+private fun drawnSignature(stamp: String, ids: IntArray, widget: CleanWidget, data: WidgetData) = "$stamp|${ids.sorted()}|${widget.signature(data)}"
+
+/** Notes what [widget] now shows on every one of its widgets, after the system asked for them to be drawn; a part redraw notes nothing. */
+private fun noteDrawn(context: Context, manager: AppWidgetManager, widget: CleanWidget, ids: IntArray, data: WidgetData) {
+    val all = manager.getAppWidgetIds(ComponentName(context, widget.javaClass))
+    val stamps = widgetStamps(context)
+    if (all.sorted() == ids.sorted()) stamps.edit().putString(widget.sigKey, drawnSignature(widgetStamp(context), all, widget, data)).apply()
+    else stamps.edit().remove(widget.sigKey).apply()
+}
+private fun widgetStamps(context: Context) = context.getSharedPreferences("widgets", Context.MODE_PRIVATE)
+
+/** This version of the app and today: what the widgets were last drawn by and for. */
+private fun widgetStamp(context: Context): String {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    @Suppress("DEPRECATION")
+    val version = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    return "$version|${LocalDate.now()}"
 }
 
 /** Whether any widget of Clean is on the home screen. */

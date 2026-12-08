@@ -158,7 +158,7 @@ class ScreensTourTest {
         // The same Home in Light, then back to Dark.
         look("light"); shot("01b-home-light")
         look("dark")
-        theme("Ember"); shot("01c-home-ember")
+        theme("Saffron"); shot("01c-home-saffron")
         theme("Graphite")
         // Round 6b (A2): the dock with the plus on the left.
         go { model.setOption("dock.left", "on") }

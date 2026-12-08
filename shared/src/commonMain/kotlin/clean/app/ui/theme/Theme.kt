@@ -118,7 +118,7 @@ private val MeaningDark = CleanColors(
 // The light counterparts keep at least 4.5:1 against the light background, so they serve as text as well as graphics.
 private val MeaningLight = CleanColors(
     done = Color(0xFF0E8F6C), warmup = Color(0xFFA86A00), failure = Color(0xFFC0352D), drop = Color(0xFF6A45C8), danger = Color(0xFFC62F33),
-    ready = Color(0xFF1B7F37), recovering = Color(0xFF9A5F00), fatigued = Color(0xFFC0352D), full = Color(0xFF7D6200), underweight = Color(0xFF2A6AB5),
+    ready = Color(0xFF1B7F37), recovering = Color(0xFF9A5F00), fatigued = Color(0xFFC0352D), full = Color(0xFF3C4650), underweight = Color(0xFF2A6AB5),
 )
 
 /**
@@ -132,7 +132,7 @@ private val MeaningDarkSafe = CleanColors(
 // Light values keep 4.5:1 against the light background, like [MeaningLight] (Round 34: the vermillion is B34C00, as the Graphite page is F1F1F0 now and the darkest theme page E7F3F0).
 private val MeaningLightSafe = CleanColors(
     done = Color(0xFF0072B2), warmup = Color(0xFFA86A00), failure = Color(0xFFB34C00), drop = Color(0xFF6A45C8), danger = Color(0xFFC62F33),
-    ready = Color(0xFF0072B2), recovering = Color(0xFF8A6400), fatigued = Color(0xFFB34C00), full = Color(0xFF7D6200), underweight = Color(0xFFA8497F),
+    ready = Color(0xFF0072B2), recovering = Color(0xFF8A6400), fatigued = Color(0xFFB34C00), full = Color(0xFF3C4650), underweight = Color(0xFFA8497F),
 )
 
 /**

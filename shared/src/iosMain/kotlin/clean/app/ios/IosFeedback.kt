@@ -32,6 +32,11 @@ object IosFeedback {
     fun soundFile(tone: RestTone): String = "clean_${resource(tone)}.wav"
 
     private fun resource(tone: RestTone) = when (tone) {
+        RestTone.SoftBell -> "soft_bell"
+        RestTone.BoxingBell -> "boxing_bell"
+        RestTone.GlassPing -> "glass_ping"
+        RestTone.Marimba -> "marimba"
+        RestTone.TwoNoteRise -> "two_note_rise"
         RestTone.Deep -> "bell_deep"
         RestTone.Bright -> "bell"
         RestTone.Gong -> "gong"
@@ -39,7 +44,13 @@ object IosFeedback {
         RestTone.Wood -> "wood_block"
     }
 
-    private val ALL = RestTone.entries.map { resource(it) } + "chime"
+    private fun resource(tone: clean.app.FinishTone) = when (tone) {
+        clean.app.FinishTone.RisingTriad -> "finish_triad"
+        clean.app.FinishTone.WarmChord -> "finish_chord"
+        clean.app.FinishTone.BrightFlourish -> "finish_flourish"
+    }
+
+    private val ALL = RestTone.entries.map { resource(it) } + clean.app.FinishTone.entries.map { resource(it) } + "chime"
 
     /** Loads the sounds once, and puts a copy of each where a notification can name it (`Library/Sounds`). */
     suspend fun prepare() {
@@ -67,6 +78,9 @@ object IosFeedback {
 
     fun bell(tone: RestTone) = play(resource(tone), 1f)
     fun chime(volume: Float) = play("chime", volume)
+    /** The soft tick of the rest warning (Round 47): the wood block, quietly. */
+    fun tick() = play(resource(RestTone.Wood), 0.45f)
+    fun finish(tone: clean.app.FinishTone, volume: Float) = play(resource(tone), volume)
 
 
     /** One buzz: a light, medium or heavy tap by how long Android's would run. */

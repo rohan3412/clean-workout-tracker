@@ -3,6 +3,14 @@ package clean.app
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,55 +75,74 @@ fun highlightIcon(title: String): ImageVector = when (title.substringBefore(' ')
 }
 
 /**
- * What's new, once after an update (`AppModel.whatsNew`) and from Settings, About: a page over the app with the version as its title,
- * the first few changes as highlights (a picture, a bold headline and one line each) on the glass material, "See everything" for the
- * whole list of every version, and one Continue. Back closes it too. The page blinks in as every window does; moving between the
- * highlights and everything is the blink.
+ * What's new, once after an update (`AppModel.whatsNew`) and from Settings, About: a page over the app, one change at a time (the user's pick
+ * "B", 2026-11-30). A big picture in a disc of the accent's tint, the headline and one line, dots that jump to a card, Next, and a Skip until the
+ * last card, where Next turns into Continue. Only the running version is ever shown, never the earlier ones. Back closes it, like Skip. Moving between
+ * cards is the blink every window has.
  */
 @Composable
-fun WhatsNewPage(releases: List<Release>, release: Release, backdrop: Backdrop, onClose: () -> Unit) {
-    var everything by remember { mutableStateOf(false) }
+fun WhatsNewPage(release: Release, backdrop: Backdrop, onClose: () -> Unit) {
+    val story = highlightsOf(release).ifEmpty { release.changes }
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    val last = index >= story.lastIndex
     val motion = LocalMotion.current
     Dialog(onDismissRequest = onClose, properties = fullScreenDialogProperties()) {
         BlinkWindow()
         // The page carries the background, as every page does (Round 36); a clear surface over it, not the flat ground.
         Surface(Modifier.fillMaxSize().drawBackdrop(backdrop).testTag("whatsnew page"), color = androidx.compose.ui.graphics.Color.Transparent) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xl),
-                    verticalArrangement = Arrangement.spacedBy(Space.l),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = Space.l)) {
+                Row(Modifier.fillMaxWidth().padding(top = Space.m), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                         Text("What's new", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text("Clean ${release.version}", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                        Text("Clean ${release.version}", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    AnimatedContent(everything, transitionSpec = { Motion.blinkIn(motion) togetherWith Motion.blinkOut(motion) }, label = "whats new") { all ->
-                        Column(verticalArrangement = Arrangement.spacedBy(Space.l)) {
-                            Column(Modifier.fillMaxWidth().glass(cardShape(), haze = null, lift = 8.dp).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-                                if (!all) for (change in highlightsOf(release)) Highlight(change)
-                                else ChangeList(releases.ifEmpty { listOf(release) })
-                            }
-                            if (!all) QuietButton("See everything", { everything = true }, Modifier.fillMaxWidth())
-                            else QuietButton("Back to the highlights", { everything = false }, Modifier.fillMaxWidth())
-                        }
-                    }
+                    if (!last) SmallButton("Skip", onClose)
                 }
-                MainButton("Continue", onClose, Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m))
+                AnimatedContent(
+                    index, Modifier.weight(1f).fillMaxWidth().pointerInput(story.size) {
+                        // A swipe is the same as Next or going back one card.
+                        var drag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag = 0f },
+                            onDragEnd = { if (drag < -80f) index = (index + 1).coerceAtMost(story.lastIndex) else if (drag > 80f) index = (index - 1).coerceAtLeast(0) },
+                        ) { _, amount -> drag += amount }
+                    },
+                    transitionSpec = { Motion.blinkIn(motion) togetherWith Motion.blinkOut(motion) }, label = "whats new",
+                ) { i -> Highlight(story[i.coerceIn(0, story.lastIndex)]) }
+                Dots(story.size, index, Modifier.align(Alignment.CenterHorizontally)) { index = it }
+                MainButton(if (last) "Continue" else "Next", { if (last) onClose() else index += 1 }, Modifier.fillMaxWidth().padding(vertical = Space.m))
             }
         }
     }
 }
 
-/** One highlight: a picture in a disc of the accent's tint, the headline in bold and one line under it. */
+/** One change on its own card: a picture in a disc of the accent's tint, the headline and the line under it, centred. */
 @Composable
 private fun Highlight(change: Change) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Icon(highlightIcon(change.title), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(120.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(highlightIcon(change.title), null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
         }
-        Column(Modifier.weight(1f)) {
-            Text(change.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (change.text.isNotEmpty()) Text(change.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(Space.xl))
+        Text(change.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        if (change.text.isNotEmpty()) {
+            Spacer(Modifier.height(Space.s))
+            Text(change.text, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** The dots under a story: the card shown is a long one in the accent; a tap on a dot jumps to its card. */
+@Composable
+private fun Dots(count: Int, at: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    Row(modifier.padding(vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
+        for (k in 0 until count) {
+            val on = k == at
+            Box(
+                Modifier.size(width = if (on) 24.dp else 8.dp, height = 8.dp).clip(CircleShape)
+                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
+                    .clickable(onClickLabel = "Go to card ${k + 1}") { onPick(k) },
+            )
         }
     }
 }

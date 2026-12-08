@@ -29,6 +29,3 @@ fun setsAbove(isSet: List<Boolean>, index: Int, paired: Boolean): List<Int> {
         ?: return if (rounds[k].second == index) listOf(rounds[k].first) else emptyList()
     return listOfNotNull(if (rounds[k].first == index) above.first else above.second, if (rounds[k].first == index) above.second else above.first)
 }
-
-/** The first of [setsAbove]: the set "Same" copies from by position alone. */
-fun setAbove(isSet: List<Boolean>, index: Int, paired: Boolean): Int? = setsAbove(isSet, index, paired).firstOrNull()

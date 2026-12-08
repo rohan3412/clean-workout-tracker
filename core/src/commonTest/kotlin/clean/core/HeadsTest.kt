@@ -61,7 +61,7 @@ class HeadsTest {
         assertTrue(heads("Incline Row (Dumbbell)").isEmpty())
         assertEquals(mapOf(UPPER_CHEST to 1.0, LOWER_CHEST to MINOR_SHARE), heads("Incline Bench Press (Barbell)"))
         assertEquals(mapOf(LOWER_CHEST to 1.0, UPPER_CHEST to MINOR_SHARE), heads("Decline Chest Fly (Cable)"))
-        assertEquals(mapOf(TRICEPS_LATERAL to 1.0, TRICEPS_MEDIAL to SECONDARY_SHARE), heads("Triceps Pushdown (Cable - Rope)"))
+        assertEquals(mapOf(TRICEPS_LATERAL to 1.0, TRICEPS_MEDIAL to SECONDARY_SHARE), heads("Triceps Pushdown (Cable) (Rope)"))
         assertEquals(mapOf(BICEPS_SHORT to 1.0), heads("Preacher Curl (EZ Bar)"))
         assertEquals(mapOf(FOREARM_EXTENSORS to 1.0), heads("Reverse Wrist Curl (Barbell)"))
         assertEquals(mapOf(FOREARM_FLEXORS to 1.0), heads("Wrist Curl (Barbell)"))

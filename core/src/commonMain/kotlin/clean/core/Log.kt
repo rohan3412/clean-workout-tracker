@@ -21,6 +21,17 @@ fun setLabels(types: List<SetType>): List<String> {
     }
 }
 
+/**
+ * What a screen reader calls a set, the same as the screen shows it (Round 47, the user's pick): a set that takes a number ([numbered]) is "Set 2" by
+ * its [number] among those, so working set 1 after two warm-ups is "Set 1" and no longer "Set 3"; a warm-up or a drop set is called by its kind and
+ * its count among that kind in the card ([ofKind]), "Warm-up 1", "Drop set 2".
+ */
+fun spokenSetName(type: SetType, number: Int, ofKind: Int): String = when (type) {
+    SetType.WARMUP -> "Warm-up $ofKind"
+    SetType.DROP -> "Drop set $ofKind"
+    else -> "Set $number"
+}
+
 /** One CSV row read as what it is. [row] is always the untouched original. */
 sealed interface Item { val row: WorkoutRow }
 data class NoteItem(override val row: WorkoutRow) : Item { val text get() = row.notes }
@@ -125,6 +136,22 @@ fun parseStrongDate(date: String): LocalDateTime? {
     return runCatching { STRONG_DATE_FORMAT.parse(date) }.getOrNull()
 }
 
+/**
+ * True when [date] is written the stored way but names a day its month does not have (29 February in a common year, 31 April).
+ * Such a date is read as the month's last day and kept as written; the import preview names it so it can be seen first.
+ */
+fun isImpossibleDay(date: String): Boolean {
+    if (date.length < 10 || date[4] != '-' || date[7] != '-') return false
+    val year = date.substring(0, 4).toIntOrNull() ?: return false
+    val month = date.substring(5, 7).toIntOrNull() ?: return false
+    val day = date.substring(8, 10).toIntOrNull() ?: return false
+    if (month !in 1..12 || day !in 1..31) return false
+    return day > monthLength(year, month)
+}
+
+/** The distinct workout dates among [dates] that name a day their month does not have, in file order. */
+fun impossibleDates(dates: Iterable<String>): List<String> = dates.filter { isImpossibleDay(it) }.distinct()
+
 fun itemOf(row: WorkoutRow): Item = when (row.setOrder) {
     "Note" -> NoteItem(row)
     "Rest Timer" -> RestItem(row)
@@ -132,6 +159,52 @@ fun itemOf(row: WorkoutRow): Item = when (row.setOrder) {
     "F" -> SetItem(row, SetType.FAILURE)
     "D" -> SetItem(row, SetType.DROP)
     else -> SetItem(row, SetType.NORMAL)
+}
+
+/**
+ * [buildWorkouts] for a history that changes one workout at a time (Round 48): each workout whose rows are the same as at the last
+ * [build] is the same [Workout] object as then, so whatever was worked out from it (a card's figures, an exercise's records) can be
+ * kept, and only the workout that was saved, edited or deleted is built again. The result always equals `buildWorkouts(rows)`.
+ * Not thread-safe: one builder per flow of rows.
+ */
+class WorkoutBuilder {
+    private var last = HashMap<String, Pair<List<WorkoutRow>, Workout>>()
+
+    fun build(rows: List<WorkoutRow>): List<Workout> {
+        val next = HashMap<String, Pair<List<WorkoutRow>, Workout>>()
+        val workouts = ArrayList<Workout>()
+        var i = 0
+        while (i < rows.size) {
+            val first = rows[i]
+            var end = i + 1
+            while (end < rows.size && rows[end].workoutNumber == first.workoutNumber && rows[end].date == first.date) end++
+            val run = rows.subList(i, end)
+            val key = first.workoutNumber + "\u0000" + first.date
+            val kept = last[key]?.takeIf { it.first == run }
+            val made = kept ?: (run.toList() to buildWorkouts(run).single())
+            // A number and date that come twice (rare) keep the first for next time; the other is built afresh, which is only slower.
+            if (key !in next) next[key] = made
+            workouts += made.second
+            i = end
+        }
+        last = next
+        return workouts
+    }
+}
+
+/**
+ * Whether [a] and [b] log the same things on the same start: the same blocks, sets and notes, row for row. The workout's number and duration,
+ * which every row carries but which are given only when it is saved, are left out (Round 48: a running workout against the one Finish saved).
+ */
+fun sameEntries(a: Workout, b: Workout): Boolean {
+    if (a.date != b.date || a.blocks.size != b.blocks.size) return false
+    fun WorkoutRow.entry() = copy(workoutNumber = "", durationSeconds = "")
+    return a.blocks.indices.all { i ->
+        val x = a.blocks[i]
+        val y = b.blocks[i]
+        x.exercise == y.exercise && x.items.size == y.items.size &&
+            x.items.indices.all { j -> x.items[j]::class == y.items[j]::class && x.items[j].row.entry() == y.items[j].row.entry() }
+    }
 }
 
 /** Groups rows into workouts and exercise blocks without reordering anything. */

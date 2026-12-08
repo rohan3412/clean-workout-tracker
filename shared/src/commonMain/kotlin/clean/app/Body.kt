@@ -124,6 +124,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import clean.core.STRENGTH_FLOOR
 import clean.core.shortNumber
+import clean.core.smoothedSeries
 import kotlinx.datetime.LocalDateTime
 import kotlin.math.sqrt
 
@@ -159,7 +160,7 @@ fun BodyScreen(model: AppModel) {
             item {
                 val sets by model.muscleSetCounts.collectAsState()
                 sets.entries.maxByOrNull { it.value }?.takeIf { it.value > 0 }?.let { (m, n) ->
-                    Box(Modifier.padding(horizontal = Space.l)) { NavRow("Most trained muscle", "${m.label}, ${setsText(shortNumber(roundHalfUp(n * 10) / 10.0))}", { model.open(Screen.MuscleDetail(m)) }, "progress:stat:muscle") }
+                    Box(Modifier.padding(horizontal = Space.l)) { NavRow("Most trained muscle", "${m.label}, ${setsText(shortNumber(roundHalfUp(n * 10) / 10.0))}", { model.open(Screen.MuscleDetail(m)) }, "progress:stat:muscle", onPress = { model.warm(Screen.MuscleDetail(m)) }) }
                 }
             }
             item { MuscleCard(model) }
@@ -406,7 +407,10 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
     // in the other views the heads wear their group's colour.
     fun opens(group: Muscle, lines: List<HeadLine>): Opening? {
         if (lines.none { it.head != null }) return null
-        return Opening(lines, openGroup == group, { openGroup = if (openGroup == group) null else group }, { head -> if (head != null) model.open(Screen.HeadDetail(head)) else open(group) })
+        return Opening(
+            lines, openGroup == group, { openGroup = if (openGroup == group) null else group }, { head -> if (head != null) model.open(Screen.HeadDetail(head)) else open(group) },
+            { head -> model.warm(if (head != null) Screen.HeadDetail(head) else Screen.MuscleDetail(group)) },
+        )
     }
     fun opening(group: Muscle, groupColour: Color, balance: Boolean): Opening? =
         opens(group, headLines(headData, group) { if (balance) shade(palette, it) else groupColour })
@@ -454,6 +458,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                     MuscleRow(
                         muscle.label, if (max > 0) (v / max).toFloat() else 0f, if (v > 0) setsText(shortNumber(roundHalfUp(v * 10) / 10.0)) else "not trained", colour, opening(muscle, colour, true),
                         mark = if (days == 7L) ranges[muscle]?.let { weeklySetState(v, it) } else null,
+                        onPress = { model.warm(Screen.MuscleDetail(muscle)) },
                     ) { open(muscle) }
                 }
             }
@@ -491,6 +496,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         muscle.label, v.toFloat(), fatigueWord(v), colour(v), opening(muscle, colour(v), false),
                         note = if (l != r) "L $l · R $r" else null,
                         spoken = if (l != r) "${muscle.label}, ${fatigueWord(v)}, left $l, right $r" else null,
+                        onPress = { model.warm(Screen.MuscleDetail(muscle)) },
                     ) { open(muscle) }
                 }
             }
@@ -523,6 +529,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         muscle.label, v.toFloat(), weeks?.let { "$it weeks since training" } ?: "never trained", colour(v), opening(muscle, colour(v), false),
                         note = if (muscle in last && l != r) "L $l% · R $r%" else null,
                         spoken = if (muscle in last && l != r) "${muscle.label}, ${weeks ?: 0} weeks since training, left $l percent, right $r percent" else null,
+                        onPress = { model.warm(Screen.MuscleDetail(muscle)) },
                     ) { open(muscle) }
                 }
             }
@@ -568,6 +575,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         bars = SideBars((c.left / max).toFloat(), (c.right / max).toFloat(), shadeOf(c.left), shadeOf(c.right)),
                         note = "(${short.phrase()})",
                         spoken = "${muscle.label}, left ${setsText(oneDecimal(c.left))}, right ${setsText(oneDecimal(c.right))}, ${short.spoken()}",
+                        onPress = { model.warm(Screen.MuscleDetail(muscle)) },
                     ) { open(muscle) }
                 }
             }
@@ -607,7 +615,8 @@ private class SidedLine(val credit: SideCredit, val left: Float, val right: Floa
 private class SideBars(val left: Float, val right: Float, val leftColour: Color, val rightColour: Color)
 
 /** What opens a group's row: its heads, whether they show, the chevron, and a tap on a line (null is "Other work"). */
-private class Opening(val lines: List<HeadLine>, val expanded: Boolean, val toggle: () -> Unit, val open: (Head?) -> Unit)
+/** [press]: Round 51, as a finger lands on a head's line its page starts working out what it shows (other work: the group's page). */
+private class Opening(val lines: List<HeadLine>, val expanded: Boolean, val toggle: () -> Unit, val open: (Head?) -> Unit, val press: (Head?) -> Unit = {})
 
 /**
  * The heads of [group] with sets in the time frame, each coloured by [colourOf] its share of the
@@ -648,12 +657,14 @@ fun ThinBar(fraction: Float, color: Color, height: androidx.compose.ui.unit.Dp, 
 @Composable
 private fun MuscleRow(
     label: String, fraction: Float, value: String, color: Color, opening: Opening? = null, mark: RangeState? = null,
-    bars: SideBars? = null, note: String? = null, spoken: String? = null, onClick: () -> Unit,
+    bars: SideBars? = null, note: String? = null, spoken: String? = null,
+    /** Round 50: as a finger lands, the muscle's page starts working out what it shows. */
+    onPress: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val within = goalColor()
     Column {
         Row(
-            Modifier.clickable(onClick = onClick).then(if (spoken != null) Modifier.semantics(mergeDescendants = true) { contentDescription = spoken } else Modifier),
+            Modifier.then(if (onPress != null) Modifier.onPressStart(onPress) else Modifier).clickable(onClick = onClick).then(if (spoken != null) Modifier.semantics(mergeDescendants = true) { contentDescription = spoken } else Modifier),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, Modifier.width(96.dp))
@@ -688,7 +699,7 @@ private fun MuscleRow(
                     for (line in opening.lines) {
                         val sided = line.sided
                         Row(
-                            Modifier.clickable { opening.open(line.head) }.padding(start = Space.l).then(
+                            Modifier.onPressStart { opening.press(line.head) }.clickable { opening.open(line.head) }.padding(start = Space.l).then(
                                 if (sided != null && line.head != null) Modifier.semantics(mergeDescendants = true) {
                                     contentDescription = "${line.head.label}, left ${setsText(oneDecimal(sided.credit.left))}, right ${setsText(oneDecimal(sided.credit.right))}"
                                 } else Modifier,
@@ -752,13 +763,35 @@ class InsideWindow(val at: Offset, val centered: Boolean, val margin: Int, val d
 private fun outlines(parts: List<BodyPart>): List<Outline> {
     return parts.map { part ->
         val path = PathParser().parsePathString(part.path).toPath()
-        Outline(part.muscle, part.head, part.side, path, Formats.platform.hitRegion(path, 1500, 1400))
+        Outline(part.muscle, part.head, part.side, path, Formats.platform.hitRegion(path, 1500, 1500))
     }
 }
 
-// Parsed once, the first time a figure is shown.
-private val FRONT: List<Outline> by lazy { outlines(BODY_FRONT) }
-private val BACK: List<Outline> by lazy { outlines(BODY_BACK) }
+/**
+ * Which body the figure draws: the male one, or MuscleMap's female one when this is true. The app's root provides it from the profile's choice
+ * (kv `figure`, asked in the intro and set in Settings, Look), so every figure follows it without being told.
+ */
+val LocalFemaleFigure = androidx.compose.runtime.compositionLocalOf { false }
+
+/** Round 51: told what is under a finger as it lands on a body figure (a [Muscle] or a [Head]), so that page can start working out what it shows. */
+val LocalFigurePress = androidx.compose.runtime.staticCompositionLocalOf<((Any) -> Unit)?> { null }
+
+/**
+ * One body's outlines and where they sit: each view is [width] by [height] in the path data, starting at y [top], the back view's own x at [backLeft].
+ * A view is drawn into a cell of the male figure's size ([VIEW_WIDTH] by [VIEW_HEIGHT]) so that every card and layout stays as it was; the female
+ * views, which are taller for their width, are scaled by [k] to fit the cell and centred in it ([padX], [padY]). The male one has k 1 and no padding.
+ */
+private class FigureGeometry(val width: Float, val height: Float, val top: Float, val backLeft: Float, private val frontParts: List<BodyPart>, private val backParts: List<BodyPart>) {
+    // Parsed once, the first time a figure is shown.
+    val front: List<Outline> by lazy { outlines(frontParts) }
+    val back: List<Outline> by lazy { outlines(backParts) }
+    val k = minOf(VIEW_WIDTH / width, VIEW_HEIGHT / height)
+    val padX = (VIEW_WIDTH - width * k) / 2f
+    val padY = (VIEW_HEIGHT - height * k) / 2f
+}
+
+private val MALE_FIGURE = FigureGeometry(727f, 1280f, 95f, 718f, BODY_FRONT, BODY_BACK)
+private val FEMALE_FIGURE = FigureGeometry(650f, 1450f, 0f, 823f, BODY_FRONT_FEMALE, BODY_BACK_FEMALE)
 
 // The body of each view as one shape (every muscle's outline, not the heads): colour sliding sideways shows only inside it.
 
@@ -786,11 +819,9 @@ fun Modifier.slideRoom(slide: ViewSlide, pad: Dp): Modifier = composed {
 /** One slide in progress: the colours that are leaving, the way they go, and how far along it is. */
 private class SlideRun(val from: SlideLayer, val dir: Int) { val p = androidx.compose.animation.core.Animatable(0f) }
 
-// Each view is 727 wide and 1280 tall, starting at y 95; the back view's own x starts at 718.
+// The cell each view is drawn into: the male figure's, 727 wide and 1280 tall (its path data starts at y 95, the back view's own x at 718).
 private const val VIEW_WIDTH = 727f
 private const val VIEW_HEIGHT = 1280f
-private const val VIEW_TOP = 95f
-private const val BACK_LEFT = 718f
 
 /** How far the figure is pinched in and where: a point p of the figure is drawn at p * scale + pan. */
 private class Zoom {
@@ -844,8 +875,12 @@ fun BodyFigure(
     breathing: Set<Muscle> = emptySet(), breath: () -> Float = { 0f },
     /** Round 18: more lines for the hold card of a muscle (or of a head's group), such as when it was last trained; null for none. */
     peekMore: ((Muscle) -> String?)? = null,
+    /** Round 51: as a finger lands on a muscle or a head; by default its page starts working out what it shows (see [LocalFigurePress]). */
+    onPress: ((Any) -> Unit)? = LocalFigurePress.current,
+    // [tip] stays the last parameter: callers pass it as a trailing lambda.
     tip: ((Muscle) -> String)? = null,
 ) {
+    val press by rememberUpdatedState(onPress)
     val neutral = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
     val inert = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
     val tap by rememberUpdatedState(onTap)
@@ -864,6 +899,7 @@ fun BodyFigure(
     var peeked by remember { mutableStateOf<Pair<Any, Offset>?>(null) }
     val more by rememberUpdatedState(peekMore)
     val tick = rememberTick()
+    val figure = if (LocalFemaleFigure.current) FEMALE_FIGURE else MALE_FIGURE
     // The colours ease over when something opens or changes; without animations they snap.
     val motion = LocalMotion.current
     val spec = if (motion) Motion.short<Color>() else snap()
@@ -913,11 +949,12 @@ fun BodyFigure(
         val at = (pos - zoom.pan) / zoom.scale
         val scale = width / (2 * VIEW_WIDTH)
         val back = at.x / scale >= VIEW_WIDTH
-        val x = (at.x / scale - if (back) VIEW_WIDTH - BACK_LEFT else 0f).toInt()
-        val y = (at.y / scale + VIEW_TOP).toInt()
+        // Back from the cell to the path data: out of the cell's padding, undo the fit, then to the view's own origin.
+        val x = ((at.x / scale - (if (back) VIEW_WIDTH else 0f) - figure.padX) / figure.k + (if (back) figure.backLeft else 0f)).toInt()
+        val y = ((at.y / scale - figure.padY) / figure.k + figure.top).toInt()
         // Later outlines are drawn on top, so the last match is the one under the finger. A head
         // is under it only when its group is open and it is drawn.
-        val part = (if (back) BACK else FRONT).lastOrNull {
+        val part = (if (back) figure.back else figure.front).lastOrNull {
             it.muscle != null && it.region.contains(x, y) && (it.head == null || (it.muscle == opened && it.head in headsShown))
         } ?: return null
         val target: Any = part.head ?: part.muscle!!
@@ -943,7 +980,11 @@ fun BodyFigure(
             ),
         ).pointerInput(zoomed, interactive) {
             if (!interactive) return@pointerInput
-            detectTapGestures(onDoubleTap = if (zoomed) { _ -> unzoom() } else null) { tapped ->
+            detectTapGestures(
+                onDoubleTap = if (zoomed) { _ -> unzoom() } else null,
+                // Round 51: what is under the finger starts its page's work as it lands, before the tap is known to be one.
+                onPress = { at -> press?.let { p -> hitAt(at, size.width)?.let { p(it.part.head ?: it.part.muscle!!) } } },
+            ) { tapped ->
                 val hit = hitAt(tapped, size.width)
                 if (hit == null) shown = null
                 else if (hit.shows) shown = hit.subject to tapped
@@ -997,12 +1038,14 @@ fun BodyFigure(
             val run = travel
             val t = run?.p?.value ?: 1f
             val sliding = run != null && t < 1f
-            for ((left, parts) in listOf(0f to FRONT, VIEW_WIDTH - BACK_LEFT to BACK)) {
+            for ((cell, ox, parts) in listOf(Triple(0f, 0f, figure.front), Triple(VIEW_WIDTH, figure.backLeft, figure.back))) {
                 withTransform({
                     translate(zoom.pan.x, zoom.pan.y)
                     scale(zoom.scale, zoom.scale, Offset.Zero)
                     scale(scale, scale, Offset.Zero)
-                    translate(left, -VIEW_TOP)
+                    translate(cell + figure.padX, figure.padY)
+                    scale(figure.k, figure.k, Offset.Zero)
+                    translate(-ox, -figure.top)
                 }) {
                     for (part in parts) {
                         if (part.head != null) {
@@ -1033,12 +1076,14 @@ fun BodyFigure(
                 clipRect(card.left, card.top, card.right, card.bottom) {
                     for ((shown, shift) in listOf(run.from to (if (run.dir > 0) toLeft else toRight) * t, layer to (if (run.dir > 0) toRight else toLeft) * (1f - t))) {
                         translate(left = shift) {
-                            for ((left, parts) in listOf(0f to FRONT, VIEW_WIDTH - BACK_LEFT to BACK)) {
+                            for ((cell, ox, parts) in listOf(Triple(0f, 0f, figure.front), Triple(VIEW_WIDTH, figure.backLeft, figure.back))) {
                                 withTransform({
                                     translate(zoom.pan.x, zoom.pan.y)
                                     scale(zoom.scale, zoom.scale, Offset.Zero)
                                     scale(scale, scale, Offset.Zero)
-                                    translate(left, -VIEW_TOP)
+                                    translate(cell + figure.padX, figure.padY)
+                                    scale(figure.k, figure.k, Offset.Zero)
+                                    translate(-ox, -figure.top)
                                 }) {
                                     for (part in parts) {
                                         val m = part.muscle
@@ -1123,7 +1168,7 @@ fun ExerciseSetupScreen(model: AppModel) {
                 )
             }
             items(unset, key = { it.name }) { exercise ->
-                Column(Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(exercise.name)) }.padding(horizontal = Space.l, vertical = Space.m)) {
+                Column(Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(exercise.name)) }.clickable { model.open(Screen.ExerciseDetail(exercise.name)) }.padding(horizontal = Space.l, vertical = Space.m)) {
                     Text(exercise.name)
                     Text(plural(exercise.sessions, "session"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1198,6 +1243,11 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    // Round 42: the weight read through the day-to-day water noise (a smoothed average over about a week), one quiet line; the chart's own line is unchanged.
+                    if (isWeight && points.size >= 3) {
+                        val smoothed = remember(points) { smoothedSeries(DoubleArray(points.size) { points[it].first.toEpochDay().toDouble() }, DoubleArray(points.size) { points[it].second }).last() }
+                        Text("Trend weight ${shortNumber(roundHalfUp(smoothed * 10) / 10.0)} $unit".trim(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (isWeight) WeightGoalSection(model, unit)
                 }
             }
@@ -1212,7 +1262,7 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                         val goalShown = if (isWeight) weightGoal?.let { if (unit == "lb") it.targetKg / KG_PER_LB else it.targetKg } else null
                         // The axis is padded, and never narrower than a few percent of the value, so a change of 0.4 kg does not read as a cliff (round 23).
                         LineChart(
-                            shown, unit, range = paddedRange(shown.map { it.second } + listOfNotNull(goalShown)), goal = goalShown,
+                            shown, unit, range = paddedRange(shown.map { it.second } + listOfNotNull(goalShown)), goal = goalShown, trend = isWeight,
                             // Each file has its own key: the weight keeps the one Home and Profile give it.
                             morph = measurementMorphKey(fileName), selector = selector,
                         )

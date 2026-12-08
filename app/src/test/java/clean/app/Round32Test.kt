@@ -133,7 +133,7 @@ class Round32Test {
     }
 
     @Test fun everyBackgroundDrawsInEveryThemeInDarkAndLight() {
-        assertEquals("Round 34: ten", 10, BACKGROUNDS.size)
+        assertEquals("Round 34: ten, and Round 42: three more", 13, BACKGROUNDS.size)
         for (dark in listOf(true, false)) Paper.warm(dark)
         for ((mode, theme) in looks) {
             val look = resolveLook(mode, accent = theme)
@@ -165,7 +165,7 @@ class Round32Test {
     }
 
     @Test fun grainIsAFineNoiseAndTheVignetteDarkensTheEdges() {
-        val look = resolveLook("dark", accent = "Ember")
+        val look = resolveLook("dark", accent = "Saffron")
         val studio = BACKGROUNDS.first { it.id == "studio" }
         val px = render(360, 760) { Backdrop(studio, look, look.page).draw(this, 1f) }
         val corner = px[5 * 360 + 5]
@@ -246,17 +246,17 @@ class Round32Test {
             setLook("dark", theme)
             assertEquals("$theme's own", pair.first, resolveBackground(model.background.value, model.look.value.themeName).id)
         }
-        assertEquals(setOf("plain", "plus", "pools", "paper", "corner", "topo", "dots", "grid", "studio"), THEME_BACKGROUND.values.map { it.first }.toSet())
-        setLook("dark", "Ember")
+        assertEquals(setOf("plain", "hatch", "pools", "corner", "stripes", "dots", "grid", "rings"), THEME_BACKGROUND.values.map { it.first }.toSet())
+        setLook("dark", "Saffron")
         background("dots")
-        for (theme in listOf("Green", "Rose", "Graphite")) {
+        for (theme in listOf("Chartreuse", "Crimson", "Graphite")) {
             setLook("dark", theme)
             assertEquals("a pick stays across a theme change ($theme)", "dots", resolveBackground(model.background.value, model.look.value.themeName).id)
         }
         background(BACKGROUND_THEME)
-        setLook("dark", "Green")
-        assertEquals("topo", resolveBackground(model.background.value, model.look.value.themeName).id)
-        assertEquals("an unknown id follows the theme", "topo", resolveBackground("nothing", "Green").id)
+        setLook("dark", "Chartreuse")
+        assertEquals("stripes", resolveBackground(model.background.value, model.look.value.themeName).id)
+        assertEquals("an unknown id follows the theme", "stripes", resolveBackground("nothing", "Chartreuse").id)
     }
 
     @Test fun theBackgroundIsKeptInKv() {

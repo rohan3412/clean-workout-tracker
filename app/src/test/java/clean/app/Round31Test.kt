@@ -156,7 +156,7 @@ class Round31Test {
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(396f, y))
-            for (i in 1..6) { moveBy(Offset(-15f, 0f)); advanceEventTime(8) }
+            for (i in 1..6) { moveBy(Offset(-12f, 0f)); advanceEventTime(8) }
             cancel()
         }
         compose.waitForIdle()
@@ -177,7 +177,7 @@ class Round31Test {
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(300f, y))
-            for (i in 1..8) { moveBy(Offset(-12f, 0f)); advanceEventTime(60) }
+            for (i in 1..8) { moveBy(Offset(-10f, 0f)); advanceEventTime(60) }
             up()
         }
         compose.waitForIdle()

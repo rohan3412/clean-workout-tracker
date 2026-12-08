@@ -77,7 +77,8 @@ class Round16Test {
         var tries = 0
         while ((chart().top < 150f || chart().bottom > 1500f) && tries++ < 6) { compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipeUp() }; compose.waitForIdle() }
         val box = chart()
-        val c = 800f / 26f
+        // The chart's own cell (26 weeks across it); the card is narrower than the window, and taking the window's width put Sunday's row below the chart.
+        val c = box.width / 26f
         // The last column is the week still running: the row of today is the last one with a workout in it (one is seeded for today), whatever day it is.
         val y = box.top + c * (LocalDate.now().dayOfWeek.value - 1 + 1.6f)
         val x = if (left) 50f else 750f

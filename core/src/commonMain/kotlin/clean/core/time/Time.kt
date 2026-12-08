@@ -40,7 +40,6 @@ val LocalDateTime.monthValue: Int get() = month.number
 fun LocalDate.toEpochDay(): Long = toEpochDays()
 fun LocalDate.isBefore(other: LocalDate): Boolean = this < other
 fun LocalDate.isAfter(other: LocalDate): Boolean = this > other
-fun LocalDate.isEqual(other: LocalDate): Boolean = this == other
 fun LocalDate.plusDays(n: Long): LocalDate = LocalDate.fromEpochDays(toEpochDays() + n)
 fun LocalDate.minusDays(n: Long): LocalDate = plusDays(-n)
 fun LocalDate.plusWeeks(n: Long): LocalDate = plusDays(n * 7)
@@ -68,7 +67,6 @@ fun monthLength(year: Int, month: Int): Int = when (month) {
 private const val DAY_SECONDS = 86_400L
 
 fun LocalDateTime.toLocalDate(): LocalDate = date
-fun LocalDateTime.toLocalTime(): LocalTime = time
 fun LocalDateTime.isBefore(other: LocalDateTime): Boolean = this < other
 fun LocalDateTime.isAfter(other: LocalDateTime): Boolean = this > other
 

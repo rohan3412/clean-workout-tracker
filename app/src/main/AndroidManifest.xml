@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Round 55: lets Android 16 and later show the rest countdown as a Live Update (a chip in the status bar); granted on install, local to the phone. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Writing workouts, weigh-ins and body fat to Health Connect, the store on the phone that health apps share, and reading today's steps from it (round 7, only for Home's quiet steps line). Each is asked for only when the user switches it on. -->
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
@@ -20,6 +22,7 @@
     </queries>
 
     <application
+        android:name=".CleanApplication"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -197,15 +200,32 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Lends a picture or a template file from the app's cache to the app the user shares it with. -->
+        <!-- Lends a picture or a template file from the app's cache to the app the user shares it with. Named after the app id (clean.app.files, as before),
+             so the benchmark build (clean.app.benchmark, Round 55) can sit beside the app on one phone. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="clean.app.files"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Round 47: WorkManager starts when it is first needed (CleanApplication), and emoji support does not fetch a font; the other start-up pieces stay. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
         </provider>
 
         <!-- The alarms of a rest that ends while the app is behind (RestAlert.kt). -->
@@ -313,6 +333,9 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_today_info" />
         </receiver>
+        <!-- Lets the phone's own shell tools (simpleperf, the start-up profile recorder) measure the app as it runs, as Android advises for
+             a release build; it gives no app or website any access, and the app still cannot be debugged (Round 54). -->
+        <profileable android:shell="true" />
     </application>
 
 </manifest>

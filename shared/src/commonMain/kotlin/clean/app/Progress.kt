@@ -84,11 +84,11 @@ import kotlinx.datetime.LocalDate
 
 /** A line that opens a page, with the page's headline number at the right and a chevron. */
 @Composable
-fun NavRow(title: String, value: String, onClick: () -> Unit, key: String? = null) {
+fun NavRow(title: String, value: String, onClick: () -> Unit, key: String? = null, onPress: (() -> Unit)? = null) {
     // With a key the row is a container that grows into its page (see [opensInto]); without one it is the blink, even inside a card that has a key.
     CompositionLocalProvider(LocalCardKey provides key) {
         Row(
-            (if (key != null) Modifier.opensInto(null, androidx.compose.ui.graphics.Color.Transparent, square = true) else Modifier).fillMaxWidth().clickable(onClick = if (key != null) cardTap(onClick) else onClick).minTouch(),
+            (if (key != null) Modifier.opensInto(null, androidx.compose.ui.graphics.Color.Transparent, square = true) else Modifier).fillMaxWidth().then(if (onPress != null) Modifier.onPressStart(onPress) else Modifier).clickable(onClick = if (key != null) cardTap(onClick) else onClick).minTouch(),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
         ) {
             MorphText(androidx.compose.ui.text.AnnotatedString(title), "title", style = MaterialTheme.typography.bodyMedium)
@@ -182,7 +182,7 @@ private fun ColumnScope.HistoryRows(model: AppModel, onPeek: (Pair<Workout, Offs
             Row(Modifier.morphs("row:out", w.date, late = true), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 MorphText(androidx.compose.ui.text.AnnotatedString(w.name), "row:name", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, id = w.date)
                 if (count > 0) Row(Modifier.morphs("row:prs", w.date).semantics(mergeDescendants = true) { contentDescription = "${shortNumber(count)} PRs" }, verticalAlignment = Alignment.CenterVertically) {
-                    Icon(CleanIcons.StarLine, null, Modifier.size(12.dp), tint = prColor())
+                    Icon(CleanIcons.Sparkle, null, Modifier.size(12.dp), tint = prColor())
                     Text(shortNumber(count), maxLines = 1, style = MaterialTheme.typography.bodyMedium, color = prColor())
                 }
                 // The date does not travel: it fades with the card, and in on the History page where it stands (Round 21).
@@ -318,7 +318,7 @@ private fun VolumeBars(model: AppModel, buckets: List<VolumeBucket>, spoken: Str
     )
     held?.let { (i, at) ->
         val b = buckets.getOrNull(i) ?: return@let
-        val totals = remember(b, workouts) { totalsIn(workouts, DayRange(b.start, b.end)) { w -> volumeOf(w, model::loadOf) } }
+        val totals = remember(b, workouts) { totalsIn(workouts, DayRange(b.start, b.end)) { w -> model.keptVolume(w) } }
         PeekPopup(at, "bars peek") {
             PeekHead(bucketName(b))
             if (totals.workouts == 0) PeekLine("No workouts")
@@ -368,8 +368,8 @@ private fun StatNumber(label: String, value: String, modifier: Modifier) {
 
 /** A row that opens a page, hairline under it; with a key it grows into its page. */
 @Composable
-private fun StatRow(title: String, value: String, key: String, last: Boolean = false, onClick: () -> Unit) {
-    NavRow(title, value, onClick, key)
+private fun StatRow(title: String, value: String, key: String, last: Boolean = false, onPress: (() -> Unit)? = null, onClick: () -> Unit) {
+    NavRow(title, value, onClick, key, onPress)
     if (!last) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
@@ -394,7 +394,7 @@ private fun StatisticsSection(model: AppModel) {
         // is a data class, whose hash is every set in it. totalsIn walks the list in order, so the place is found by moving on from the last one.
         val volumes = DoubleArray(workouts.size)
         val perDay = HashMap<LocalDate, Double>()
-        for ((i, w) in workouts.withIndex()) { val v = volumeOf(w, model::loadOf); volumes[i] = v; LocalDate.parse(w.day).let { d -> perDay[d] = (perDay[d] ?: 0.0) + v } }
+        for ((i, w) in workouts.withIndex()) { val v = model.keptVolume(w); volumes[i] = v; LocalDate.parse(w.day).let { d -> perDay[d] = (perDay[d] ?: 0.0) + v } }
         var at = 0
         val volumeAt = { w: Workout ->
             if (workouts.getOrNull(at) !== w) at = workouts.indexOfFirst { it === w }
@@ -403,7 +403,7 @@ private fun StatisticsSection(model: AppModel) {
         val buckets = volumeBuckets(period, today, first, perDay)
         Figures(
             totalsIn(workouts, range, volumeAt),
-            previousRange(period, today)?.let { totalsIn(workouts, it) { w -> volumeOf(w, model::loadOf) } },
+            previousRange(period, today)?.let { totalsIn(workouts, it) { w -> model.keptVolume(w) } },
             buckets, allTimeHigh(buckets, perDay),
         )
     }
@@ -443,12 +443,14 @@ private fun StatisticsSection(model: AppModel) {
         }
         // The pages of statistics: hairline-separated rows, each with its headline at the right.
         Column {
-            StatRow("Personal bests", "${shortNumber(pbs)} this month", "progress:stat:bests") { model.open(Screen.PersonalBests) }
+            // Round 51: Personal bests and a year's review start their work as the finger lands (`PageWork.kt`).
+            StatRow("Personal bests", "${shortNumber(pbs)} this month", "progress:stat:bests", onPress = { model.warm(Screen.PersonalBests) }) { model.open(Screen.PersonalBests) }
             StatRow("Trends", "${workouts.count { it.day >= monday }} this week", "progress:stat:trends") { model.open(Screen.Trends) }
+            StatRow("Explore", "by gym, date, exercise", "progress:stat:explore") { model.open(Screen.Explore) }
             StatRow("Trophies", "${consistency?.streak?.length ?: 0}-week streak", "progress:stat:trophies") { model.open(Screen.Trophies) }
             StatRow("Calendar", "${workouts.count { it.day.startsWith(month) }} this month", "progress:stat:calendar", last = years.isEmpty()) { model.open(Screen.Calendar()) }
             // Any year with a workout, newest first: its page has the other years as chips.
-            if (years.isNotEmpty()) StatRow("Year in review", years.first().toString(), "progress:stat:years", last = true) { model.open(Screen.YearReview(years.first())) }
+            if (years.isNotEmpty()) StatRow("Year in review", years.first().toString(), "progress:stat:years", last = true, onPress = { model.warm(Screen.YearReview(years.first())) }) { model.open(Screen.YearReview(years.first())) }
         }
     }
 }

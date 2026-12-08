@@ -6,6 +6,8 @@ import kotlinx.atomicfu.locks.synchronized
 import clean.app.data.JSONObject
 import clean.core.time.*
 import kotlinx.datetime.Month
+import clean.core.starterBlocks
+import clean.core.variationParent
 import clean.core.planIsoRowFix
 import clean.core.rowsOfWorkouts
 import clean.core.hueOfRgb
@@ -49,6 +51,7 @@ import kotlinx.coroutines.withContext
 import clean.core.NewRest
 import clean.core.sessionsByExercise
 import clean.core.Session
+import clean.core.Block
 import clean.core.volumeOf
 import clean.core.sideOneRms
 import clean.core.volumeByDay
@@ -121,6 +124,7 @@ import clean.core.LOOK_THEMES
 import clean.core.LOOK_THEME_KEY
 import clean.core.migrateLook
 import clean.core.migrateLookTheme
+import clean.core.migrateEightThemes
 import clean.core.migrateTwelveThemes
 import clean.app.platform.NoticeRest
 import clean.app.platform.Platform
@@ -159,6 +163,7 @@ import clean.core.PrKind
 import clean.core.prsOf
 import clean.core.suggest
 import clean.core.LoadType
+import clean.core.farAboveBest
 import clean.core.NewBlock
 import clean.core.NewItem
 import clean.core.NewNote
@@ -166,6 +171,7 @@ import clean.core.NewSet
 import clean.core.SetType
 import clean.core.Workout
 import clean.core.buildWorkouts
+import clean.core.rowsFor
 import clean.core.kgToLb
 import clean.core.lbToKg
 import clean.core.shortNumber
@@ -323,6 +329,8 @@ data class Draft(
     val note: String = "",
     /** The workout's tag (Clean's own, kept apart from the CSV: kv `tag:<profileId>:<start>` once saved); empty for none, which is the default. */
     val tag: String = "",
+    /** Round 55: the workout's gym (kv `gym:<profileId>:<start>` once saved); empty for the main gym, whichever that is when it is saved. */
+    val gym: String = "",
 ) {
     fun toJson(): String = JSONObject().apply {
         put("name", name)
@@ -334,6 +342,7 @@ data class Draft(
         editOf?.let { put("editOf", it) }
         if (note.isNotEmpty()) put("note", note)
         if (tag.isNotEmpty()) put("tag", tag)
+        if (gym.isNotEmpty()) put("gym", gym)
         put("blocks", JSONArray(blocks.map { b ->
             JSONObject().put("exercise", b.exercise).also { o -> b.superset?.let { o.put("superset", it) }; if (b.targets.isNotEmpty()) o.put("targets", targetsJson(b.targets)); if (b.paired) o.put("paired", true) }.put("id", b.id).put("items", JSONArray(b.items.map { i ->
                 when (i) {
@@ -355,7 +364,7 @@ data class Draft(
             }
             return Draft(o.getString("name"), o.getLong("start"), blocks, if (o.has("lastDone")) o.getLong("lastDone") else null, if (o.has("template")) o.getLong("template") else null,
                 if (o.has("pastDate")) o.getString("pastDate") else null, if (o.has("pastSeconds")) o.getLong("pastSeconds") else null,
-                if (o.has("editOf")) o.getString("editOf") else null, o.optString("note"), o.optString("tag"),
+                if (o.has("editOf")) o.getString("editOf") else null, o.optString("note"), o.optString("tag"), o.optString("gym"),
             )
         }
 
@@ -414,6 +423,12 @@ const val CURRENT_SPLIT = "Current split"
 
 const val STACK_KEY = "stack"
 
+/** How long after start-up the most-opened pages are worked out while idle (Round 54, `AppModel.warmWhenIdle`). */
+const val IDLE_WARM_MILLIS = 4_000L
+
+/** The kv key that says the tour has been offered or taken (`Tour.kt`); one for the install, not for a profile. */
+const val TOUR_SEEN = "tour.seen"
+
 sealed interface Screen {
     data object Active : Screen
     /** A finished workout being corrected (`AppModel.correction`). */
@@ -436,6 +451,8 @@ sealed interface Screen {
     data class TemplateStats(val id: Long) : Screen
     /** Training week by week. */
     data object Trends : Screen
+    /** The history narrowed by gym, dates and an exercise or muscle. */
+    data object Explore : Screen
     data class Month(val month: String) : Screen
     data class PrTimeline(val exercise: String) : Screen
     /** [day] (`yyyy-MM-dd`), when given, is shown highlighted with its month in view. */
@@ -443,6 +460,8 @@ sealed interface Screen {
     data object Bmi : Screen
     /** Every variation of [exercise]'s overall exercise, taken together. */
     data class Overall(val exercise: String) : Screen
+    /** Round 57: one exercise with its equipment and every variation of it the user has, together ([parent] is `Exercise (Equipment)`). */
+    data class Family(val parent: String) : Screen
     /** Notes that look like variations, for all exercises or just [exercise]. */
     data class NoteReview(val exercise: String? = null) : Screen
     /** The weekly streak, the badges and the habits behind them. */
@@ -472,6 +491,7 @@ fun Screen.renamedExercise(from: String, to: String): Screen = when {
     this is Screen.ExerciseDetail && name == from -> copy(name = to, edit = false)
     this is Screen.PrTimeline && exercise == from -> copy(exercise = to)
     this is Screen.Overall && exercise == from -> copy(exercise = to)
+    this is Screen.Family && parent == from -> copy(parent = to)
     this is Screen.NoteReview && exercise == from -> copy(exercise = to)
     else -> this
 }
@@ -513,6 +533,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     private val indexLock = SynchronizedObject()
     private var indexed: List<Workout>? = null
     private var index: Map<String, List<Session>> = emptyMap()
+    private var blockIndex: Map<String, List<Pair<String, Block>>> = emptyMap()
     val repo = platform.createRepo()
     private val dao = repo.dao
 
@@ -591,8 +612,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun setOption(key: String, value: String?) = viewModelScope.launch { if (value == null) dao.remove(key) else dao.put(Kv(key, value)) }
 
     /** Everything on screen is derived from this list; nothing computed is stored. */
+    // Round 48: a save, edit or delete builds only the workout whose rows changed; the others stay the same objects, so what was worked out from them is kept.
     val allWorkouts: StateFlow<List<Workout>> = perProfile(emptyList()) { id ->
-        dao.rows(id).map { rows -> buildWorkouts(rows.map { it.toRow() }) }.flowOn(Dispatchers.Default)
+        val builder = clean.core.WorkoutBuilder()
+        dao.rows(id).map { rows -> builder.build(rows.map { it.toRow() }) }.flowOn(Dispatchers.Default)
     }.state(emptyList())
 
     /** Each workout's tag by its start (kv `tag:<profileId>:<start>`); only workouts that have one. Clean's own, never in the CSV. */
@@ -607,18 +630,93 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         options.entries.filter { it.key.startsWith(prefix) && it.value == "on" }.mapTo(HashSet()) { it.key.removePrefix(prefix) }
     }.distinctUntilChanged().state(emptySet())
 
+    /**
+     * Round 55 (the user's ask): each workout's gym by its start (kv `gym:<profileId>:<start>`), Clean's own like a tag and never in the CSV, so an
+     * export to Strong is unchanged; it is in Clean's backup with the rest of the table. Only workouts that have one.
+     */
+    val workoutGyms: StateFlow<Map<String, String>> = combine(kv, activeId) { options, id ->
+        val prefix = "gym:$id:"
+        options.entries.filter { it.key.startsWith(prefix) && it.value.isNotEmpty() }.associate { it.key.removePrefix(prefix) to it.value }
+    }.distinctUntilChanged().state(emptyMap())
+
+    /** The gym a new workout is at unless changed (kv `gym.main:<profileId>`); null until one is chosen. */
+    val mainGym: StateFlow<String?> = combine(kv, activeId) { options, id -> options["gym.main:$id"]?.takeIf { it.isNotEmpty() } }.distinctUntilChanged().state(null)
+
+    /** The gyms whose workouts are left out of the stats and comparisons (kv `gym.out:<profileId>:<gym>` = `on`), as a tag can be. */
+    val leftOutGyms: StateFlow<Set<String>> = combine(kv, activeId) { options, id ->
+        val prefix = "gym.out:$id:"
+        options.entries.filter { it.key.startsWith(prefix) && it.value == "on" }.mapTo(HashSet()) { it.key.removePrefix(prefix) }
+    }.distinctUntilChanged().state(emptySet())
+
+    /**
+     * Round 57 (the user: "this should be an option, like an ask me everytime or use default"): kv `gym.ask:<profileId>` = `on` starts each new
+     * workout at no gym, with Add gym in plain sight; off (the default, as before) starts it at the main gym.
+     */
+    val gymAsk: StateFlow<Boolean> = combine(kv, activeId) { options, id -> options["gym.ask:$id"] == "on" }.distinctUntilChanged().state(false)
+
+    fun setGymAsk(on: Boolean) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        if (on) dao.put(Kv("gym.ask:$id", "on")) else dao.remove("gym.ask:$id")
+    }
+
+    /** Whether gyms are on (Settings, Round 57): off, no gym leaves anything out of the stats; what was set is kept. */
+    val gymsOn: StateFlow<Boolean> = kv.map { it[GYMS_KEY] != "off" }.distinctUntilChanged().state(true)
+
+    /** The gyms in use, the main one first, then the most used: what the gym sheet offers and History filters by. */
+    val gymsInUse: StateFlow<List<String>> = combine(allWorkouts, workoutGyms, mainGym) { all, gyms, main ->
+        val used = clean.core.tagsByUse(gyms, all.mapTo(HashSet()) { it.date })
+        if (main == null) used else listOf(main) + used.filter { it != main }
+    }.distinctUntilChanged().state(emptyList())
+
+    /** Gives a finished workout a gym, or takes it off with an empty one. The spelling of a gym already in use is kept. */
+    fun setWorkoutGym(date: String, gym: String) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        val spelt = clean.core.spellTag(gym, gymsInUse.value)
+        if (spelt.isEmpty()) dao.remove("gym:$id:$date") else dao.put(Kv("gym:$id:$date", spelt))
+    }
+
+    /**
+     * Makes [gym] the one new workouts are at. Round 57 ("no gym means no gym", the user, 2026-12-06): a workout's gym is only ever its own, so changing
+     * the main gym changes no past workout (Round 56 wrote the old one onto those without one, when they counted as at the main gym). Undo puts it back.
+     */
+    fun setMainGym(gym: String) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        val spelt = clean.core.spellTag(gym, gymsInUse.value)
+        val old = mainGym.value
+        if (spelt == old) return@launch
+        if (spelt.isEmpty()) dao.remove("gym.main:$id") else dao.put(Kv("gym.main:$id", spelt))
+        if (old != null) say("Main gym: ${spelt.ifEmpty { "none" }}") { viewModelScope.launch { dao.put(Kv("gym.main:$id", old)) } }
+    }
+
+    /**
+     * Round 56 (the user's ask, for setting the gym of past workouts "in settings"): puts [gym] on every workout of [dates] at once, written on each
+     * ; an empty one takes their gyms off (no gym). Undo puts each back as it was.
+     */
+    fun setGymOf(dates: Collection<String>, gym: String) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        if (dates.isEmpty()) return@launch
+        val spelt = clean.core.spellTag(gym, gymsInUse.value)
+        val before = workoutGyms.value
+        val keys = dates.map { "gym:$id:$it" }
+        if (spelt.isEmpty()) keys.chunked(500).forEach { dao.removeAll(it) } else dao.putAll(keys.map { Kv(it, spelt) })
+        say(if (spelt.isEmpty()) "Gym taken off ${plural(dates.size, "workout")}" else "${plural(dates.size, "workout")} at $spelt") {
+            viewModelScope.launch {
+                dao.putAll(dates.mapNotNull { d -> before[d]?.let { Kv("gym:$id:$d", it) } })
+                dates.filter { before[it] == null }.map { "gym:$id:$it" }.chunked(500).forEach { dao.removeAll(it) }
+            }
+        }
+    }
+
+    /** Switches "Leave out of stats" for a gym. */
+    fun setGymLeftOut(gym: String, out: Boolean) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        if (out) dao.put(Kv("gym.out:$id:$gym", "on")) else dao.remove("gym.out:$id:$gym")
+    }
+
     /** The tags in use on the active profile's workouts, most used first: what the chips suggest and History filters by. */
     val tagsInUse: StateFlow<List<String>> = combine(allWorkouts, workoutTags) { all, tags ->
         clean.core.tagsByUse(tags, all.mapTo(HashSet()) { it.date })
     }.distinctUntilChanged().state(emptyList())
-
-    /**
-     * The workouts every statistic, record, streak and calendar is worked out from: [allWorkouts] less those whose tag is left out of
-     * the stats. The one place that rule lives; History and a workout's own page read [allWorkouts]. The same list when nothing is left out.
-     */
-    val workouts: StateFlow<List<Workout>> = combine(allWorkouts, workoutTags, leftOutTags) { all, tags, out ->
-        clean.core.statWorkouts(all, tags, out)
-    }.state(emptyList())
 
     /** Gives a finished workout a tag, or takes it off with an empty one. The spelling of a tag already in use is kept. */
     fun setWorkoutTag(date: String, tag: String) = viewModelScope.launch {
@@ -652,6 +750,31 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         return if (m.settings === now) m else ExerciseMemo(now).also { exerciseMemo = it }
     }
 
+    /**
+     * The workouts every statistic, record, streak and calendar is worked out from (declared after [settings], which it reads): [allWorkouts] less those whose tag is left out of
+     * the stats. The one place that rule lives; History and a workout's own page read [allWorkouts]. The same list when nothing is left out.
+     */
+    val workouts: StateFlow<List<Workout>> = combine(
+        allWorkouts, workoutTags, leftOutTags, combine(workoutGyms, mainGym, leftOutGyms, gymsOn) { g, m, o, on -> Triple(g, m, if (on) o else emptySet()) }, settings,
+    ) { all, tags, out, (gyms, main, gymsOut), _ ->
+        // Round 55: a gym left out of the stats takes its workouts out the same way a tag does; Round 56: all but their free weights.
+        // Round 57: a workout with no gym is at none, so the main gym is not passed for it.
+        clean.core.statWorkoutsByGym(clean.core.statWorkouts(all, tags, out), gyms, null, gymsOut, ::gymFree)
+    }.state(emptyList())
+
+    /** Whether the gym makes no difference to an exercise: free weights and body weight (`clean.core.gymFree`, Round 56). */
+    fun gymFree(exercise: String): Boolean = clean.core.gymFree(exercise, loadTypeOf(exercise))
+
+    /** The gyms [exercise] was done at in [all], the [main] one first, then the most used: an exercise page's gym chips (Round 57: a workout without a gym is at none). */
+    fun gymsOf(exercise: String, all: List<Workout>, gyms: Map<String, String>, main: String?): List<String> {
+        val counts = all.filter { w -> w.blocks.any { it.exercise == exercise } }.groupingBy { gyms[it.date].orEmpty() }.eachCount()
+        return counts.keys.filter { it.isNotEmpty() }.sortedWith(compareByDescending<String> { it == main }.thenByDescending { counts[it] ?: 0 })
+    }
+
+    /** [all] less the workouts at other gyms than [gym]; [all] itself when [gym] is null. */
+    fun workoutsAt(all: List<Workout>, gym: String?, gyms: Map<String, String>, main: String?): List<Workout> =
+        if (gym == null) all else all.filter { gyms[it.date] == gym }
+
     val templates: StateFlow<List<Template>> = perProfile(emptyList()) { id ->
         dao.templates(id).map { list -> list.mapNotNull { t -> runCatching { Template(t.id, t.name, Template.blocksOf(JSONArray(t.blocks)), t.folder) }.getOrNull() } }.flowOn(Dispatchers.Default)
     }.state(emptyList())
@@ -669,22 +792,76 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** The PRs each set of each workout set: by workout start time, then in the order of the workout's sets. */
     /** What each exercise is logged as: the only part of an exercise's settings the PRs depend on. */
     private val loadTypes = settings.map { all -> all.mapValues { it.value.loadType } }.distinctUntilChanged()
-    val prs: StateFlow<Map<String, List<Set<PrKind>>>> = combine(workouts, loadTypes, bodyweights, oneRm) { all, _, weights, rule ->
-        prsOf(all, rule, ::loadTypeOf, weights::at)
+
+    /**
+     * Round 48: the PRs of the history with the running workout finished as it stands, worked out while the sets are ticked ([init] below).
+     * When Finish saves exactly that workout after the same history, under the same rule, load types and weigh-ins, [prs] takes them as they are,
+     * so the summary's records are there when it opens.
+     */
+    private class PrsAhead(
+        val before: List<Workout>, val finished: Workout, val types: Map<String, String?>, val weights: Bodyweights, val rule: OneRm,
+        val prs: Map<String, List<Set<PrKind>>>,
+    ) {
+        fun fits(all: List<Workout>, types: Map<String, String?>, weights: Bodyweights, rule: OneRm): Boolean {
+            if (all.size != before.size + 1 || rule != this.rule || weights !== this.weights || types != this.types) return false
+            for (i in before.indices) if (all[i] !== before[i]) return false
+            // The duration and the number are given at the save; records do not depend on them.
+            return clean.core.sameEntries(all.last(), finished)
+        }
+    }
+    @kotlin.concurrent.Volatile private var prsAhead: PrsAhead? = null
+    /** What [prs] last worked out, and from what: the start of the next change's work (Round 49, [clean.core.prsAfterChange]). */
+    private class PrsMade(val workouts: List<Workout>, val types: Map<String, String>, val weights: Bodyweights, val rule: OneRm, val prs: Map<String, List<Set<PrKind>>>)
+    @kotlin.concurrent.Volatile private var prsMade: PrsMade? = null
+    /** How many times [prs] judged only what changed instead of the whole history: read by the tests. */
+    var prsRedoneInPart = 0
+        private set
+    private data class AheadInputs(val done: Workout?, val all: List<Workout>, val types: Map<String, String>, val weights: Bodyweights, val rule: OneRm)
+    /** How many times [prs] took the records worked out ahead instead of working them out after a save: read by the tests. */
+    var prsTakenAhead = 0
+        private set
+    val prs: StateFlow<Map<String, List<Set<PrKind>>>> = combine(workouts, loadTypes, bodyweights, oneRm) { all, types, weights, rule ->
+        val last = prsMade
+        val made = prsAhead?.takeIf { it.fits(all, types, weights, rule) }?.prs?.also { prsTakenAhead++ }
+            // Round 49: under the same rule, load types and weigh-ins, only the exercises of what changed are judged again.
+            ?: if (last != null && last.rule == rule && last.weights === weights && last.types == types) clean.core.prsAfterChange(last.prs, last.workouts, all, rule, ::loadTypeOf, weights::at).also { prsRedoneInPart++ }
+            else prsOf(all, rule, ::loadTypeOf, weights::at)
+        prsMade = PrsMade(all, types, weights, rule, made)
+        made
     }.flowOn(Dispatchers.Default).state(emptyMap())
 
     /** What a History card shows that is worked out from a whole workout: its volume, each exercise's best estimated 1RM, and each side's for a left and right one. */
     class WorkoutFigures(val volume: Double, val estimates: List<Double?>, val sides: List<Pair<Double?, Double?>?>)
 
     /** [WorkoutFigures] of every workout by its date, worked out off the main thread whenever the history, the 1RM rule, the bodyweights or the settings change. */
-    val workoutFigures: StateFlow<Map<String, WorkoutFigures>> = combine(allWorkouts, oneRm, bodyweights, settings) { all, rule, weights, _ ->
-        all.associate { w ->
-            w.date to WorkoutFigures(
+    // Round 48: a workout that is the same object as last time, under the same rule, weigh-ins and settings, keeps its figures; only a saved or edited one is worked out.
+    private class KeptFigures(val rule: OneRm, val weights: Bodyweights, val settings: Map<String, ExerciseSetting>, val of: Map<String, Pair<Workout, WorkoutFigures>>)
+    @kotlin.concurrent.Volatile private var keptFigures: KeptFigures? = null
+
+    /**
+     * [w]'s volume (Round 49): the one kept with its figures when they were made from this same workout under the weigh-ins and settings in
+     * force now, else worked out here. The totals over the whole history (Profile, Progress, a month, a week, a template, the year) add these up
+     * instead of going through every set again after each save.
+     */
+    fun keptVolume(w: Workout): Double {
+        val kept = keptFigures
+        if (kept != null && kept.weights === bodyweights.value && kept.settings === settings.value) kept.of[w.date]?.takeIf { it.first === w }?.let { return it.second.volume }
+        return volumeOf(w, ::loadOf)
+    }
+
+    val workoutFigures: StateFlow<Map<String, WorkoutFigures>> = combine(allWorkouts, oneRm, bodyweights, settings) { all, rule, weights, own ->
+        val kept = keptFigures?.takeIf { it.rule == rule && it.weights === weights && it.settings === own }?.of.orEmpty()
+        val next = HashMap<String, Pair<Workout, WorkoutFigures>>(all.size * 2)
+        for (w in all) {
+            val figures = kept[w.date]?.takeIf { it.first === w }?.second ?: WorkoutFigures(
                 volumeOf(w, ::loadOf),
                 w.blocks.map { b -> if (b.paired) null else progressOf(listOf(Session(w.date, b.sets)), rule.shown(), loadTypeOf(b.exercise), weights::at).firstOrNull()?.estimated1Rm },
                 w.blocks.map { b -> if (b.paired && b.workingCount > 0.0) sideOneRms(w.date, b, rule.shown(), loadTypeOf(b.exercise), weights::at) else null },
             )
+            next[w.date] = w to figures
         }
+        keptFigures = KeptFigures(rule, weights, own, next)
+        next.mapValues { it.value.second }
     }.flowOn(Dispatchers.Default).state(emptyMap())
 
     /** Set once the global `goal.week`, `program` and `reward.seen` of before profiles had their own have been moved to the profile that was active. */
@@ -954,13 +1131,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Sets per head over the time frame (and by side), and per group the sets that named none of its heads ("Other work"). */
     class HeadFigures(val sets: Map<Head, Double>, val other: Map<Muscle, Double>, val bySide: Map<Head, SideCredit> = emptyMap())
 
-    val headFigures: StateFlow<HeadFigures> = combine(workouts, settings, muscleDaysFlow, muscleTick) { all, _, days, _ ->
+    val headFigures: StateFlow<HeadFigures> = combine(workouts, settings, muscleDaysFlow, muscleTick) { all, _, days, _ -> headFiguresOf(all, days) }
+        .flowOn(Dispatchers.Default).later(HeadFigures(emptyMap(), emptyMap()))
+
+    fun headFiguresOf(all: List<Workout>, days: Long): HeadFigures {
         val from = if (days == 0L) null else LocalDateTime.now().minusDays(days)
-        HeadFigures(
+        return HeadFigures(
             headSets(all, from, ::musclesOf), Head.entries.map { it.group }.distinct().associateWith { otherWork(it, all, from, ::musclesOf) },
             headSetsBySide(all, from, ::musclesOf),
         )
-    }.flowOn(Dispatchers.Default).later(HeadFigures(emptyMap(), emptyMap()))
+    }
 
     /** What the Body tab's fatigue and strength views and a muscle's page show, as of [at]. */
     class MuscleFigures(
@@ -1041,8 +1221,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var backingUpNow by mutableStateOf(false)
         private set
 
-    /** Runs the scheduled backup into the chosen folder at once and says how it went in the notice; the last-backup time and the error are kept as the scheduled run keeps them. */
-    fun backUpNow() {
+    /**
+     * Runs the scheduled backup into the chosen folder at once and says how it went in the notice; the last-backup time and the error are kept as the
+     * scheduled run keeps them. When the folder may no longer be written to, the notice offers [chooseFolder] (Round 57).
+     */
+    fun backUpNow(chooseFolder: (() -> Unit)? = null) {
         if (backingUpNow) return
         backingUpNow = true
         val tree = kv.value[AutoBackupKeys.FOLDER].orEmpty()
@@ -1050,7 +1233,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             val why = try { platform.backupNow() } catch (e: Exception) { e.message ?: "The backup could not be made" }
             backingUpNow = false
             val folder = if (tree.isEmpty()) null else runCatching { platform.folderName(tree) }.getOrNull()
-            message = if (why == null) "Backed up to ${folder ?: "the folder"}" else "Backup failed: ${why.replaceFirstChar { it.lowercase() }}"
+            notice = when {
+                why == null -> Notice("Backed up to ${folder ?: "the folder"}")
+                why == AutoBackupKeys.FOLDER_LOST && chooseFolder != null -> Notice("Backup failed. $why.", "Choose", chooseFolder)
+                else -> Notice("Backup failed. ${why.trimEnd('.')}.")
+            }
         }
     }
 
@@ -1102,6 +1289,12 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** The page of Settings to open on (set by whatever sends the user there, read once when Settings opens). */
     var settingsPage: String? = null
+    /** The speed check (`SpeedCheck.kt`): the first frame with the stored data in it ([Platform.uptimeMillis]), whether a check is running, and its lines once done. */
+    var firstFullFrameAt: Long? = null
+    /** The frame clock of the app's root composition, for the speed check's fling (set by `CleanRoot`). */
+    var frameClock: androidx.compose.runtime.MonotonicFrameClock? = null
+    var speedChecking by mutableStateOf(false)
+    var speedReport by mutableStateOf<String?>(null)
     /** Whether the Profile page shows its edit dialog (name, units, height, profiles). */
     var profileEdit by mutableStateOf(false)
 
@@ -1172,6 +1365,54 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var welcoming by mutableStateOf(false)
         private set
 
+    /** A backup has just been put back: the page of what this phone still has to be asked for comes before the app (`RestoreCheck.kt`). */
+    var restoreCheck by mutableStateOf(platform.restoreCheck)
+        private set
+
+    fun closeRestoreCheck() {
+        platform.restoreCheck = false
+        restoreCheck = false
+    }
+
+    /** The tour (`Tour.kt`): the step it is on, or null when it is not running. */
+    var tourStep by mutableStateOf<Int?>(null)
+        private set
+
+    /** True while the tour is being offered (once, right after the welcome): a card asking whether to show it. */
+    var tourOffer by mutableStateOf(false)
+        private set
+
+    /** Where the parts of the screen the tour can light are, in the window, by key (`TourTarget`); each registers itself with `Modifier.tourTarget`. */
+    val tourTargets = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
+
+    /** Starts the tour from its first step, on Home with nothing open (from the offer, or Settings, About and help). Seen is recorded, so it is never offered again. */
+    fun startTour() {
+        tourOffer = false
+        stack.clear()
+        workoutSheet = false
+        tab = Tab.Home
+        tourStep = 0
+        setOption(TOUR_SEEN, "yes")
+    }
+
+    /** Puts the offer away without the tour ("Not now"); it is not offered again, and Settings still has it. */
+    fun declineTour() { tourOffer = false; setOption(TOUR_SEEN, "yes") }
+
+    /** A step on or back ([by] 1 or -1); past the last it ends the tour. */
+    fun tourMove(by: Int) {
+        val now = tourStep ?: return
+        val to = now + by
+        if (to < 0) return
+        if (to >= clean.core.TOUR_STEPS.size) endTour(false) else tourStep = to
+    }
+
+    /** Ends the tour; [startWorkout] opens the Workout sheet, which is where its last step points. */
+    fun endTour(startWorkout: Boolean) {
+        tourStep = null
+        setOption(TOUR_SEEN, "yes")
+        if (startWorkout) openWorkoutSheet()
+    }
+
     /** The running version's changes while the What's new pop-up is up (`WhatsNew.kt`, rule `whatsNewDue`); null otherwise. */
     var whatsNew by mutableStateOf<clean.core.Release?>(null)
         private set
@@ -1224,6 +1465,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         tab = Tab.Home
         viewModelScope.launch {
             dao.put(Kv("welcome:$id", "done"))
+            // The tour is offered once, right after the first welcome of the install (a profile made later does not bring it back).
+            if (dao.get(TOUR_SEEN) == null) tourOffer = true
             if (target != null) {
                 val all = buildWorkouts(dao.rowsNow(id).map { it.toRow() })
                 val today = LocalDate.now()
@@ -1242,6 +1485,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         migrateLookTheme(dao.kv().first().associate { it.key to it.value })?.forEach { (key, value) -> dao.put(Kv(key, value)) }
         // Round 34: the eight themes became twelve (Moss to Green, Ocean to Cobalt, Ice to Lagoon, Plum to Iris) and the fourteen backgrounds ten.
         migrateTwelveThemes(dao.kv().first().associate { it.key to it.value })?.forEach { (key, value) -> dao.put(Kv(key, value)) }
+        // Round 42: the twelve themes became eight (Slate to Graphite, Ember to Saffron, Green to Chartreuse, Lagoon to Teal, Orchid to Iris, Rose to Crimson).
+        migrateEightThemes(dao.kv().first().associate { it.key to it.value })?.forEach { (key, value) -> dao.put(Kv(key, value)) }
         withContext(ioDispatcher) {
             runCatching { platform.removeLeftoverFonts() }
         }
@@ -1269,11 +1514,12 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             // tables are read in the background (no tap then has to wait for them), and the launcher
             // shortcuts and widgets are brought up to date.
             withContext(Dispatchers.Default) {
-                platform.prepareFeedback()
+                platform.prepareFeedback(RestTone.of(options.value["rest.tone"]), FinishTone.of(options.value["finish.tone"]))
                 suggest("")
                 otherNames("")
-                platform.refreshWidgets()
+                platform.refreshWidgetsAtStart()
             }
+            warmWhenIdle()
         }
         storeDrafts()
         storeCorrections()
@@ -1423,14 +1669,122 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val under = stack.lastOrNull()
         if (key != null && under != null) cardPage[screen.toString()] = under.toString() else cardPage.remove(screen.toString())
         settles[screen.toString()] = SettleState(armed = key == null)
-        // An exercise's figures start being worked out now, so they are mostly there by the page's first frame.
-        if (screen is Screen.ExerciseDetail) viewModelScope.launch {
-            exerciseStats(screen.name, workouts.value, loadTypeOf(screen.name), bodyweights.value, oneRm.value)
-        }
-        if (screen is Screen.Calendar) viewModelScope.launch { calendarData(options.value["ui.calendarMode"] ?: "Time", workouts.value) }
+        warm(screen)
         stack.add(screen)
     }
+
+    /** What [warm] has started and not finished, by page, so the touch and the tap that follows it do not do the same work twice. */
+    private val warming = HashMap<String, Job>()
+    /** Round 50, the speed check: forgets what [screen] worked out, so each try opens it as a first visit does. */
+    internal fun forgetPage(screen: Screen) {
+        if (screen is Screen.ExerciseDetail) statsCache.remove(screen.name)
+        pageCache.clear()
+    }
+    /** The History page's list while it is open, for the speed check's fling. */
+    internal var historyList: androidx.compose.foundation.lazy.LazyListState? = null
+    internal fun isWarming(key: String) = warming[key]?.isActive == true
+    internal fun warmingJob(key: String): Job? = warming[key]?.takeIf { it.isActive }
+    /** Round 50: the figures of muscle, week and month pages, by page (`PageWork.kt`); only ever touched on the main thread. */
+    internal val pageCache = HashMap<String, KeptPage>()
+    /** Which pages' figures are kept, and which are being worked out now, by key (`muscleKey` and the rest); for the tests. Main thread only. */
+    val pagesKept: Set<String> get() = pageCache.keys.toSet()
+    val pagesUnderWay: Set<String> get() = warming.filterValues { it.isActive }.keys.toSet()
+
+    /**
+     * Starts working out what [screen] shows, off the main thread, so it is mostly there by the page's first frame: when it is opened, and
+     * (Round 48, [onPressStart]) as the finger lands on what opens it. Nothing for a page that has nothing to work out.
+     */
+    fun warm(screen: Screen) {
+        // Round 50: a muscle's, a week's and a month's page are kept by what they show (`PageWork.kt`), so their work is too.
+        val week = (screen as? Screen.Week)?.let { runCatching { LocalDate.parse(it.monday) }.getOrNull() }
+        val month = (screen as? Screen.Month)?.let { runCatching { YearMonth.parse(it.month) }.getOrNull() }
+        val key = when {
+            screen is Screen.MuscleDetail -> muscleKey(screen.muscle, muscleDays)
+            screen is Screen.HeadDetail -> headKey(screen.head, muscleDays)
+            screen is Screen.YearReview -> yearKey(screen.year)
+            screen is Screen.PersonalBests -> BESTS_KEY
+            screen is Screen.WorkoutDetail -> compareKey(screen.date)
+            week != null -> weekKey(week)
+            month != null -> monthKey(month)
+            else -> screen.toString()
+        }
+        if (warming[key]?.isActive == true) return
+        val job = when {
+            screen is Screen.ExerciseDetail -> viewModelScope.launch {
+                // The workouts the page opens on: every gym's (Round 57), so its figures are the ones made ready.
+                exerciseStats(screen.name, workouts.value, loadTypeOf(screen.name), bodyweights.value, oneRm.value)
+            }
+            screen is Screen.Calendar -> viewModelScope.launch { calendarData(options.value["ui.calendarMode"] ?: "Time", workouts.value) }
+            screen is Screen.MuscleDetail -> viewModelScope.launch { muscleLater(screen.muscle, muscleDays, workouts.value, settings.value) }
+            // Round 51: a head's page, a year's review and Personal bests (`PageWork.kt`).
+            screen is Screen.HeadDetail -> viewModelScope.launch { headLater(screen.head, muscleDays, workouts.value, settings.value) }
+            screen is Screen.YearReview -> viewModelScope.launch { yearLater(screen.year, workouts.value, prs.value, settings.value, bodyweights.value, oneRm.value) }
+            screen is Screen.PersonalBests -> viewModelScope.launch { bestsLater(workouts.value, settings.value, bodyweights.value, oneRm.value, prs.value) }
+            // Round 53: a finished workout's "Compared with last time", read against every workout as its page reads it.
+            screen is Screen.WorkoutDetail -> {
+                val all = allWorkouts.value
+                val workout = all.firstOrNull { it.date == screen.date } ?: return
+                viewModelScope.launch { compareLater(workout, all, settings.value, oneRm.value) }
+            }
+            week != null -> viewModelScope.launch { weekLater(week, workouts.value, settings.value, bodyweights.value, prs.value) }
+            month != null -> viewModelScope.launch { monthLater(month, workouts.value, settings.value, bodyweights.value, prs.value) }
+            else -> return
+        }
+        warming[key] = job
+        // The work ends on the main thread (viewModelScope), where [warming] is only ever touched.
+        job.invokeOnCompletion { if (warming[key] === job) warming.remove(key) }
+    }
     fun back() { stack.removeLastOrNull() }
+
+    /** Round 57: puts [screen] where the page on top is, so Back still goes where it went (a variation chip moves along, not deeper). */
+    fun swapTo(screen: Screen) {
+        if (stack.isEmpty()) return open(screen)
+        warm(screen)
+        settles[screen.toString()] = SettleState(armed = true)
+        stack[stack.lastIndex] = screen
+    }
+
+    /**
+     * Round 57 (the user's rule): [exercise]'s parent, `Exercise (Equipment)`, first, then each variation of it the user has logged or set up,
+     * in name order; just [exercise] when it has none. Major equipment stays apart: a dumbbell press is never in a barbell press's family.
+     */
+    fun familyOf(exercise: String): List<String> {
+        val parent = variationParent(exercise)
+        val kids = (logged.value + settings.value.keys + exercise).filter { it != parent && variationParent(it) == parent }.distinct().sorted()
+        return if (kids.isEmpty()) listOf(exercise) else listOf(parent) + kids
+    }
+
+    /**
+     * Round 53: a finger on what goes back to the running workout (the dock's pill) starts each of its exercises' history and records off the main
+     * thread ([exerciseStats], kept in the stats cache), so its cards find them there instead of working them out as they are drawn.
+     */
+    fun warmWorkout() {
+        val names = draft?.blocks?.map { it.exercise }?.distinct() ?: return
+        for (name in names) warm(Screen.ExerciseDetail(name))
+    }
+
+    /** Round 53, the speed goal: Home's 1RM tiles, worked out off the main thread from Home's first frame (`PageWork.kt`). */
+    fun warmHome() {
+        if (warming[HOME_LIFTS_KEY]?.isActive == true || !loaded) return
+        val job = viewModelScope.launch { homeLiftsLater(workouts.value, settings.value, bodyweights.value, oneRm.value) }
+        warming[HOME_LIFTS_KEY] = job
+        job.invokeOnCompletion { if (warming[HOME_LIFTS_KEY] === job) warming.remove(HOME_LIFTS_KEY) }
+    }
+
+    /**
+     * Round 54, the speed goal: [IDLE_WARM_MILLIS] after start-up, once nothing else is being worked out, Personal bests and the newest
+     * workout's Year in review are worked out off the main thread, one after the other, and kept (`PageWork.kt`), so their first visit finds
+     * them ready. They stay kept until the history changes. The speed check forgets them before each try, so it still measures a first visit.
+     */
+    fun warmWhenIdle(after: Long = IDLE_WARM_MILLIS) = viewModelScope.launch {
+        delay(after)
+        while (warming.values.any { it.isActive } || speedChecking) delay(250)
+        warm(Screen.PersonalBests)
+        warming[BESTS_KEY]?.join()
+        val year = workouts.value.lastOrNull()?.day?.take(4)?.toIntOrNull() ?: return@launch
+        warm(Screen.YearReview(year))
+        warming[yearKey(year)]?.join()
+    }
 
     // --- Profiles ---
 
@@ -1488,6 +1842,35 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         dao.put(change(settings.value[exercise] ?: defaults(id, exercise)))
     }
 
+    /**
+     * Round 55 (the user's ask): holding the weight column's unit in a workout switches that exercise alone between kg and lb. Stored weights never
+     * change; the weights already typed into its sets of the workout in progress (and of a workout being corrected) are rewritten in the new unit,
+     * so they stay the same load ([flipWeight]). Back to the profile's own unit, the exercise's own choice is cleared. Undo puts back the unit and
+     * the sets exactly as they were, unless they were changed since.
+     */
+    fun flipUnit(exercise: String) {
+        val from = unitOf(exercise)
+        val to = if (from == "lb") "kg" else "lb"
+        val profileUnit = profile.value?.unit ?: "kg"
+        val ownBefore = settings.value[exercise]?.unit
+        putSetting(exercise) { it.copy(unit = if (to == profileUnit) null else to) }
+        fun convert(d: Draft): Draft = d.copy(blocks = d.blocks.map { b ->
+            b.copy(items = b.items.map { item ->
+                if (item !is DraftSet || (item.exercise ?: b.exercise) != exercise) item
+                else parseNumber(item.weight)?.let { item.copy(weight = flipWeight(it, from, to)) } ?: item
+            })
+        })
+        val draftBefore = draft
+        val correctionBefore = correction
+        val draftAfter = draftBefore?.let(::convert)?.also { putDraft(it) }
+        val correctionAfter = correctionBefore?.let(::convert)?.also { putCorrection(it) }
+        say("$exercise in $to") {
+            putSetting(exercise) { it.copy(unit = ownBefore) }
+            if (draftAfter != null && draft == draftAfter) putDraft(draftBefore)
+            if (correctionAfter != null && correction == correctionAfter) putCorrection(correctionBefore)
+        }
+    }
+
     /** Forgets everything stored for an exercise. One the user made and never logged is gone; any other goes back to its automatic values. */
     fun removeSetting(exercise: String, what: String = "Exercise reset") = viewModelScope.launch {
         val id = activeId.value ?: return@launch
@@ -1499,7 +1882,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // --- Variations ---
 
     /** Every exercise name that has been logged. */
-    private val logged: StateFlow<Set<String>> = workouts.map { all -> all.flatMapTo(HashSet()) { w -> w.blocks.map { it.exercise } } }.state(emptySet())
+    internal val logged: StateFlow<Set<String>> = workouts.map { all -> all.flatMapTo(HashSet()) { w -> w.blocks.map { it.exercise } } }.state(emptySet())
 
     fun hasHistory(exercise: String): Boolean = exercise in logged.value
 
@@ -1534,29 +1917,52 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
      * exercises does not go through the history once for each.
      */
     fun sessionsIn(workouts: List<Workout>, exercise: String): List<Session> = synchronized(indexLock) {
-        if (indexed !== workouts) {
-            index = sessionsByExercise(workouts)
-            indexed = workouts
-        }
+        reindex(workouts)
         index[exercise].orEmpty()
+    }
+
+    /**
+     * Every block of [exercise] in [workouts] with its workout's start, oldest first: everything an exercise's page and a workout's card
+     * are worked out from (Round 48). While these are the same blocks, a figure made from them is still right after another workout changed.
+     */
+    fun blocksIn(workouts: List<Workout>, exercise: String): List<Pair<String, Block>> = synchronized(indexLock) {
+        reindex(workouts)
+        blockIndex[exercise].orEmpty()
+    }
+
+    private fun reindex(workouts: List<Workout>) {
+        if (indexed === workouts) return
+        index = sessionsByExercise(workouts)
+        val blocks = HashMap<String, MutableList<Pair<String, Block>>>()
+        for (w in workouts) for (b in w.blocks) blocks.getOrPut(b.exercise) { ArrayList() } += w.date to b
+        blockIndex = blocks
+        indexed = workouts
     }
 
     /** What an exercise's page works out from its sessions: the records per side and the chart figures. See [exerciseStats]. */
     class ExerciseStats(
         val sessions: List<Session>, val sided: SideRecords, val hasSides: Boolean,
         val latestGap: Pair<String, clean.core.ImbalanceNote?>?, val sideProgress: List<SidedProgress>,
+        /** Every note written on the exercise in a workout, newest first, as (workout start, text); Round 47: worked out here, off the page's first frame. */
+        val notes: List<Pair<String, String>> = emptyList(),
     ) { val progress: List<Progress> = sideProgress.map { it.comparable } }
 
-    /** The inputs one [ExerciseStats] was made from; a result is the current one while all four are the same objects. */
-    private class StatsInputs(val workouts: List<Workout>, val loadType: LoadType, val bodyweights: Bodyweights, val rule: OneRm) {
-        fun same(o: StatsInputs) = workouts === o.workouts && loadType == o.loadType && bodyweights === o.bodyweights && rule == o.rule
-    }
+    /**
+     * The inputs one [ExerciseStats] was made from. A result is the current one while the other three are the same and the exercise's own
+     * blocks are (Round 48: a workout of other exercises saved, edited or deleted keeps it; [blocksIn]).
+     */
+    private class StatsInputs(val workouts: List<Workout>, val blocks: List<Pair<String, Block>>, val loadType: LoadType, val bodyweights: Bodyweights, val rule: OneRm)
     private val statsCache = ConcurrentCache<String, Pair<StatsInputs, ExerciseStats>>()
 
     /** The last [ExerciseStats] of [exercise] if it was made from these same inputs, else null: reopening a page shows it at once. */
     fun cachedExerciseStats(exercise: String, workouts: List<Workout>, loadType: LoadType, bodyweights: Bodyweights, rule: OneRm): ExerciseStats? {
-        val hit = statsCache[exercise] ?: return null
-        return hit.second.takeIf { hit.first.same(StatsInputs(workouts, loadType, bodyweights, rule)) }
+        val (was, stats) = statsCache[exercise] ?: return null
+        if (was.loadType != loadType || was.bodyweights !== bodyweights || was.rule != rule) return null
+        if (was.workouts === workouts) return stats
+        val blocks = blocksIn(workouts, exercise)
+        if (blocks != was.blocks) return null
+        statsCache[exercise] = StatsInputs(workouts, blocks, loadType, bodyweights, rule) to stats
+        return stats
     }
 
     /** [ExerciseStats] for [exercise], worked out off the main thread (or taken from the cache) and kept for the next time. */
@@ -1567,9 +1973,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             val sided = recordsBySide(sessions, rule, loadType, bodyweights::at)
             val hasSides = sessions.any { it.paired }
             val gap = if (hasSides) latestImbalance(sessions, rule, loadType, bodyweights::at) else null
-            ExerciseStats(sessions, sided, hasSides, gap, progressBySide(sessions, rule, loadType, bodyweights::at))
-        }.also { statsCache[exercise] = StatsInputs(workouts, loadType, bodyweights, rule) to it }
+            val notes = workouts.asReversed().flatMap { w -> w.blocks.filter { it.exercise == exercise }.flatMap { b -> b.notes.filter { it.text.isNotBlank() }.map { w.date to it.text } } }
+            ExerciseStats(sessions, sided, hasSides, gap, progressBySide(sessions, rule, loadType, bodyweights::at), notes)
+        }.also { statsCache[exercise] = StatsInputs(workouts, blocksIn(workouts, exercise), loadType, bodyweights, rule) to it }
     }
+
+    /** What the cards of a running workout are read against, gathered for working them out ahead. */
+    private data class ContextInputs(val blocks: List<Pair<String, Boolean>>?, val all: List<Workout>, val weights: Bodyweights, val rule: OneRm, val schemes: Map<String, Progression>)
 
     /** The contexts of [setContextFor], by exercise (typed in Active.kt, where they are made). */
     val setContextCache = ConcurrentCache<String, Any>()
@@ -1577,14 +1987,14 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     init {
         // The cards of a running workout read their exercises' history when the page opens; it is worked out here, off the main thread, as soon as the
         // workout has the exercise, so the cards find it ready (a card added later is the same).
+        // Round 47: also when the history, weigh-ins, 1RM rule or progressions change. At a start the workout in progress came back before the history had
+        // loaded, so the work was done against no history and the first open of the workout did it all again on the main thread (170 to 270 ms).
         viewModelScope.launch {
-            snapshotFlow { draft?.blocks?.map { b -> b.exercise to b.paired } }.collect { blocks ->
-                if (blocks.isNullOrEmpty()) return@collect
+            combine(snapshotFlow { draft?.blocks?.map { b -> b.exercise to b.paired } }.distinctUntilChanged(), workouts, bodyweights, oneRm, progressions) { blocks, all, weights, rule, schemes ->
+                ContextInputs(blocks, all, weights, rule, schemes)
+            }.collectLatest { (blocks, all, weights, rule, schemes) ->
+                if (blocks.isNullOrEmpty()) return@collectLatest
                 withContext(Dispatchers.Default) {
-                    val all = workouts.value
-                    val rule = oneRm.value
-                    val weights = bodyweights.value
-                    val schemes = progressions.value
                     for ((name, paired) in blocks) {
                         exerciseStats(name, all, loadTypeOf(name), weights, rule)
                         setContextFor(name, all, rule, weights, schemes[name], paired)
@@ -1593,6 +2003,33 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             }
         }
     }
+
+    init {
+        // Round 48: [PrsAhead]. The workout as Finish would save it, worked out off the main thread after each tick (half a second after the last of a
+        // quick run of them); only a workout that would come last in the history, as one finished now does.
+        viewModelScope.launch {
+            val finishedNow = snapshotFlow { draft }.map { d ->
+                if (d == null || d.pastDate != null) null
+                else runCatching {
+                    val blocks = newBlocksOf(d.blocks.flatMap { runsOf(it) })
+                    if (blocks.isEmpty()) null else buildWorkouts(rowsFor(0, strongDate(d.startMillis), d.name, 0, blocks, d.note)).single()
+                }.getOrNull()
+            }.flowOn(Dispatchers.Default).distinctUntilChanged { a, b -> if (a == null || b == null) a === b else clean.core.sameEntries(a, b) }
+            combine(finishedNow, workouts, loadTypes, bodyweights, oneRm) { done, all, types, weights, rule -> AheadInputs(done, all, types, weights, rule) }
+                .collectLatest { (done, all, types, weights, rule) ->
+                    // Nothing is cleared here: Finish empties the draft as it saves, and the last result must still be there for [prs] to take.
+                    if (done == null || all.isEmpty() || all.last().date >= done.date) return@collectLatest
+                    val made = withContext(Dispatchers.Default) { delay(500); prsOf(all + done, rule, ::loadTypeOf, weights::at) }
+                    prsAhead = PrsAhead(all, done, types, weights, rule, made)
+                }
+        }
+    }
+
+    /** Round 50: the Library's list, search index and first rows, made off the main thread after start-up and after each change (`Exercises.kt`). */
+    var libraryReady by mutableStateOf<LibraryReady?>(null)
+        internal set
+
+    init { keepLibraryReady() }
 
     /** What the Calendar page shades and counts by, for one mode: see [calendarData]. */
     class CalendarData(
@@ -1730,7 +2167,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /**
      * The rest after a set of [exercise]: the exercise's own length if it has one (off means off for
      * every set), else the length set for that [type] of set, else the one for all; a warm-up with no length
-     * of its own rests half as long as the others. After a hard set
+     * of its own has no rest (Settings, Rest by set type, brings one back; before 2026-12-01 it rested half as long as the others). After a hard set
      * (RPE 9 or more, or to failure) the extra time from Settings is added, to any rest that is not off.
      */
     fun restFor(exercise: String, type: SetType = SetType.NORMAL, rpe: String = ""): Int {
@@ -1743,7 +2180,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             SetType.NORMAL -> null
         }?.let { options.value[it]?.toIntOrNull() }
         val usual = own ?: restDefault.value
-        val base = byType ?: if (type == SetType.WARMUP) usual / 2 else usual
+        val base = byType ?: if (type == SetType.WARMUP) 0 else usual
         val hard = type == SetType.FAILURE || (parseNumber(rpe) ?: 0.0) >= 9.0
         return if (hard && base > 0) base + (options.value["rest.hard"]?.toIntOrNull() ?: 0) else base
     }
@@ -1766,12 +2203,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** How a rest ends (kv `feedback.restEnd`; before it was chosen, what the two older switches `rest.sound` and `rest.alert` said). */
     private fun restEndFeedback() = clean.core.restEndFeedback(options.value["feedback.restEnd"], options.value["rest.sound"], options.value["rest.alert"])
 
-    fun startRest(seconds: Int, changing: Boolean = false) {
+    /** [from] is when the rest began: now, or the tick it follows when a later change to the card brings it on, so only what is left of it runs. */
+    fun startRest(seconds: Int, changing: Boolean = false, from: Long = currentMillis()) {
         restJob?.cancel()
-        if (seconds <= 0) {
+        if (seconds <= 0 || from + seconds * 1000L <= currentMillis()) {
             restEnd = null
         } else {
-            restEnd = currentMillis() + seconds * 1000L
+            restEnd = from + seconds * 1000L
             // Adding time to a rest makes it longer in all; taking time off leaves the bar where it was.
             if (!changing || seconds > restTotal) restTotal = seconds
             countDown()
@@ -1783,6 +2221,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     private fun countDown() {
         val end = restEnd ?: return
         restJob = viewModelScope.launch {
+            // Round 47: ten seconds before the end of a long enough rest, one short buzz (and with `rest.warn.tick`, a soft tick) to get to the bar.
+            val warnAt = if (options.value["rest.warn"] != "off") clean.core.restWarnAt(end, restTotal, currentMillis()) else null
+            if (warnAt != null) {
+                delay(warnAt - currentMillis())
+                if (alertsHere()) {
+                    platform.pulse(250)
+                    if (options.value["rest.warn.tick"] == "on") platform.softTick()
+                }
+            }
             // The last five seconds are counted down, a pulse on each and a longer one on the last, and a bell as the rest ends.
             val seconds = ((end - currentMillis() + 999) / 1000).toInt().coerceAtLeast(0)
             val lead = minOf(5, seconds)
@@ -2048,11 +2495,48 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Whether the next set after item [at] in the same card is a drop set. */
     private fun dropFollows(items: List<DraftItem>, at: Int): Boolean = items.drop(at + 1).firstOrNull { it is DraftSet }.let { it is DraftSet && it.type == SetType.DROP }
 
+    /** The rest after the set at [at] of [block]: none before a drop set, the time between sides for the first of a pair, else by the set's kind. */
+    private fun restAfter(block: DraftBlock, at: Int): Int {
+        val set = block.items[at] as DraftSet
+        val pair = if (block.paired) pairHolding(block.items.map { it is DraftSet }, at) else null
+        val otherSide = pair?.let { (left, right) -> if (left == at) right else left }
+        // Round 28: a drop set follows straight away, so no rest comes before it (rest.drop is the rest after a drop set, which still applies to the last of them).
+        return if (pair == null && dropFollows(block.items, at)) 0
+        // Left and right: the first side of a pair rests the time between sides, the second the usual rest.
+        else if (pair != null && startsSidesRest(otherSide != null, (otherSide?.let { block.items[it] } as? DraftSet)?.done == true)) restBetweenSides(block.exercise)
+        else restFor(block.exercise, set.type, set.rpe)
+    }
+
+    /**
+     * A change to the card of the set ticked last (its kind or the next one's changed, a set added or removed after it) that
+     * changes how long its rest should be: the rest then runs, or stops, as if the card had been so at the tick. What has already
+     * passed since the tick counts, so it never starts again from the full length.
+     */
+    private fun restFollows(current: Draft, after: Draft, index: Int, block: DraftBlock, changed: DraftBlock): Draft {
+        val since = current.lastDoneMillis ?: return after
+        val last = current.blocks.flatMap { it.items }.filterIsInstance<DraftSet>().filter { it.done }.maxOfOrNull { it.ticked } ?: return after
+        if (last == 0L) return after
+        val was = block.items.indexOfFirst { it is DraftSet && it.done && it.ticked == last }
+        val now = changed.items.indexOfFirst { it is DraftSet && it.done && it.ticked == last }
+        if (was < 0 || now < 0) return after
+        val seconds = restAfter(changed, now)
+        if (seconds == restAfter(block, was)) return after
+        startRest(seconds, from = since)
+        return after.copy(blocks = after.blocks.toMutableList().also { list ->
+            list[index] = changed.copy(items = changed.items.toMutableList().also { it[now] = (it[now] as DraftSet).copy(rest = seconds) })
+        })
+    }
+
     /** A card changed (or was removed, when [changed] is null): saved, and a set just ticked starts the rest. Both the workout screen and the notification's "Set done" come through here. */
     fun blockChanged(index: Int, block: DraftBlock, changed: DraftBlock?) {
         val current = draft ?: return
         val blocks = current.blocks.toMutableList()
         val ticked = changed != null && changed.items.count { it is DraftSet && it.done } > block.items.count { it is DraftSet && it.done }
+        @Suppress("NAME_SHADOWING")
+        // A set just ticked keeps when it was, so a later change to the card can find it and count its rest from then.
+        val changed = if (!ticked || changed == null) changed else changed.copy(items = changed.items.mapIndexed { i, it ->
+            if (it is DraftSet && it.done && it.ticked == 0L && (block.items.getOrNull(i) as? DraftSet)?.done != true) it.copy(ticked = currentMillis()) else it
+        })
         if (changed == null) blocks.removeAt(index) else blocks[index] = changed
         var after = current.copy(blocks = blocks, lastDoneMillis = if (ticked) currentMillis() else current.lastDoneMillis)
         // A set just ticked starts the rest, unless the turn now goes to the other exercise of a superset.
@@ -2061,18 +2545,18 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             // The rest depends on the kind of set just ticked; its length is kept with the set, for the export.
             val at = changed.items.indices.lastOrNull { i -> (changed.items[i] as? DraftSet)?.done == true && (block.items.getOrNull(i) as? DraftSet)?.done != true }
             val justDone = at?.let { changed.items[it] } as? DraftSet
-            // Left and right: the first side of a pair rests the time between sides, the second the usual rest.
-            val pair = if (at != null && changed.paired) pairHolding(changed.items.map { it is DraftSet }, at) else null
-            val otherSide = pair?.let { (left, right) -> if (left == at) right else left }
-            // Round 28: a drop set follows straight away, so no rest comes before it (rest.drop is the rest after a drop set, which still applies to the last of them).
-            val seconds = if (pair == null && at != null && dropFollows(changed.items, at)) 0
-            else if (pair != null && startsSidesRest(otherSide != null, (otherSide?.let { changed.items[it] } as? DraftSet)?.done == true)) restBetweenSides(block.exercise)
-            else restFor(block.exercise, justDone?.type ?: SetType.NORMAL, justDone?.rpe.orEmpty())
+            // Round 42: a working set far above anything lifted before is probably a slip of the finger (1000 for 100): said quietly with an Undo, never refused.
+            if (justDone != null && justDone.type != SetType.WARMUP) {
+                val name = justDone.exercise ?: block.exercise
+                val kg = parseNumber(justDone.weight)?.let { toKg(it, unitOf(name)) }
+                if (kg != null && loadTypeOf(name) == LoadType.NORMAL && farAboveBest(kg, sessionsIn(allWorkouts.value, name))) say("That weight is far above your best") { putDraft(current) }
+            }
+            val seconds = if (at == null) restFor(block.exercise) else restAfter(changed, at)
             startRest(seconds)
             if (at != null && seconds > 0) after = after.copy(blocks = after.blocks.toMutableList().also { list ->
                 list[index] = changed.copy(items = changed.items.toMutableList().also { it[at] = (it[at] as DraftSet).copy(rest = seconds) })
             })
-        }
+        } else if (!ticked && changed != null && partner == null) after = restFollows(current, after, index, block, changed)
         // A set or an exercise taken away can be put back for a few seconds.
         if (changed == null) say("Exercise removed") { putDraft(current) }
         else if (changed.items.count { it is DraftSet } < block.items.count { it is DraftSet }) say("Set removed") { putDraft(current) }
@@ -2163,6 +2647,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             // The tag goes with the workout to its new start.
             if (from != date) dao.remove("tag:$id:$from")
             if (d.tag.isEmpty()) dao.remove("tag:$id:$date") else dao.put(Kv("tag:$id:$date", d.tag))
+            // And so does its gym (Round 55).
+            if (from != date) dao.remove("gym:$id:$from")
+            if (d.gym.isEmpty()) dao.remove("gym:$id:$date") else dao.put(Kv("gym:$id:$date", d.gym))
             platform.refreshWidgets()
         }
         return true
@@ -2178,7 +2665,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         for ((id, value) in draftWrites) {
             // Turned into text and written away from the main thread: this runs on every key of the number pad.
             // A draft that is no longer the current one (the workout was finished meanwhile) is not written back.
-            draftLock.withLock { if (value == null) dao.remove("draft:$id") else if (value === draft) dao.put(Kv("draft:$id", value.toJson())) }
+            draftLock.withLock {
+                // The first write after a start reads whether a workout was already stored, so carrying on with one does not redraw the widgets (Round 47).
+                if (stored == null) stored = dao.get("draft:$id") != null
+                if (value == null) dao.remove("draft:$id") else if (value === draft) dao.put(Kv("draft:$id", value.toJson()))
+            }
             // A workout started, saved or cancelled changes what the home-screen widgets say.
             if (stored != (value != null)) platform.refreshWidgets()
             stored = value != null
@@ -2289,13 +2780,24 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (template != null) say("Template deleted") { save(template) }
     }
 
-    /** One template per workout name that has none yet, shaped like the latest workout of that name. Strong's export carries no templates, so this rebuilds them. */
-    fun templatesFromHistory() {
+    /** The workout names with no template yet, to choose from, the one trained most recently first. */
+    fun proposedTemplates(): List<clean.core.TemplateProposal> = clean.core.templateProposals(workouts.value, templates.value.mapTo(HashSet()) { it.name })
+
+    /** A template from each chosen workout, with its exercises in the order they were done. */
+    fun makeTemplates(chosen: List<Workout>) {
+        chosen.forEach { save(templateOf(it, 0)) }
+        message = "${chosen.size} ${if (chosen.size == 1) "template" else "templates"} made"
+    }
+
+    /**
+     * The templates of a starter pack, in the pack's folder; one that has the name of a template already here is left alone. [announce] off (the welcome,
+     * which says it on its own page) keeps the app's notice out of it.
+     */
+    fun addStarterPack(pack: clean.core.StarterPack, announce: Boolean = true) {
         val have = templates.value.mapTo(HashSet()) { it.name }
-        val latest = LinkedHashMap<String, Workout>()
-        for (w in workouts.value.reversed()) if (w.name !in have && w.name !in latest && w.blocks.any { it.sets.isNotEmpty() }) latest[w.name] = w
-        latest.values.forEach { save(templateOf(it, 0)) }
-        message = if (latest.isEmpty()) "Every workout name already has a template" else "${latest.size} templates made"
+        val fresh = pack.workouts.filter { it.name !in have }
+        for (w in fresh) save(Template(0, w.name, w.starterBlocks(), pack.folder))
+        if (announce) message = if (fresh.isEmpty()) "You already have ${pack.name}" else "Added ${pack.name}"
     }
 
     /** A workout as a template, for sending to someone or saving. */
@@ -2387,7 +2889,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 }
             })
         }
-        val opened = Draft(workout.name, currentMillis(), blocks, pastDate = workout.date, pastSeconds = workout.durationSeconds, editOf = workout.date, note = workout.notes, tag = workoutTags.value[workout.date].orEmpty()).asCorrection()
+        val opened = Draft(workout.name, currentMillis(), blocks, pastDate = workout.date, pastSeconds = workout.durationSeconds, editOf = workout.date, note = workout.notes, tag = workoutTags.value[workout.date].orEmpty(), gym = workoutGyms.value[workout.date].orEmpty()).asCorrection()
         correctionFrom = opened
         putCorrection(opened)
         stack.removeAll { it == Screen.Correct }
@@ -2458,6 +2960,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             draftLock.withLock {
                 repo.saveWorkout(id, date, d.name, seconds, blocks, d.note)
                 if (d.tag.isNotEmpty()) dao.put(Kv("tag:$id:$date", d.tag))
+                // Round 55: the gym chosen for it, or the main gym; nothing while no gym was ever named. Round 57: asked each time, only one chosen.
+                (if (gymAsk.value) d.gym else d.gym.ifEmpty { mainGym.value.orEmpty() }).takeIf { it.isNotEmpty() }?.let { dao.put(Kv("gym:$id:$date", it)) }
                 draft = null
             }
             // Home fills in today's calendar square once when it is next shown (kept in memory only).

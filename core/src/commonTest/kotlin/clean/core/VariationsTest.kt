@@ -22,10 +22,10 @@ class VariationsTest {
         assertTrue("Lat Pulldown (Machine) (Wide Grip)" in group, group.toString())
         assertTrue("Lat Pulldown (Machine) (Close Grip)" in group)
         // The cable one has a hand-written wide grip, so the rules do not make a second.
-        assertTrue("Lat Pulldown - Wide Grip (Cable)" in group)
-        assertFalse("Lat Pulldown (Cable) (Wide Grip)" in group)
+        assertTrue("Lat Pulldown (Cable) (Wide Grip)" in group)
+        assertEquals(1, group.count { it == "Lat Pulldown (Cable) (Wide Grip)" }, group.toString())
         // The hand-written ones come first.
-        assertTrue(group.indexOf("Lat Pulldown - Wide Grip (Cable)") < group.indexOf("Lat Pulldown (Machine) (Wide Grip)"))
+        assertTrue(group.indexOf("Lat Pulldown (Cable) (Wide Grip)") < group.indexOf("Lat Pulldown (Machine) (Wide Grip)"))
         // Asking with a member or a rule-made variation gives the same group.
         assertEquals(group, libraryVariations("Lat Pulldown (Machine)"))
         assertEquals(group, libraryVariations("Lat Pulldown (Machine) (Wide Grip)"))
@@ -64,7 +64,7 @@ class VariationsTest {
     @Test
     fun `back extensions and ab work`() {
         val group = libraryVariations("Back Extension")
-        assertTrue("Back Extension - Glute Focus" in group)
+        assertTrue("Back Extension (Glute Focus)" in group)
         assertTrue("Back Extension (Machine) (Lower Back Focus)" in group, group.toString())
         assertFalse("Back Extension (Weighted)" in generatedVariations("Back Extension"))
         assertTrue("Reverse Crunch (Weighted)" in libraryVariations("Reverse Crunch"), libraryVariations("Reverse Crunch").toString())
@@ -89,8 +89,9 @@ class VariationsTest {
         assertNull(libraryOverall("My Pulldown (Wide Grip)"))
         // A real label, but not one the rules give a squat.
         assertNull(libraryOverall("Squat (Barbell) (Wide Grip)"))
-        // Not two labels at once either.
-        assertNull(libraryOverall("Lat Pulldown (Machine) (Wide Grip) (Pause)"))
+        // Round 57: labels stack (the user's rule), but never two that are alternatives.
+        assertEquals("Lat Pulldown", libraryOverall("Lat Pulldown (Machine) (Wide Grip) (Pause)"))
+        assertNull(libraryOverall("Lat Pulldown (Machine) (Wide Grip) (Close Grip)"))
         assertEquals(emptyList(), libraryVariations("Underwater Basket Weaving"))
         assertEquals(emptyList(), generatedVariations("Running"))
     }

@@ -21,6 +21,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,54 @@ import kotlinx.coroutines.withContext
  * An exercise's best estimated 1RM and the set it came from, with the unit and sign that exercise is read in. For an
  * exercise with left and right history [record] is the weaker side's, and [left] and [right] each side's own.
  */
-private class BestLift(val name: String, val unit: String, val sign: String, val record: Record, val left: Record? = null, val right: Record? = null, val sided: Boolean = false, val history: List<Double> = emptyList())
+/** Round 51: what the page shows, worked out together: every lift by its best estimated 1RM, the PRs by month (newest first), the top exercise. */
+class BestsFigures internal constructor(
+    internal val lifts: List<BestLift>, val months: List<Pair<String, List<PrRow>>>, val top: Pair<String, Double>?,
+    /** Round 52: each day's first workout, for a row's hold peek, so no row looks through the whole history on the main thread as it is drawn. */
+    val byDate: Map<String, clean.core.Workout> = emptyMap(),
+) {
+    val liftNames: List<String> get() = lifts.map { it.name }
+}
+
+/** How many best lifts (or PR rows) the page's first frame draws; the rest come a frame later (Round 52). */
+const val BESTS_FIRST = 3
+
+/** Round 52, for the tests: how many best lifts, and how many of the workout's cards, a page drew in its first frame before the rest came (-1: never cut). */
+object TopFirstProbe {
+    @kotlin.concurrent.Volatile var bests = -1
+    @kotlin.concurrent.Volatile var cards = -1
+    /** Round 53: 0 once Home drew a first frame without its tiles. */
+    @kotlin.concurrent.Volatile var homeTiles = -1
+}
+
+/** [BestsFigures] from scratch: what the page's `remember` and two `produceState` blocks did before Round 51. Off the main thread. */
+internal fun AppModel.makeBests(workouts: List<clean.core.Workout>, bodyweights: clean.core.Bodyweights, rule: clean.core.OneRm, allPrs: Map<String, List<Set<PrKind>>>): BestsFigures {
+    // The exercise with most working sets over the whole history (it moved here from Progress, 1.1.0).
+    val top = workouts.firstOrNull()?.let { LocalDate.parse(it.day) }?.let { clean.core.topExercise(workouts, clean.core.DayRange(it, LocalDate.now())) }
+    val lifts = sessionsByExercise(workouts).mapNotNull { (name, sessions) ->
+        val type = loadTypeOf(name)
+        val sign = when (type) {
+            LoadType.BODYWEIGHT -> "+"
+            LoadType.ASSISTED -> "−"
+            else -> ""
+        }
+        val records = recordsBySide(sessions, rule, type, bodyweights::at)
+        records.comparable.estimated1Rm?.let {
+            // The estimated 1RM of each session, for the line beside the lift.
+            val history = progressOf(sessions, rule, type, bodyweights::at).mapNotNull { p -> p.estimated1Rm }
+            BestLift(name, unitOf(name), sign, it, records.left.estimated1Rm, records.right.estimated1Rm, sessions.any { s -> s.paired }, history)
+        }
+    }.sortedByDescending { it.record.value }
+    val months = prRows(workouts, allPrs).groupBy { it.date.take(7) }.entries.sortedByDescending { it.key }.map { (month, rows) -> month to rows.reversed() }
+    val byDate = HashMap<String, clean.core.Workout>()
+    for (w in workouts) if (w.date !in byDate) byDate[w.date] = w
+    return BestsFigures(lifts, months, top, byDate)
+}
+
+internal class BestLift(val name: String, val unit: String, val sign: String, val record: Record, val left: Record? = null, val right: Record? = null, val sided: Boolean = false, val history: List<Double> = emptyList()) {
+    /** The history cut to a line the row's small chart can draw (worked out with the list, off the main thread). */
+    val sparkHistory: List<Double> = clean.core.sparkPoints(history)
+}
 
 private val MONTH_HEAD = LocalePattern("MMMM yyyy")
 
@@ -65,61 +113,57 @@ fun PersonalBestsScreen(model: AppModel) {
     val bodyweights by model.bodyweights.collectAsState()
     val rule by model.oneRm.collectAsState()
     var view by model.remembered("personalBests", "Best lifts")
-    // The exercise with most working sets over the whole history (it moved here from Progress, 1.1.0).
-    val topExercise = remember(workouts) {
-        val first = workouts.firstOrNull()?.let { LocalDate.parse(it.day) }
-        first?.let { clean.core.topExercise(workouts, clean.core.DayRange(it, LocalDate.now())) }
+    // Round 51: the best lifts, the PRs by month and the top exercise are worked out together off the main thread, from the touch that
+    // opened the page (`AppModel.warm`), and kept for the next visit (`PageWork.kt`). Until they are there (a frame or two after a touch,
+    // longer when the page was opened another way) the page shows its bar alone, not the empty page it used to show for that moment.
+    var figures by remember { mutableStateOf(model.bestsReady(workouts, settings, bodyweights, rule, allPrs)) }
+    LaunchedEffect(workouts, settings, bodyweights, rule, allPrs) { figures = model.bestsLater(workouts, settings, bodyweights, rule, allPrs) }
+    val pick = rememberGymPick(model, workouts)
+    val atGym = remember(pick.gym, pick.workouts, settings, bodyweights, rule, allPrs) { pick.gym?.let { model.makeBests(pick.workouts, bodyweights, rule, allPrs) } }
+    val here = atGym ?: figures ?: run {
+        Scaffold(containerColor = pageContainer(), topBar = { BackBar("Personal bests", model::back) }) { }
+        return
     }
-    val lifts by produceState(emptyList<BestLift>(), workouts, settings, bodyweights, rule) {
-        value = withContext(Dispatchers.Default) {
-            sessionsByExercise(workouts).mapNotNull { (name, sessions) ->
-                val type = model.loadTypeOf(name)
-                val sign = when (type) {
-                    LoadType.BODYWEIGHT -> "+"
-                    LoadType.ASSISTED -> "−"
-                    else -> ""
-                }
-                val records = recordsBySide(sessions, rule, type, bodyweights::at)
-                records.comparable.estimated1Rm?.let {
-                    // The estimated 1RM of each session, for the line beside the lift.
-                    val history = progressOf(sessions, rule, type, bodyweights::at).mapNotNull { p -> p.estimated1Rm }
-                    BestLift(name, model.unitOf(name), sign, it, records.left.estimated1Rm, records.right.estimated1Rm, sessions.any { s -> s.paired }, history)
-                }
-            }.sortedByDescending { it.record.value }
-        }
-    }
-    val months by produceState(emptyList<Pair<String, List<PrRow>>>(), workouts, allPrs) {
-        value = withContext(Dispatchers.Default) {
-            prRows(workouts, allPrs).groupBy { it.date.take(7) }.entries.sortedByDescending { it.key }.map { (month, rows) -> month to rows.reversed() }
-        }
-    }
+    val topExercise = here.top
+    val lifts = here.lifts
+    val months = here.months
     // The newest month is open to begin with; the others open when touched.
     var opened by remember { mutableStateOf<Set<String>?>(null) }
     val open = opened ?: setOfNotNull(months.firstOrNull()?.first)
     val seen = remember { HashSet<String>() }
+    val byDate = here.byDate
+    // Round 52: the first frame draws the bar, the top exercise, the switch and the first three lifts (or the newest month's first rows); the rest
+    // come in the next frame, as on exercise pages since Round 49. Only from the top of the list: a list coming back to where it was scrolled
+    // draws whole at once, so it is never cut short under its own position.
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    var bodyNow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; bodyNow = true }
+    val whole = bodyNow || list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Personal bests", model::back) }) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+        LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list) {
             item {
+                GymFilter(pick.gyms, pick.gym, pick.select)
                 Column(Modifier.padding(horizontal = Space.l, vertical = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     topExercise?.let { (name, sets) -> NavRow("Top exercise", "$name, ${setsText(shortNumber(sets))}", { model.open(Screen.ExerciseDetail(name)) }, "progress:stat:exercise") }
                     Segmented(listOf("Best lifts", "By month"), view, { it }) { view = it }
                 }
             }
             if (view == "Best lifts") {
-                val shown = lifts
+                val shown = if (whole) lifts else lifts.take(BESTS_FIRST)
                 if (lifts.isEmpty()) item { EmptyPreview("Log a set with weight and reps and your best lifts appear here.", modifier = Modifier.padding(Space.l)) { PreviewSamples.Rows(96.dp) } }
                 itemsIndexed(shown, key = { _, l -> l.name }) { index, lift ->
+                    if (!whole) TopFirstProbe.bests = maxOf(TopFirstProbe.bests, index + 1)
                     val r = lift.record
                     val w = r.weight
                     val set = (if (w != null && r.reps != null) "${lift.sign}${showWeight(w, lift.unit)} ${lift.unit} × ${r.reps} · " else "") + prettyDay(r.date)
                     // The line opens the exercise on its PRs.
                     // Round 19: holding the line peeks at the workout the record was set in.
-                    val setIn = workouts.firstOrNull { it.date == r.date }
+                    val setIn = byDate[r.date]
                     HoldPeekBox("workout peek", setIn?.let { w -> { WorkoutPeek(model, w) } }, Modifier.settleIn(index + 1).fillMaxWidth()) {
                     // Round 24: the top three stand out: their place in the accent and their figure larger; the rest are as they were.
                     val podium = index < 3
                     Row(
-                        Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(lift.name, tab = 3)) }.padding(horizontal = Space.l, vertical = if (podium) Space.m else Space.s),
+                        Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(lift.name, tab = 3)) }.clickable { model.open(Screen.ExerciseDetail(lift.name, tab = 3)) }.padding(horizontal = Space.l, vertical = if (podium) Space.m else Space.s),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
                     ) {
                         if (podium) Text("${index + 1}", Modifier.width(20.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -137,7 +181,7 @@ fun PersonalBestsScreen(model: AppModel) {
                                 )
                             }
                         }
-                        if (lift.history.size >= 2) Sparkline(lift.history, Modifier.width(64.dp), height = 28.dp)
+                        if (lift.history.size >= 2) Sparkline(lift.sparkHistory, Modifier.width(64.dp), height = 28.dp, minSpan = clean.core.liftSparkSpan(lift.sparkHistory))
                         Text(
                             "${countUpOnce(seen, "lift:${lift.name}", 0, lift.record.value) { v -> showWeight(roundHalfUp(v * 10) / 10.0, lift.unit) }} ${lift.unit}", fontWeight = FontWeight.Bold,
                             style = if (podium) MaterialTheme.typography.titleLarge else LocalTextStyle.current,
@@ -148,8 +192,9 @@ fun PersonalBestsScreen(model: AppModel) {
                 }
             } else {
                 if (months.isEmpty()) item { EmptyPreview("Log a workout: a set that beats an exercise's best is a PR, and a first workout sets the marks.", modifier = Modifier.padding(Space.l)) { PreviewSamples.Bars() } }
-                for ((month, rows) in months) {
+                for ((month, all) in if (whole) months else months.take(1)) {
                     val isOpen = month in open
+                    val rows = if (whole) all else all.take(BESTS_FIRST)
                     item(key = month) {
                         Row(
                             Modifier.fillMaxWidth().clickable { opened = if (isOpen) open - month else open + month }.padding(start = Space.l, end = Space.l, top = Space.l, bottom = Space.s),
@@ -161,9 +206,9 @@ fun PersonalBestsScreen(model: AppModel) {
                         }
                     }
                     if (isOpen) itemsIndexed(rows, key = { i, _ -> "$month#$i" }) { _, row ->
-                        HoldPeekBox("workout peek", workouts.firstOrNull { it.date == row.date }?.let { w -> { WorkoutPeek(model, w) } }, Modifier.fillMaxWidth()) {
+                        HoldPeekBox("workout peek", byDate[row.date]?.let { w -> { WorkoutPeek(model, w) } }, Modifier.fillMaxWidth()) {
                         Row(
-                            Modifier.fillMaxWidth().clickable { model.open(Screen.WorkoutDetail(row.date)) }
+                            Modifier.fillMaxWidth().onPressStart { model.warm(Screen.WorkoutDetail(row.date)) }.clickable { model.open(Screen.WorkoutDetail(row.date)) }
                                 .then(if (row.side == null) Modifier else Modifier.semantics(mergeDescendants = true) {
                                     contentDescription = "${row.exercise}, ${prettyDay(row.date)}, ${row.sideWord}set ${setValues(row.set, model.unitOf(row.exercise))}, " +
                                         PrKind.entries.filter { it in row.kinds }.joinToString(", ") { it.label }

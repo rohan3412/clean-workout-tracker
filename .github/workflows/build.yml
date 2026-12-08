@@ -130,6 +130,9 @@ jobs:
         run: |
           mkdir -p ipa/Payload
           cp -R build/Build/Products/Release-iphoneos/Clean.app ipa/Payload/
+          # A signature with no certificate, only so the app has an identity (Clean.entitlements says why).
+          codesign --force --sign - --timestamp=none --entitlements Clean.entitlements ipa/Payload/Clean.app
+          codesign -d --entitlements - ipa/Payload/Clean.app
           (cd ipa && zip -qry ../Clean-unsigned.ipa Payload)
 
       - uses: actions/upload-artifact@v7
