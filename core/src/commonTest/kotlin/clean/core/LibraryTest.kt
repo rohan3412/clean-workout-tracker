@@ -26,7 +26,7 @@ class LibraryTest {
         assertEquals(LoadType.NORMAL, libraryExercise("Squat (Barbell)")?.loadType)
         assertEquals(LoadType.NORMAL, libraryExercise("Back Extension (Machine)")?.loadType)
         assertEquals(LoadType.BODYWEIGHT, libraryExercise("Back Extension")?.loadType)
-        assertEquals(setOf(Muscle.TRICEPS), libraryExercise("Triceps Pushdown (Cable - Straight Bar)")?.muscles?.primary)
+        assertEquals(setOf(Muscle.TRICEPS), libraryExercise("Triceps Pushdown (Cable) (Straight Bar)")?.muscles?.primary)
         assertEquals(setOf(Muscle.LATS), libraryExercise("Lat Row (Single Arm) (Cable)")?.muscles?.primary)
         assertNull(libraryExercise("lat pulldown (machine)"))
     }
@@ -50,7 +50,9 @@ class LibraryTest {
             "Rowing (Machine)", "Running", "Running (Treadmill)", "Skating", "Skiing", "Snowboarding", "Stretching", "Swimming",
             "Walking", "Yoga", "Plank", "Reverse Plank", "Side Plank",
         )
-        assertEquals(emptyList(), names.filter { libraryExercise(it) == null })
+        // Round 57: Strong's dash names are other names for `Exercise (Equipment) (Variation)`, so they still lead to a library exercise.
+        assertEquals(emptyList(), names.filter { libraryExercise(it) == null && canonicalName(it)?.let(::libraryExercise) == null })
+        assertEquals("Lat Pulldown (Cable) (Wide Grip)", canonicalName("Lat Pulldown - Wide Grip (Cable)"))
         assertEquals(LoadType.TIMED, libraryExercise("Plank")?.loadType)
         assertEquals(LoadType.CARDIO, libraryExercise("Running (Treadmill)")?.loadType)
     }
@@ -62,8 +64,8 @@ class LibraryTest {
         assertEquals("Hip Abductor (Machine)", canonicalName("Hip Abduction (Machine)"))
         assertEquals("Reverse Fly (Cable)", canonicalName("Rear Delt Reverse Fly (Cable)"))
         assertEquals("Trap Bar Deadlift", canonicalName("Deadlift (Trap bar)"))
-        assertEquals("Lat Pulldown - Underhand (Cable)", canonicalName("Reverse Grip Lat Pulldown (Cable)"))
-        assertEquals("Triceps Pushdown (Cable - Rope)", canonicalName("Triceps Rope Pushdown"))
+        assertEquals("Lat Pulldown (Cable) (Underhand)", canonicalName("Reverse Grip Lat Pulldown (Cable)"))
+        assertEquals("Triceps Pushdown (Cable) (Rope)", canonicalName("Triceps Rope Pushdown"))
         assertEquals("Standing Calf Raise (Smith Machine)", canonicalName("Standing Calf Raise (Smith)"))
         assertEquals("Pull Up", canonicalName("pull-up"))
         assertEquals("Step-up", canonicalName("Step Up"))
@@ -92,7 +94,7 @@ class LibraryTest {
             "Front Lever Raise", "Gorilla Row (Kettlebell)", "Handstand Hold", "Hex Press (Dumbbell)", "HIIT", "Hollow Rock",
             "Jack Knife (Suspension)", "Kettlebell Halo", "Knee Raise Parallel Bars", "Landmine 180", "Lateral Band Walks", "Lateral Squat",
             "Low Row (Suspension)", "Lying Neck Curls (Weighted)", "Negative Pull Up", "One Arm Push Up", "Overhead Dumbbell Lunge",
-            "Partial Glute Bridge (Barbell)", "Pilates", "Pinwheel Curl (Dumbbell)", "Plate Squeeze (Svend Press)", "Push Up - Close Grip",
+            "Partial Glute Bridge (Barbell)", "Pilates", "Pinwheel Curl (Dumbbell)", "Plate Squeeze (Svend Press)", "Push Up (Close Grip)",
             "Rear Delt Reverse Fly (Dumbbell)", "Ring Dip", "Rope Straight Arm Pulldown", "Seated Cable Row - Bar Grip", "Shoulder Taps",
             "Single Leg Standing Calf Raise (Barbell)", "Sissy Squat (Weighted)", "Spiderman", "Sprints", "Squat (Suspension)",
             "Stair Machine (Steps)", "Sternum Pull up (Gironda)", "Sumo Squat (Kettlebell)", "Toe Touch", "Treadmill",
@@ -130,9 +132,9 @@ class LibraryTest {
     fun `the library groups a movement's grips stances and equipment as variations`() {
         assertEquals("Pull Up", libraryOverall("Pull Up (Wide Grip)"))
         assertEquals("Pull Up", libraryOverall("Chin Up"))
-        assertTrue("Lat Pulldown - Wide Grip (Cable)" in libraryVariations("Lat Pulldown"))
-        assertTrue("Back Extension - Glute Focus" in libraryVariations("Back Extension"))
-        assertEquals(setOf(Muscle.GLUTES), libraryExercise("Back Extension - Glute Focus")?.muscles?.primary)
+        assertTrue("Lat Pulldown (Cable) (Wide Grip)" in libraryVariations("Lat Pulldown"))
+        assertTrue("Back Extension (Glute Focus)" in libraryVariations("Back Extension"))
+        assertEquals(setOf(Muscle.GLUTES), libraryExercise("Back Extension (Glute Focus)")?.muscles?.primary)
         // Another app's name for a built-in exercise lands in the same group.
         assertEquals("Lat Pulldown", libraryOverall("Wide Grip Lat Pulldown (Cable)"))
         // An exercise with no sibling is not a group, and neither is a name the library does not know.

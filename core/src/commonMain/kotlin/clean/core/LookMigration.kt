@@ -23,8 +23,11 @@ val OLD_ACCENT_CHOICES = listOf("Blue", "Teal", "Green", "Orange", "Pink", "Purp
 /** The eight themes of the first 1.1.0 remake (until Round 34), Graphite first: what `look.accent` held between [LOOK_V2_KEY] and [LOOK_V3_KEY]. */
 val OLD_THEME_CHOICES = listOf("Graphite", "Ember", "Crimson", "Moss", "Ocean", "Plum", "Ice", "Rose")
 
-/** The twelve themes (Round 34), Graphite first and the default: what `look.accent` holds now. */
-val ACCENT_CHOICES = listOf("Graphite", "Slate", "Crimson", "Ember", "Saffron", "Green", "Teal", "Lagoon", "Cobalt", "Iris", "Orchid", "Rose")
+/** The twelve themes of Round 34 (until Round 42), Graphite first: what `look.accent` held between [LOOK_V3_KEY] and [LOOK_V4_KEY]. */
+val TWELVE_THEME_CHOICES = listOf("Graphite", "Slate", "Crimson", "Ember", "Saffron", "Green", "Teal", "Lagoon", "Cobalt", "Iris", "Orchid", "Rose")
+
+/** The eight themes (Round 42), Graphite first and the default, then the warm neutral and the colour wheel: what `look.accent` holds now. */
+val ACCENT_CHOICES = listOf("Graphite", "Sand", "Crimson", "Saffron", "Chartreuse", "Teal", "Cobalt", "Iris")
 
 /** Written with the theme name so the second migration (six accents to eight themes) never runs twice. */
 const val LOOK_V2_KEY = "look.v2"
@@ -32,7 +35,7 @@ const val LOOK_V2_KEY = "look.v2"
 /** The theme an old accent becomes: Blue is Graphite, Teal Ice, Green Moss, Orange Ember, Pink Rose, Purple Plum; a theme name stays; anything else, or none, is Graphite. */
 fun themeFor(old: String?): String = when (val name = old?.trim()) {
     "Blue" -> "Graphite"; "Teal" -> "Ice"; "Green" -> "Moss"; "Orange" -> "Ember"; "Pink" -> "Rose"; "Purple" -> "Plum"
-    in OLD_THEME_CHOICES, in ACCENT_CHOICES -> name!!
+    in OLD_THEME_CHOICES, in TWELVE_THEME_CHOICES -> name!!
     else -> "Graphite"
 }
 
@@ -42,15 +45,34 @@ const val LOOK_V3_KEY = "look.v3"
 /** Round 34: what an eight-theme name becomes. Moss is Green, Ocean Cobalt, Ice Lagoon, Plum Iris; Rose (now a pale blush), Ember, Crimson and Graphite keep their names. */
 fun twelveThemeFor(old: String?): String = when (val name = old?.trim()) {
     "Moss" -> "Green"; "Ocean" -> "Cobalt"; "Ice" -> "Lagoon"; "Plum" -> "Iris"
+    in TWELVE_THEME_CHOICES -> name!!
+    else -> "Graphite"
+}
+
+/** Written with the eight-theme names so the fourth migration (twelve themes to eight, Round 42) never runs twice. */
+const val LOOK_V4_KEY = "look.v4"
+
+/**
+ * Round 42: what a twelve-theme name becomes now that Slate, Ember, Green, Lagoon, Orchid and Rose are gone: the nearest by hue. Slate is Graphite, Ember Saffron, Green Chartreuse,
+ * Lagoon Teal, Orchid Iris and Rose Crimson; the eight that stay keep their names; anything else is Graphite.
+ */
+fun eightThemeFor(old: String?): String = when (val name = old?.trim()) {
+    "Slate" -> "Graphite"; "Ember" -> "Saffron"; "Green" -> "Chartreuse"; "Lagoon" -> "Teal"; "Orchid" -> "Iris"; "Rose" -> "Crimson"
     in ACCENT_CHOICES -> name!!
     else -> "Graphite"
+}
+
+/** The entries to write once after [migrateTwelveThemes]: the accent in eight-theme names and the marker; null when it has already run. Every background still exists, so none changes. */
+fun migrateEightThemes(options: Map<String, String>): Map<String, String>? {
+    if (LOOK_V4_KEY in options) return null
+    return mapOf(LOOK_ACCENT_KEY to eightThemeFor(options[LOOK_ACCENT_KEY]), LOOK_V4_KEY to "1")
 }
 
 /** Round 34: the old background ids that no longer exist, as the id they become (`theme` is "Theme's own"). Blueprint is Grid, Marks is Plus, Default is Plain; a dropped one follows the theme. */
 fun twelveBackgroundFor(old: String?): String? = when (old) {
     null, "theme" -> old
     "blueprint" -> "grid"; "marks" -> "plus"; "default" -> "plain"
-    "plain", "pools", "corner", "dots", "grid", "plus", "topo", "studio", "paper", "photo" -> old
+    "plain", "pools", "corner", "dots", "grid", "plus", "topo", "studio", "paper", "photo", "hatch", "stripes", "rings" -> old
     else -> "theme"
 }
 

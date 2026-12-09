@@ -79,9 +79,19 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         model.onStopped()
         // Round 31: Lock photos locks again when the app leaves the screen (not for a turn of the phone).
         if (!isChangingConfigurations) model.lockPhotos()
-        // Never while the app is in front or for a rotation: see AppIcon.
-        if (!isChangingConfigurations) platform.applyAppIcon(model.look.value.themeName)
+        // Never while the app is in front or for a rotation: see AppIcon. Nor while a screen the app opened is over it in its own task (the
+        // folder or file picker, the share sheet, a permission prompt): the switch removes the task, which closed the picker with the app,
+        // and looked like a crash on the restore checklist's "Choose" (2026-12-08). The icon changes the next time the app is left.
+        if (!isChangingConfigurations && !coveredByOwnTask()) platform.applyAppIcon(model.look.value.themeName)
     }
+
+    /** Whether the top of this app's task is another app's screen that this one opened (a picker, the share sheet, a permission prompt). */
+    private fun coveredByOwnTask(): Boolean = runCatching {
+        getSystemService(android.app.ActivityManager::class.java).appTasks.any { task ->
+            val info = task.taskInfo ?: return@any false
+            info.taskId == taskId && info.topActivity?.packageName.let { it != null && it != packageName }
+        }
+    }.getOrDefault(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

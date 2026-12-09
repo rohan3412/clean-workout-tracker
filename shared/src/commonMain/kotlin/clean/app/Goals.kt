@@ -123,19 +123,6 @@ fun GoalLine(row: GoalRow) {
     }
 }
 
-/** The goals that exist, with how far each has come; wide it also offers "Set a goal", half it lists the top two. */
-@Composable
-fun GoalsCard(model: AppModel, half: Boolean) {
-    val rows = goalRows(model)
-    var choosing by remember { mutableStateOf(false) }
-    if (choosing) SetGoalSheet(model) { choosing = false }
-    Section("Goals", spacing = Space.xs, onClick = if (rows.isEmpty()) ({ choosing = true }) else null) {
-        if (rows.isEmpty()) EmptyPreview(if (half) "No goals yet. Tap to set one." else "Set a goal and how far you have come shows here.") { PreviewSamples.Rows(if (half) 36.dp else 48.dp, PreviewSamples.ROWS.take(2)) }
-        for (row in if (half) rows.take(2) else rows) GoalLine(row)
-        if (!half) QuietButton("Set a goal", { choosing = true })
-    }
-}
-
 /** Where a new goal starts: an exercise (its picker, then the weight and reps) or body weight (the ruler). */
 @Composable
 fun SetGoalSheet(model: AppModel, onDismiss: () -> Unit) {

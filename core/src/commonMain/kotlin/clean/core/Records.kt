@@ -51,6 +51,18 @@ data class Session(val date: String, val sets: List<SetItem>, val sides: List<Si
         if (!paired) this else Session(date, sets.filterIndexed { i, _ -> sideOf(i).let { it == null || it == side } })
 }
 
+/** A weight above this many times the heaviest earlier working set is more likely a slip of the finger (1000 for 100) than a lift. */
+const val FAR_ABOVE_BEST = 1.5
+
+/**
+ * Whether [weightKg] is far above everything lifted before in [sessions]: more than [FAR_ABOVE_BEST] times the heaviest working set (warm-ups are
+ * left out). False with no weighted history, so a new exercise is never questioned. The app only says so and offers an Undo; it never refuses.
+ */
+fun farAboveBest(weightKg: Double, sessions: List<Session>): Boolean {
+    val best = sessions.asSequence().flatMap { it.sets.asSequence() }.filter { it.type != SetType.WARMUP }.mapNotNull { it.weight }.maxOrNull() ?: return false
+    return best > 0 && weightKg > best * FAR_ABOVE_BEST
+}
+
 const val MAX_REPS_FOR_1RM = 12
 
 /** The formulas that turn a set into an estimated one-rep max. Every one of them gives the weight itself for a single. */
@@ -91,10 +103,18 @@ const val RPE_FLOOR = 5.0
 fun effectiveReps(reps: Int, rpe: Double?, rule: OneRm): Double =
     if (rule.factorRpe && rpe != null && rpe >= RPE_FLOOR && rpe <= 10.0) reps + (10.0 - rpe) else reps.toDouble()
 
+/** The most reps a record is ever worked out at: the highest rep limit Settings offers (20) and the most an RPE adds (5). */
+private const val RECORD_REPS_CEILING = 25.0
+
 /** What a weight is multiplied by to estimate the one-rep max at [r] reps (more than 1) by [formula]. Every formula is linear in the weight. */
 private fun oneRmFactor(formula: OneRmFormula, r: Double): Double {
-    // Brzycki and Lander run away (Brzycki divides by zero at 37 reps) above about 30; only the limit-free [OneRm.shown] gets here, and it goes on with Epley.
-    if (r > 30.0 && (formula == OneRmFormula.BRZYCKI || formula == OneRmFormula.LANDER || formula == OneRmFormula.AVERAGE)) return oneRmFactor(OneRmFormula.EPLEY, r)
+    // Brzycki and Lander (and Average, which holds Brzycki) run away as the reps go up: Brzycki divides by zero at 37. Past the most reps any record
+    // is worked out at, only the limit-free [OneRm.shown] gets here, and it goes on from the formula's own figure there, rising as Epley does, so one
+    // more rep never lowers it. Before 2026-12-05 it switched to Epley itself at 30 reps and the figure fell (35 kg x 30 showed 180 kg, x 31 showed
+    // 71 kg), a counterexample the property tests found.
+    if (r > RECORD_REPS_CEILING && (formula == OneRmFormula.BRZYCKI || formula == OneRmFormula.LANDER || formula == OneRmFormula.AVERAGE)) {
+        return oneRmFactor(formula, RECORD_REPS_CEILING) * (1 + r / 30.0) / (1 + RECORD_REPS_CEILING / 30.0)
+    }
     return when (formula) {
         OneRmFormula.EPLEY -> 1 + r / 30.0
         OneRmFormula.BRZYCKI -> 36.0 / (37.0 - r)
@@ -111,7 +131,8 @@ private fun oneRmFactor(formula: OneRmFormula, r: Double): Double {
 /**
  * The one place a set becomes an estimated one-rep max. A single (at RPE 10, or with no RPE factored in) is the measurement itself;
  * above the rule's rep limit there is no honest estimate. [rpe] is the set's logged RPE, used only when the rule factors it in.
- * Brzycki, alone or within Hybrid, is never asked past the 20 + 5 reps the rep limits and RPE allow, short of where it breaks down (37 reps).
+ * For records, Brzycki is never asked past the 20 + 5 reps the rep limits and RPE allow, short of where it breaks down (37 reps); the figure beside
+ * a longer set goes on from there (see [oneRmFactor]).
  */
 fun estimate1Rm(weight: Double, reps: Int, rule: OneRm, rpe: Double? = null): Double? {
     if (weight <= 0 || reps < 1 || reps > rule.maxReps) return null
@@ -202,7 +223,7 @@ fun sessionsByExercise(workouts: List<Workout>): Map<String, List<Session>> {
 }
 
 /**
- * Records from working sets only: warm-ups count for nothing, drop sets count for volume only. For sessions
+ * Records from every set but warm-ups, which count for nothing (Round 55: drop sets count for every record, the user's word). For sessions
  * with left and right blocks this is the comparable figure, the weaker side's of each kind ([recordsBySide]).
  *
  * [Record.weight] is always the weight as logged. For a bodyweight or assisted lift the weight
@@ -281,7 +302,7 @@ private fun recordsOfSeries(
             val r = set.reps ?: 0
             if (r < 1) {
                 // A hold: seconds and no reps. Cardio logs seconds too, but it has no records here.
-                val held = set.seconds?.takeIf { it > 0 && set.type != SetType.DROP && loadType != LoadType.CARDIO } ?: continue
+                val held = set.seconds?.takeIf { it > 0 && loadType != LoadType.CARDIO } ?: continue
                 longest = better(longest, Record(held, w, null, session.date))
                 if (w != null && w > 0) heldAt[w] = better(heldAt[w], Record(held, w, null, session.date))
                 continue
@@ -291,9 +312,8 @@ private fun recordsOfSeries(
             if (load != null) {
                 val volume = load * r
                 total += volume
-                if (set.type != SetType.DROP && volume > 0) setVolume = better(setVolume, Record(volume, w, r, session.date))
+                if (volume > 0) setVolume = better(setVolume, Record(volume, w, r, session.date))
             }
-            if (set.type == SetType.DROP) continue
             reps = better(reps, Record(r.toDouble(), w, r, session.date))
             if (w == null) continue
             weight = better(weight, Record(w, w, r, session.date), lowerWins = assisted)
@@ -398,7 +418,7 @@ private fun progressOfSession(session: Session, rule: OneRm, loadType: LoadType,
         val reps = set.reps ?: continue
         val load = set.weight?.let { realLoad(loadType, it, bodyweight) } ?: continue
         volume += load * reps
-        if (set.type != SetType.DROP) estimate1Rm(load, reps, rule, set.rpe)?.let { e -> estimate = maxOf(estimate ?: 0.0, e) }
+        estimate1Rm(load, reps, rule, set.rpe)?.let { e -> estimate = maxOf(estimate ?: 0.0, e) }
     }
     val seconds = sets.mapNotNull { it.seconds }
     val meters = sets.mapNotNull { it.distance }

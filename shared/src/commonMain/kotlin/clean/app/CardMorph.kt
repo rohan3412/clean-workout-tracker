@@ -164,6 +164,9 @@ object MorphProbe {
     /** The words each travelling text shows by `<card>/<role>[/<id>]/card|page`, and where its box is in the window now. */
     val texts = HashMap<String, MorphTextSpec>()
     val boxes = HashMap<String, Rect>()
+    /** How many times each travelling text was composed, by the same key as [texts], while [counting] (only a test turns it on); for the Round 52 test that a card coming in redraws no other. */
+    val composed = HashMap<String, Int>()
+    @kotlin.concurrent.Volatile var counting = false
     /** What the root last provided ([LocalSolidGlass], [LocalPerformance], [LocalMotion]), for the tier tests. */
     @kotlin.concurrent.Volatile var solidGlass = false
     @kotlin.concurrent.Volatile var performance = Performance.Full
@@ -415,10 +418,6 @@ fun Modifier.morphs(role: String, id: String? = null, same: Boolean = false, sca
     }
 }
 
-/** [morphs] for what is only the card's side (its title: a page's own sections have titles too, and only one thing on the page is the match). */
-@Composable
-fun Modifier.morphsFromCard(role: String, id: String? = null): Modifier = if (LocalCardKey.current == null) this else morphs(role, id)
-
 /**
  * What one side of a label shows: its words and how they are set, so the other side can draw them in the same moving box. [rest] is the
  * constraints this side's words are laid out in at rest (noted when its screen is laid out, so a travelling copy of the words is set
@@ -486,12 +485,16 @@ fun MorphText(
     val named = if (id == null) "$key/$role/" else "$key/$role/$id/"
     val here = named + if (cardSide) "card" else "page"
     val there = named + if (cardSide) "page" else "card"
+    if (MorphProbe.counting) MorphProbe.composed[here] = (MorphProbe.composed[here] ?: 0) + 1
     DisposableEffect(here, mine) {
         texts[here] = mine
         MorphProbe.texts[here] = mine
         onDispose { if (texts[here] === mine) texts.remove(here); if (MorphProbe.texts[here] === mine) MorphProbe.texts.remove(here); MorphProbe.boxes.remove(here) }
     }
-    val other = texts[there]
+    // Round 52: read through a derived state, so this text is drawn again only when its own counterpart comes or goes. Read straight from the
+    // map, every text on the screen was drawn again whenever any text anywhere registered or left (each card entering a History fling, say).
+    val otherState = remember(texts, there) { androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.referentialEqualityPolicy()) { texts[there] } }
+    val other = otherState.value
     // The words' scale as the box travels: each version is as wide as the box's words are, the card's at its own width at 0 and the page's at 1 (so a
     // version never sticks out of the box, whatever the two sizes and wordings are).
     fun fit(version: MorphTextSpec, p: Float): Float {
@@ -719,7 +722,8 @@ fun ChartMorphLine(card: String) {
                         // The grid is the denser side's own points, so at its end the line is that chart's own curve through its own points (a page of hundreds of
                         // weigh-ins keeps its crooked shape to the last frame and the real line takes over pixel for pixel); the other side is read at the same
                         // places along its length from its finely sampled curve.
-                        val gridIsCard = from.rawX.size >= to.rawX.size
+                        // While the line is held at the card's shape (q 0, the last of Back) it is drawn on the card's own points, so the frame before the card's real line takes over is that line to the pixel (I-156).
+                        val gridIsCard = from.rawX.size >= to.rawX.size || q <= 0f
                         val g = if (gridIsCard) from else to
                         val o = if (gridIsCard) to else from
                         val n = g.rawX.size

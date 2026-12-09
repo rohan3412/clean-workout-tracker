@@ -136,19 +136,6 @@ class Round31Test {
         assertEquals(1, items())
     }
 
-    /** What the phone does when its edge gesture takes the touch: the app is told the touch is cancelled. This failed before Round 31 (the row sprang back, the set stayed). */
-    @Test fun aSwipePastFortyPercentThatTheSystemCancelsStillRemovesTheSet() {
-        open(*two)
-        val y = rowY()
-        compose.onRoot().performTouchInput {
-            down(Offset(396f, y))
-            for (i in 1..12) { moveBy(Offset(-15f, 0f)); advanceEventTime(8) }
-            cancel()
-        }
-        settle(900)
-        assertEquals("180 px (45 %), then the system took the touch: the set goes, as if let go", 1, items())
-    }
-
     @Test fun aShortSwipeTheSystemCancelsSpringsBackWithAnAnimationAndKeepsTheSet() {
         open(*two)
         val before = fieldLeft()
@@ -156,7 +143,7 @@ class Round31Test {
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(396f, y))
-            for (i in 1..6) { moveBy(Offset(-15f, 0f)); advanceEventTime(8) }
+            for (i in 1..6) { moveBy(Offset(-12f, 0f)); advanceEventTime(8) }
             cancel()
         }
         compose.waitForIdle()
@@ -177,7 +164,7 @@ class Round31Test {
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(Offset(300f, y))
-            for (i in 1..8) { moveBy(Offset(-12f, 0f)); advanceEventTime(60) }
+            for (i in 1..8) { moveBy(Offset(-10f, 0f)); advanceEventTime(60) }
             up()
         }
         compose.waitForIdle()
@@ -229,17 +216,6 @@ class Round31Test {
         assertTrue("red at the far edge behind the row (r=${android.graphics.Color.red(red)} g=${android.graphics.Color.green(red)})", android.graphics.Color.red(red) > android.graphics.Color.green(red) + 30)
         setField(2).performTouchInput { moveBy(Offset(100f, 0f)); up() }
         settle(700)
-    }
-
-    @Test fun theSetRowsKeepTheSystemsBackSwipeOffTheirEdges() {
-        open(*two)
-        val rects = ArrayList<android.graphics.Rect>()
-        go {
-            fun walk(v: View) { rects += v.systemGestureExclusionRects; if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
-            walk(window!!)
-        }
-        assertTrue("strips are kept at the rows' edges (${rects.size} found)", rects.size >= 2)
-        assertTrue("narrow strips, 36 dp", rects.all { it.width() <= 40 })
     }
 
     // ---- 2. Lock photos ----

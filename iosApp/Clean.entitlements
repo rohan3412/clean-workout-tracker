@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The app's identity. The system's file and photo lists are separate processes that will not open without one. Sideloadly and
+	     AltStore replace it with the owner's own; other installers keep this one. -->
+	<key>application-identifier</key>
+	<string>CLEANAPP00.app.clean.ios</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>CLEANAPP00</string>
+</dict>
+</plist>

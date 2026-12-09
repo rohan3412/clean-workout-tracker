@@ -9,8 +9,6 @@ import clean.app.ui.theme.PillShape
 import clean.app.ui.theme.SheetTopShape
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.layout.onSizeChanged
@@ -94,6 +92,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 
@@ -159,16 +158,22 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Wall-clock time that updates once a second, for timers. */
+/**
+ * Wall-clock time that updates once a second, for timers: on the turn of each second, so every clock on a screen moves in the same frame
+ * (2026-12-03: each ran on its own second from when it appeared, so the workout's clocks drew several frames a second between them, and the
+ * rest in the top bar and the rest bar could show different seconds for part of each one).
+ */
 @Composable
 fun nowMillis(): Long {
     val now by produceState(currentMillis()) {
         while (true) {
-            value = currentMillis()
-            delay(1000)
+            val time = currentMillis()
+            value = time
+            delay(1000 - time % 1000)
         }
     }
     return now
@@ -205,18 +210,25 @@ fun App(model: AppModel) {
         delay((model.undoUntil - currentMillis()).coerceAtLeast(0))
         model.undoExpired()
     }
+    if (model.restoreCheck) {
+        RestoreCheckScreen(model)
+        return
+    }
     // The first-run questionnaire is a page of its own: no tabs, no plus button.
+    val female = model.figureChoice() == "female"
     if (model.welcoming) {
-        Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalFemaleFigure provides female) {
+            // Its notices are in the page's own flow, over its button, so nothing is drawn over a page's heading (`WelcomeScreen`).
             WelcomeScreen(model)
-            NoticeToast(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp))
         }
         return
     }
     // Once after an update, over whatever page the app opened on.
-    model.whatsNew?.let { WhatsNewPage(model.allChanges, it, rememberBackdrop(model, MaterialTheme.colorScheme.background)) { model.closeWhatsNew() } }
+    model.whatsNew?.let { WhatsNewPage(it, rememberBackdrop(model, MaterialTheme.colorScheme.background)) { model.closeWhatsNew() } }
+    // Round 51: a finger landing on a muscle or a head of the body figure starts its page's work (`AppModel.warm`).
+    val figurePress = remember(model) { { part: Any -> if (part is clean.core.Head) model.warm(Screen.HeadDetail(part)) else if (part is clean.core.Muscle) model.warm(Screen.MuscleDetail(part)) } }
     // Every chart can ask for the full screen through this.
-    CompositionLocalProvider(LocalFullChart provides { chart -> model.fullChart = chart; model.open(Screen.Chart) }, LocalSeen provides model.seen, LocalHoldHost provides model.holds) {
+    CompositionLocalProvider(LocalFullChart provides { chart -> model.fullChart = chart; model.open(Screen.Chart) }, LocalSeen provides model.seen, LocalHoldHost provides model.holds, LocalFemaleFigure provides female, LocalFigurePress provides figurePress) {
     // A hold ends when the page or the tab changes under it.
     LaunchedEffect(model.stack.size, model.tab) { model.holds.hold = null }
     LaunchedEffect(Unit) { model.checkWeekPill() }
@@ -380,11 +392,13 @@ fun App(model: AppModel) {
             is Screen.Calendar -> CalendarScreen(model, screen.day)
             Screen.Bmi -> BmiScreen(model)
             is Screen.Overall -> OverallScreen(model, screen.exercise)
+            is Screen.Family -> FamilyScreen(model, screen.parent)
             is Screen.NoteReview -> NoteReviewScreen(model, screen.exercise)
             Screen.ExerciseSetup -> ExerciseSetupScreen(model)
             is Screen.TemplateEdit -> TemplateEditScreen(model, screen.id)
             is Screen.TemplateStats -> TemplateScreen(model, screen.id)
             Screen.Trends -> TrendsScreen(model)
+            Screen.Explore -> ExploreScreen(model)
             Screen.Trophies -> TrophiesScreen(model)
             Screen.Program -> ProgramScreen(model)
             Screen.PersonalBests -> PersonalBestsScreen(model)
@@ -418,6 +432,8 @@ fun App(model: AppModel) {
         WeekPill(model, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BAR_GAP + BAR_HEIGHT + BAR_GAP + Space.m))
         TemplateOfferDialog(model)
         ClashSheet(model)
+        // Over everything, the dock and the sheets included: the offer of the tour and the tour itself.
+        TourOverlay(model)
     }
     }
     }
@@ -561,11 +577,35 @@ private fun Tabs(model: AppModel) {
         val frostLook = LocalLook.current
         val frostTint = remember(backdrop.spec, frostLook, backdropGround, backdrop.photo) { glassTint(backdrop.spec, frostLook, backdropGround, backdrop.photo) }
         val frost = remember(haze, frostTint) { Frost(haze, frostTint) }
+        // Round 58: the frosted cards' blur of the background, made once off the main thread for this background and size (`Frost.kt`); the cards use
+        // Haze until it is there. A new background keeps the old picture until the new one is made (it changes on a page that covers the tabs).
+        var backdropSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        val backdropAt = remember { floatArrayOf(0f, 0f) }
+        val frostDensity = LocalDensity.current.density
+        LaunchedEffect(frost, backdrop, backdropSize, frostDensity) {
+            if (backdropSize.width <= 0 || backdropSize.height <= 0) return@LaunchedEffect
+            // Not while the app starts: made in the first moments it took the processor from the first full screen (the start-up trace,
+            // round 58). The first one waits until the data is in and the start-up work is done.
+            if (!FrostStart.waited) {
+                snapshotFlow { model.loaded }.first { it }
+                delay(FROST_START_WAIT)
+                FrostStart.waited = true
+            }
+            // Stops when a newer background, size or tint has started one of its own (the old one ran on to its end before, so the steps the
+            // look settles in at start-up made several side by side).
+            val made = withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { stillFrost(backdrop, backdropSize.width, backdropSize.height, frostDensity) { isActive } }.getOrNull() }
+            if (made != null) { frost.origin = androidx.compose.ui.geometry.Offset(backdropAt[0], backdropAt[1]); frost.size = backdropSize; frost.still = made }
+        }
         Box(Modifier.padding(padding).fillMaxSize().onGloballyPositioned { boxTop.floatValue = it.positionInRoot().y }) {
             CompositionLocalProvider(LocalBarEnds provides ends, LocalBarInset provides inset, LocalHaze provides haze, LocalFrost provides frost) {
                 // The light behind the pages is its own layer under the pager, so a tap's blink fades only the pages and the backdrop stays lit
                 // (the user, round 13: no blinking background). It is a blur source too, under the pages, so glass over the pages still sees the light.
-                Box(Modifier.fullBleedTop(padding.calculateTopPadding()).then(if (onTabs) Modifier.hazeSource(haze, zIndex = -1f) else Modifier).drawBackdrop(backdrop))
+                Box(Modifier.fullBleedTop(padding.calculateTopPadding()).then(if (onTabs) Modifier.hazeSource(haze, zIndex = -1f) else Modifier).drawBackdrop(backdrop).onGloballyPositioned {
+                    val p = it.positionOnScreen()
+                    backdropAt[0] = p.x; backdropAt[1] = p.y
+                    frost.origin = p; frost.size = it.size
+                    backdropSize = it.size
+                })
                 HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { alpha = blinkAlpha(blink.value); PagerWatch.pos = pager.currentPage + pager.currentPageOffsetFraction }.then(if (onTabs) Modifier.hazeSource(haze) else Modifier), beyondViewportPageCount = warm, flingBehavior = glide) { page ->
                     val ambientTop = padding.calculateTopPadding()
                     // The light stays put while pages swipe, so the page's top strip needs to know how far the page lies from the pager's left edge.
@@ -642,11 +682,12 @@ private fun Tabs(model: AppModel) {
                         }
                     },
             )
-            // Below the dock the page is blurred too, fading out toward the top so there is no edge (not with solid glass).
+            // Below the dock the page is blurred too, fading out toward the top so there is no edge (not with solid glass). Round 58: one even blur faded by a
+            // mask (Haze's preferPerformance), not a blur whose radius changes down the band: this band is redrawn on every frame a list moves under it.
             if (!LocalSolidGlass.current) Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(nav + BAR_GAP + BAR_HEIGHT / 2)
                     .graphicsLayer { alpha = 1f - (barOut?.value ?: 0f).coerceIn(0f, 1f) }
-                    .hazeEffect(haze, GlassBlurStyle) { GlassBlurBlock(); progressive = HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f) },
+                    .hazeEffect(haze, GlassBlurStyle) { GlassBlurBlock(); progressive = HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f, preferPerformance = true) },
             )
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Space.l).padding(bottom = BAR_GAP + nav)
@@ -658,12 +699,12 @@ private fun Tabs(model: AppModel) {
               CompositionLocalProvider(LocalHaze provides haze) {
                 val plus: @Composable () -> Unit = {
                     // The clock pill stays where it is while the workout grows out of it; for every other card it slides away with the bar.
-                    PlusButton(model, squeeze, Modifier.graphicsLayer { if (morphCard != DOCK_WORKOUT) translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) })
+                    PlusButton(model, squeeze, Modifier.graphicsLayer { if (morphCard != DOCK_WORKOUT) translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) }.tourTarget(model, clean.core.TourTarget.PLUS))
                 }
                 // A2: a left-handed dock puts the plus on the left of the bar.
                 if (model.flag("dock.left", false)) plus()
                 TabBar(
-                    model, order, Modifier.weight(1f).graphicsLayer { translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) },
+                    model, order, Modifier.weight(1f).graphicsLayer { translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) }.tourTarget(model, clean.core.TourTarget.TABS),
                     // A swipe moves the circle with the finger; a tap's blink glides it on its own clock.
                     // Only a sideways move of the pages counts: a vertical scroll or fling inside a tab can mark the pager as scrolling
                     // (its nested-scroll settle) without moving it, and must not bring the capsule up.
@@ -772,6 +813,8 @@ fun TabBar(model: AppModel, order: List<Tab>, modifier: Modifier, current: Tab =
 }
 
 /** How long a tab's name stays fully up under its icon, and how long it fades in and out (ms); how far the icon rises meanwhile; the speed (dp per second) that makes a slide a flick. */
+/** How many times the running workout's dot breathes after a change before it holds still (Round 47). */
+private const val DOCK_BREATHS = 3
 private const val NAME_HOLD = 900L
 private const val NAME_IN = 100
 private const val NAME_FADE = 300
@@ -913,6 +956,8 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
             .shadow(12.dp, CircleShape, clip = false, ambientColor = look.orange.copy(alpha = 0.25f * fill), spotColor = look.orange.copy(alpha = 0.50f * fill))
             .glass(CircleShape, lift = 14.dp * (1f - fill))
             .drawBehind { if (fill > 0f) drawOutline(CircleShape.createOutline(size, layoutDirection, this), look.orange.copy(alpha = fill)) }
+            // Round 53: the workout's exercises' history is started as the finger lands ([AppModel.warmWorkout]).
+            .onPressStart { if (model.draft != null) model.warmWorkout() }
             .clickable(source, LocalIndication.current, role = Role.Button, onClick = open)
             .holdMenu(CircleShape, holdActions, fill = MaterialTheme.colorScheme.surfaceContainer, peek = holdPeek)
             .semantics { contentDescription = if (draft != null) "Back to workout ${draft.name}, ${plural(minutes?.toInt() ?: 0, "minute")}" else "Start a workout" },
@@ -935,14 +980,23 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
             } else {
                 val now = nowMillis()
                 val rest = model.restEnd?.let { (it - now) / 1000 }?.takeIf { it > 0 }
-                // Only while the tabs are in view: under a page the dot cannot be seen and the endless clock would wake the screen every frame.
+                // Only while the tabs are in view: under a page the dot cannot be seen. Round 47 (the user's pick): it breathes three times when the
+                // workout appears and after each change (a set ticked, a rest started or over), then holds still; the endless pulse drew Home again
+                // about 30 times a second for the whole workout, blur and all.
                 val pulse = remember { Animatable(1f) }
                 val seen = model.stack.isEmpty() && flourishOn()
-                LaunchedEffect(seen) { if (seen) pulse.animateTo(0.3f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse)) else pulse.snapTo(1f) }
+                LaunchedEffect(seen, shown.lastDoneMillis, rest != null) {
+                    if (seen) repeat(DOCK_BREATHS) {
+                        pulse.animateTo(0.3f, tween(900, easing = LinearEasing))
+                        pulse.animateTo(1f, tween(900, easing = LinearEasing))
+                    } else pulse.snapTo(1f)
+                }
                 // The rest counts down as a thin ring round the dot: full at the rest's start, empty at its end (none when no rest runs).
                 val end = model.restEnd
                 val ringTarget = if (rest != null && end != null && model.restTotal > 0) ((end - now) / (model.restTotal * 1000f)).coerceIn(0f, 1f) else 0f
-                val ringLeft by animateFloatAsState(ringTarget, if (motion) Motion.clock() else snap(), label = "rest ring")
+                // In steps of about a pixel of the ring's length, so the bar is not drawn again every frame of the rest.
+                val ringSteps = with(LocalDensity.current) { (kotlin.math.PI * 16.dp.toPx()).toInt() }
+                val ringLeft by rememberRestLeft(if (rest != null) end else null, model.restTotal * 1000L, now, ringSteps, motion)
                 Row(Modifier.padding(horizontal = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(18.dp).drawBehind {

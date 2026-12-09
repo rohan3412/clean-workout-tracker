@@ -151,6 +151,8 @@ private fun guess(name: String): Suggestion? {
     (libraryExercise(name) ?: canonicalName(name)?.let(::libraryExercise))?.let { return Suggestion(it.muscles, it.loadType) }
     // A rule-made variation trains what the exercise it was made from trains.
     variationBase(name)?.let { return suggest(it) }
+    // Round 57: any other variation trains what its parent trains, when the parent is known (`Lat Row (Cable) (Single Arm) (Kneeling)`).
+    variationParent(name).takeIf { it != name }?.let { parent -> (libraryExercise(parent) ?: canonicalName(parent)?.let(::libraryExercise))?.let { return Suggestion(it.muscles, it.loadType) } }
     val words = name.lowercase().replace('-', ' ')
     val muscles = RULES.firstOrNull { (keys, _) -> keys.all { it in words } }?.second
     val load = when {

@@ -130,6 +130,9 @@ jobs:
         run: |
           mkdir -p ipa/Payload
           cp -R build/Build/Products/Release-iphoneos/Clean.app ipa/Payload/
+          # A signature with no certificate, only so the app has an identity (Clean.entitlements says why).
+          codesign --force --sign - --timestamp=none --entitlements Clean.entitlements ipa/Payload/Clean.app
+          codesign -d --entitlements - ipa/Payload/Clean.app
           (cd ipa && zip -qry ../Clean-unsigned.ipa Payload)
 
       - uses: actions/upload-artifact@v7
@@ -168,6 +171,19 @@ jobs:
           sleep 4
           xcrun simctl io "$DEVICE" screenshot screens/08-weight.png
           xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "Clean"' --style compact > screens/app-log.txt || true
+          # The same on an iPad, where the app keeps a phone's width in the middle of the screen.
+          IPAD=$(xcrun simctl list devices available | grep -m1 -E "iPad (Air|Pro|mini|\()" | grep -oE "[0-9A-F-]{36}" || true)
+          if [ -n "$IPAD" ]; then
+            xcrun simctl boot "$IPAD"
+            xcrun simctl bootstatus "$IPAD" -b
+            xcrun simctl install "$IPAD" build-sim/Build/Products/Debug-iphonesimulator/Clean.app
+            xcrun simctl launch "$IPAD" "$BUNDLE"
+            sleep 15
+            xcrun simctl io "$IPAD" screenshot screens/20-ipad-launch.png
+            xcrun simctl openurl "$IPAD" "clean://open?tab=home" || true
+            sleep 4
+            xcrun simctl io "$IPAD" screenshot screens/21-ipad-home.png
+          fi
 
       - uses: actions/upload-artifact@v7
         if: always()

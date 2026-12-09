@@ -74,7 +74,7 @@ fun TemplateScreen(model: AppModel, id: Long) {
         if (template == null) return@Scaffold
         val list = remember(workouts, template.name) { workouts.filter { it.name == template.name } }
         // settings and bodyweights are keys only so the volume is worked out again when they change.
-        val volumes = remember(list, settings, bodyweights) { list.map { volumeOf(it, model::loadOf) } }
+        val volumes = remember(list, settings, bodyweights) { list.map { model.keptVolume(it) } }
         val times = remember(list) { list.map { parseDate(it.date) } }
         val working = template.blocks.sumOf { b -> b.sets.count { it != SetType.WARMUP } }
         // What the template trains: its working sets shared out over each exercise's muscles, as on the Body tab.

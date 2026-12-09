@@ -3,6 +3,8 @@ package clean.app
 import clean.core.time.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.LinearProgressIndicator
 import clean.core.setLabels
+import clean.core.variationParent
 import clean.core.numbered
 import clean.core.stalled
 import clean.core.PrKind
@@ -110,6 +113,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,6 +146,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import androidx.lifecycle.viewModelScope
+import clean.app.data.ExerciseSetting
 
 /** [own] marks an exercise the user made or changed that has not been logged yet. */
 data class ExerciseSummary(
@@ -222,7 +234,7 @@ fun allExercises(workouts: List<Workout>, own: Collection<String> = emptyList())
 }
 
 /** One row of the exercise list: a heading, an exercise or a link ("Show all 23"). [key] is unique across the list. */
-private class ListRow(val key: String, val heading: String?, val exercise: ExerciseSummary?, val letter: Char?, val link: String? = null)
+class ListRow(val key: String, val heading: String?, val exercise: ExerciseSummary?, val letter: Char?, val link: String? = null, val variations: Int = 0)
 
 private fun letterOf(name: String): Char = name.firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
 
@@ -230,7 +242,42 @@ private fun letterOf(name: String): Char = name.firstOrNull()?.uppercaseChar()?.
 private class Made(val query: String, val rows: List<ListRow>, val suggestion: String? = null)
 
 /** What search reads of every exercise, worked out once per list: the entries `rankLibrary` ranks and the summary of each name. */
-private class Index(val entries: List<LibraryEntry>, val byName: Map<String, ExerciseSummary>)
+class Index(val entries: List<LibraryEntry>, val byName: Map<String, ExerciseSummary>)
+
+/** The [Index] of [all]: other names, main muscles and equipment, and what the user has done with each. */
+private fun indexOf(all: List<ExerciseSummary>, musclesOf: (String) -> MuscleUse, favourites: Set<String>) = Index(
+    all.map { e -> LibraryEntry(e.name, otherNames(e.name), musclesOf(e.name).primary.map { it.label } + equipmentOf(e.name), e.name in favourites, e.sessions, e.recent, e.lastDate) },
+    all.associateBy { it.name },
+)
+
+/**
+ * Round 50: the Library as it opens, kept ready. The tabs are kept once the app has started, so the Library is built then and again after
+ * every saved workout or change to an exercise; each time its list of every exercise and its first rows were worked out on the main
+ * thread, and its search index off it. All three are worked out here instead, off the main thread, after start-up and after each change,
+ * and the Library takes them as they are. [performed] and [expanded] are the Performed chip and Recent's "Show all" they were made for.
+ */
+class LibraryReady(val performed: Boolean, val expanded: Boolean, val all: List<ExerciseSummary>, val index: Index, val rows: List<ListRow>)
+
+private data class LibraryInputs(val workouts: List<Workout>, val settings: Map<String, ExerciseSetting>, val performed: Boolean, val expanded: Boolean)
+
+/** Keeps [AppModel.libraryReady] in step with the history, the exercises' settings and the Library's own two choices; started once by the model. */
+internal fun AppModel.keepLibraryReady() {
+    viewModelScope.launch {
+        snapshotFlow { loaded }.first { it }
+        // Not in the way of the first full screen, drawn just after the data has loaded; the Library itself is built only once the tabs are warm (about 1.4 s in).
+        delay(400)
+        combine(
+            workouts, settings, options.map { it["ui.exercises.show"] == "performed" }.distinctUntilChanged(), snapshotFlow { recentExpanded },
+        ) { w, s, p, e -> LibraryInputs(w, s, p, e) }.collectLatest { (w, s, p, e) ->
+            libraryReady = withContext(Dispatchers.Default) {
+                val all = allExercises(w, s.keys)
+                val favourites = s.filterValues { it.favourite }.keys
+                val musclesOf = { name: String -> musclesOf(name) }
+                LibraryReady(p, e, all, indexOf(all, musclesOf, favourites), listRows(all, "", null, null, null, !p, p, false, favourites, musclesOf, e) { ensureActive() })
+            }
+        }
+    }
+}
 
 /** How many of the most recent exercises Recent shows before "Show all". */
 private const val RECENT_SHOWN = 5
@@ -296,14 +343,23 @@ private fun listRows(
         if (done.size > RECENT_SHOWN) list += ListRow("h:recent-more", null, null, null, link = if (expanded) "Show fewer" else "Show all ${done.size}")
     }
     var letter: Char? = null
+    // Round 57 (the user's rule): A to Z lists each `Exercise (Equipment)` once; its variations are chips on its page, still in Recent,
+    // Favourites and search. A variation whose parent is not in the list stays.
+    val listed = shown.mapTo(HashSet()) { it.name }
+    val under = HashMap<String, Int>()
+    val tucked = HashSet<String>()
+    for (e in shown) {
+        val parent = variationParent(e.name)
+        if (parent != e.name && parent in listed) { tucked += e.name; under[parent] = (under[parent] ?: 0) + 1 }
+    }
     // The names are lower-cased once for the sort, not once per comparison.
-    for (e in shown.map { it to it.name.lowercase() }.sortedWith(compareBy<Pair<ExerciseSummary, String>> { letterOf(it.first.name) == '#' }.thenBy { it.second }).map { it.first }) {
+    for (e in shown.filter { it.name !in tucked }.map { it to it.name.lowercase() }.sortedWith(compareBy<Pair<ExerciseSummary, String>> { letterOf(it.first.name) == '#' }.thenBy { it.second }).map { it.first }) {
         val l = letterOf(e.name)
         if (l != letter) {
             letter = l
             list += ListRow("h:$l", l.toString(), null, l)
         }
-        list += ListRow("a:${e.name}", null, e, l)
+        list += ListRow("a:${e.name}", null, e, l, variations = under[e.name] ?: 0)
     }
     return list
 }
@@ -317,11 +373,13 @@ private fun anyFilterOn(muscle: Muscle?, equipment: String?, performed: Boolean,
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ExerciseList(
+internal fun ExerciseList(
     all: List<ExerciseSummary>,
     musclesOf: (String) -> MuscleUse,
     onClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Round 48: called as a finger lands on a row, before the tap ([onPressStart]); the Library starts the exercise's page then. */
+    onPress: ((String) -> Unit)? = null,
     onCreate: ((String) -> Unit)? = null,
     /** Offer [onCreate] only when nothing matches what was typed; by default it is offered whenever the typed name is not an exercise. */
     createWhenEmpty: Boolean = false,
@@ -354,18 +412,19 @@ fun ExerciseList(
     search: SearchOpener,
     /** Round 28: a tap always ticks (the multi-select of "Pick exercises"); by default a tap picks that one exercise until something is ticked. */
     tapTicks: Boolean = false,
+    /** Round 50: the Library's index and first rows, made ahead ([LibraryReady]); used while [all] is the list they were made with. */
+    ready: LibraryReady? = null,
 ) {
     val query = search.query
     fun setQuery(q: String) { search.query = q }
     var muscle by remember { mutableStateOf<Muscle?>(null) }
     var equipment by remember { mutableStateOf<String?>(null) }
-    var onlyFavourites by remember { mutableStateOf(false) }
+    var onlyFavourites by rememberSaveable { mutableStateOf(false) }
     var localPerformed by remember { mutableStateOf(false) }
     var pickingMuscle by remember { mutableStateOf(false) }
     var pickingEquipment by remember { mutableStateOf(false) }
     val platform = LocalPlatform.current
-    val thumbs = remember { platform.animationCount() > 0 }
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val performed = performedOnly ?: localPerformed
     fun setPerformed(on: Boolean) { if (onPerformedOnly != null) onPerformedOnly(on) else localPerformed = on }
     val anyFilter = muscle != null || equipment != null || performed || onlyFavourites
@@ -375,21 +434,24 @@ fun ExerciseList(
     val expanded = recentExpanded
     // What search reads of each exercise (other names, so "skull crusher" finds Skullcrusher and another app's name finds ours; main
     // muscles; equipment; what the user has done with it), worked out once per list, off the main thread.
-    val index by produceState<Index?>(null, all, musclesOf, favourites) {
-        value = withContext(Dispatchers.Default) {
-            Index(
-                all.map { e -> LibraryEntry(e.name, otherNames(e.name), musclesOf(e.name).primary.map { it.label } + equipmentOf(e.name), e.name in favourites, e.sessions, e.recent, e.lastDate) },
-                all.associateBy { it.name },
-            )
-        }
+    val readyHere = ready?.takeIf { it.all === all }
+    val index by produceState(readyHere?.index, all, musclesOf, favourites) {
+        if (readyHere != null) { value = readyHere.index; return@produceState }
+        value = withContext(Dispatchers.Default) { indexOf(all, musclesOf, favourites) }
     }
+    // The rows made ahead, while the list is at rest as they were made for (nothing typed or filtered).
+    val restRows = readyHere?.takeIf {
+        hideLibrary && it.performed == performed && it.expanded == expanded && query.isBlank() && muscle == null && equipment == null && !onlyFavourites && !showAll && suggested.isEmpty()
+    }?.rows
     // The list is made off the main thread and the newest keystroke wins (a new query cancels the one still running); until it is
-    // ready the list as it was stays on screen. The first list, with nothing typed, is made at once so the page never opens empty.
+    // ready the list as it was stays on screen. The first list, with nothing typed, is made at once so the page never opens empty
+    // (Round 50: in the Library it was made ahead, and going back to rest takes it again at once).
     val made by produceState(
-        remember { Made("", listRows(all, "", null, muscle, equipment, hiding, performed, onlyFavourites, favourites, musclesOf, expanded, suggested)) },
-        all, query, muscle, equipment, hiding, performed, onlyFavourites, favourites, index, expanded, suggested,
+        remember { Made("", restRows ?: listRows(all, "", null, muscle, equipment, hiding, performed, onlyFavourites, favourites, musclesOf, expanded, suggested)) },
+        all, query, muscle, equipment, hiding, performed, onlyFavourites, favourites, index, expanded, suggested, restRows,
     ) {
         val q = query.trim()
+        if (restRows != null && q.isEmpty()) { value = Made("", restRows); return@produceState }
         val idx = index
         if (q.isNotEmpty() && idx == null) return@produceState
         value = withContext(Dispatchers.Default) {
@@ -451,7 +513,7 @@ fun ExerciseList(
                     }
                 }
                 if (name.isEmpty() && anyFilter && rows.none { it.exercise != null }) item(key = "nofilter") {
-                    Text("No exercise fits these filters.", Modifier.fillMaxWidth().padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Nothing matches these filters", Modifier.fillMaxWidth().padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 items(rows, key = { it.key }, contentType = { if (it.link != null) "link" else if (it.exercise == null) "heading" else "exercise" }) { row ->
                   // A search that changes the rows slides each one to its new place instead of jumping.
@@ -467,16 +529,16 @@ fun ExerciseList(
                         val rowKey = if (tab != null) "exercises:${row.key}" else null
                         CompositionLocalProvider(LocalCardKey provides rowKey) {
                         val open = cardTap { onClick(exercise.name) }
-                        Row((if (rowKey != null) Modifier.opensInto(null, androidx.compose.ui.graphics.Color.Transparent, square = true) else Modifier).fillMaxWidth().then(Modifier.clickable { if (ticked != null && (tapTicks || ticked.isNotEmpty())) onTick(exercise.name) else open() }).holdMenu(cardShape(), rowActions?.let { f -> { f(exercise.name) } }, peek = rowPeek?.let { f -> { f(exercise.name) } }).padding(start = Space.l, end = if (ticked != null) Space.xs else Space.l, top = Space.s, bottom = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                        // With animations on the phone, each exercise that has one shows a still of it.
-                        if (thumbs) ExerciseThumb(exercise.name)
+                        Row((if (rowKey != null) Modifier.opensInto(null, androidx.compose.ui.graphics.Color.Transparent, square = true) else Modifier).fillMaxWidth().then(if (onPress != null && ticked == null) Modifier.onPressStart { onPress(exercise.name) } else Modifier).then(Modifier.clickable { if (ticked != null && (tapTicks || ticked.isNotEmpty())) onTick(exercise.name) else open() }).holdMenu(cardShape(), rowActions?.let { f -> { f(exercise.name) } }, peek = rowPeek?.let { f -> { f(exercise.name) } }).padding(start = Space.l, end = if (ticked != null) Space.xs else Space.l, top = Space.s, bottom = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                         Column(Modifier.weight(1f)) {
                             // The name wraps and is never cut.
                             MorphText(androidx.compose.ui.text.AnnotatedString(exercise.name), "title", style = MaterialTheme.typography.bodyLarge)
                             // Done: its last day and best set. Never done: its main muscle and equipment.
                             Text(
-                                if (exercise.sessions > 0) listOfNotNull(prettyDay(exercise.lastDate), bestSetLine(exercise, unitOf(exercise.name))).joinToString(" · ")
-                                else listOfNotNull(musclesOf(exercise.name).primary.firstOrNull()?.label, equipmentOf(exercise.name).takeIf { it != "Other" }).joinToString(" · ").ifEmpty { "Not logged yet" },
+                                (if (exercise.sessions > 0) listOfNotNull(prettyDay(exercise.lastDate), bestSetLine(exercise, unitOf(exercise.name))).joinToString(" · ")
+                                else listOfNotNull(musclesOf(exercise.name).primary.firstOrNull()?.label, equipmentOf(exercise.name).takeIf { it != "Other" }).joinToString(" · ").ifEmpty { "Not logged yet" })
+                                    // Round 57: how many variations are on its page.
+                                    .let { line -> if (row.variations > 0) "$line · ${row.variations} ${if (row.variations == 1) "variation" else "variations"}" else line },
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -573,7 +635,10 @@ fun ExerciseList(
 fun ExercisesTab(model: AppModel) {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
-    val all = remember(workouts, settings) { allExercises(workouts, settings.keys) }
+    // Round 50: the list made ahead ([LibraryReady]); straight after a change it is the one before for the moment the next takes. Only
+    // before the first is made is it worked out here, as before.
+    val ready = model.libraryReady
+    val all = if (ready != null) ready.all else remember(workouts, settings) { allExercises(workouts, settings.keys) }
     val hide = true // Built-in exercises stay out of the list until searched for (the old Lists choice is fixed since 1.1.0).
     // The Performed chip (at least one logged session in this profile), remembered under the old key.
     var show by model.remembered("exercises.show", "all")
@@ -616,6 +681,10 @@ fun ExercisesTab(model: AppModel) {
         )
     }
     val search = rememberSearchOpener()
+    // Round 57: the Library's search answers Back only while the Library is what is on screen (not under a page opened from it).
+    search.inFront = { model.stack.isEmpty() && model.tab == Tab.Exercises && !model.workoutSheet }
+    search.backBehind = { if (model.workoutSheet) model.workoutSheet = false else if (model.stack.isNotEmpty()) model.back() else model.tab = Tab.Home }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val searchScope = rememberCoroutineScope()
     val header: @Composable () -> Unit = {
         Title("Library") {
@@ -631,7 +700,8 @@ fun ExercisesTab(model: AppModel) {
         // Keyed on the settings so the list follows a change made on an exercise's page.
         val musclesOf = remember(settings) { { name: String -> model.musclesOf(name) } }
         ExerciseList(
-            all, musclesOf, onClick = { model.open(Screen.ExerciseDetail(it)) }, unitOf = model::unitOf,
+            // The keyboard goes with the search out of sight when a result's page opens over it (Round 57; it stayed up on the page).
+            all, musclesOf, onClick = { keyboard?.hide(); model.open(Screen.ExerciseDetail(it)) }, onPress = { model.warm(Screen.ExerciseDetail(it)) }, unitOf = model::unitOf,
             // A search that finds nothing offers to make the exercise, as the New exercise button does.
             onCreate = { made -> model.putSetting(made) { it }; model.open(Screen.ExerciseDetail(made, edit = true)) }, createWhenEmpty = true,
             favourites = settings.filterValues { it.favourite }.keys, hideLibrary = hide, tab = clean.app.Tab.Exercises, search = search,
@@ -647,6 +717,7 @@ fun ExercisesTab(model: AppModel) {
             rowPeek = { name -> lastSessionPeek(model.sessionsIn(workouts, name).lastOrNull(), model.unitOf(name)) },
             performedOnly = show == "performed", onPerformedOnly = { show = if (it) "performed" else "all" },
             trailing = running?.let { d -> @Composable { name: String -> AddToWorkout(model, name, d) } },
+            ready = ready,
         )
     }
     }
@@ -751,11 +822,26 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     val use = remember(settings, name) { model.musclesOf(name) }
     val bodyweights by model.bodyweights.collectAsState()
     val rule by model.oneRm.collectAsState()
+    // Round 56 (the user's pick): once the exercise was done at two gyms, a row of gym chips over the History, Charts and PRs tabs shows them for one
+    // gym only (a workout with no gym of its own counts as at the main gym), so bests at one gym can be seen without leaving the others out for good.
+    val workoutGyms by model.workoutGyms.collectAsState()
+    val mainGym by model.mainGym.collectAsState()
+    // Round 57, the user's rule (replacing Round 56's machines-open-on-the-main-gym): every page opens on every gym; a chip chosen, or every gym again
+    // by tapping the chosen chip, holds until the page closes. With gyms switched off in Settings there are no chips.
+    var atGym by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf<String?>(null) }
+    val gymsOn = model.flag(GYMS_KEY)
+    val gymsHere = remember(workouts, workoutGyms, mainGym, name, gymsOn) { if (gymsOn) model.gymsOf(name, workouts, workoutGyms, mainGym) else emptyList() }
+    val shownGym = remember(gymsHere, atGym) { atGym?.takeIf { gymsHere.size >= 2 && it in gymsHere } }
+    val pageWorkouts = remember(workouts, workoutGyms, mainGym, shownGym) { model.workoutsAt(workouts, shownGym, workoutGyms, mainGym) }
     // The sessions, each side's records and the chart figures are worked out off the main thread and kept per exercise in the model (reopening is
     // instant); until they are there the page shows its bar and tabs over an empty body, and the body fades in.
-    var stats by remember { mutableStateOf(model.cachedExerciseStats(name, workouts, loadType, bodyweights, rule)) }
-    LaunchedEffect(name, workouts, loadType, bodyweights, rule) { stats = model.exerciseStats(name, workouts, loadType, bodyweights, rule) }
-    val ready = stats != null
+    var stats by remember { mutableStateOf(model.cachedExerciseStats(name, pageWorkouts, loadType, bodyweights, rule)) }
+    LaunchedEffect(name, pageWorkouts, loadType, bodyweights, rule) { stats = model.exerciseStats(name, pageWorkouts, loadType, bodyweights, rule) }
+    // Round 49: the bar and the tabs are the page's first frame and the body comes in the next, as it did when the figures came later; with the
+    // figures ready at the touch (Round 48) the whole page was built in one frame of 100 to 160 ms on the emulator.
+    var bodyNow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; bodyNow = true }
+    val ready = stats != null && bodyNow
     val sessions = stats?.sessions.orEmpty()
     // Each side's records, and the comparable figure (the weaker side's) that the rows and headers show; an exercise never done left and right has one.
     val sided = stats?.sided ?: remember(rule, loadType) { recordsBySide(emptyList(), rule, loadType, bodyweights::at) }
@@ -766,9 +852,11 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     val sideProgress = stats?.sideProgress.orEmpty()
     val progress = stats?.progress.orEmpty()
     val variations = remember(settings, name) { model.variationsOf(name) }
+    val logged by model.logged.collectAsState()
+    val family = remember(settings, logged, name) { model.familyOf(name) }
     var addingVariation by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
-    var showRest by remember { mutableStateOf(false) }
+    var showRest by rememberSaveable { mutableStateOf(false) }
     // Nothing on this page changes the exercise until Edit is pressed.
     var editing by remember { mutableStateOf(startEditing) }
     // How a logged weight reads for this kind of lift: added to bodyweight, or taken off it.
@@ -782,7 +870,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     fun shown(kg: Double) = if (unit == "lb") kg / KG_PER_LB else kg
 
     // The page in four tabs. It opens on the one asked for (History, from a workout in progress), else on the one last used.
-    var current by remember { mutableStateOf(startTab ?: model.options.value["ui.exerciseTab"]?.toIntOrNull() ?: INFO) }
+    var current by rememberSaveable { mutableStateOf(startTab ?: model.options.value["ui.exerciseTab"]?.toIntOrNull() ?: INFO) }
     val tab = if (editing) INFO else current.coerceIn(0, EXERCISE_TABS.lastIndex)
     val allPrs by model.prs.collectAsState()
     // The figures that count up on this page play once per open (round 23).
@@ -815,9 +903,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
             else -> null
         }
     }
-    val notes = remember(workouts, name) {
-        workouts.reversed().flatMap { w -> w.blocks.filter { it.exercise == name }.flatMap { b -> b.notes.filter { it.text.isNotBlank() }.map { w.date to it.text } } }
-    }
+    // With the figures, off the main thread (Round 47): reading every workout's notes was the page's first frame's own work.
+    val notes = stats?.notes.orEmpty()
     // The tabs' underline glides and stretches between tabs and follows a swipe, and the content slides with the finger (Motion.pill, Motion.slide).
     val motion = LocalMotion.current
     val scope = rememberCoroutineScope()
@@ -836,7 +923,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
         slide.animateTo(0f, Motion.slide())
     }
     // The body fades in when the figures arrive after the page (at once when they were kept); without motion it is simply there.
-    val arrive = remember { androidx.compose.animation.core.Animatable(if (ready) 1f else 0f) }
+    val arrive = remember { androidx.compose.animation.core.Animatable(if (stats != null) 1f else 0f) }
     LaunchedEffect(ready) { if (ready && arrive.value < 1f) { if (motion) arrive.animateTo(1f, Motion.short()) else arrive.snapTo(1f) } }
     val running = model.draft
     Scaffold(containerColor = pageContainer(), bottomBar = {
@@ -857,6 +944,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
         TabRow(selectedTabIndex = tab, containerColor = Color.Transparent, indicator = { positions -> StretchIndicator(underline, positions) }) {
             EXERCISE_TABS.forEachIndexed { i, title -> Tab(selected = tab == i, onClick = { editing = false; current = i; if (startTab == null) model.setOption("ui.exerciseTab", i.toString()) }, text = { Text(title) }) }
         }
+        // Round 57: the exercise's variations as chips (not while editing, nor on a card opened from the running workout).
+        if (!editing && startTab != WORKOUT_EXERCISE_TAB && family.size > 1) VariationChips(model, family.first(), family, name)
       }
     }) { padding ->
         // A sideways swipe goes to the tab before or after.
@@ -899,6 +988,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
         ) {
             // The body is not there until the figures are: its place is kept, so nothing jumps when it arrives.
             if (!ready) { item { Spacer(Modifier.fillParentMaxHeight()) }; return@LazyColumn }
+            if (tab != INFO && gymsHere.size >= 2) item(key = "gyms") { GymFilter(gymsHere, shownGym) { atGym = it } }
             if (tab == INFO && editing) {
                 item {
                     Section("How this exercise is logged", Modifier.settleNext()) {
@@ -993,7 +1083,6 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     val info by produceState<ExerciseInfo?>(null, name) { value = ExerciseInfos.of(platform, name) }
                     info?.let { how ->
                         Section("How to do it", spacing = Space.s) {
-                            ExerciseAnimation(how.media)
                             how.steps.forEachIndexed { i, step ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                                     Text("${i + 1}", Modifier.width(18.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1138,8 +1227,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     )
                 }
                 // -1 is "All": every measure in one chart.
-                var chart by remember(loadType) { mutableStateOf(-1) }
-                var range by remember { mutableStateOf(0L) }
+                var chart by rememberSaveable(loadType) { mutableStateOf(-1) }
+                var range by rememberSaveable { mutableStateOf(0L) }
                 // The imbalance chart is offered once a session has both sides to compare; it is not part of "All".
                 val hasImbalance = remember(sideProgress) { imbalanceSeries(sideProgress) != null }
                 Section("Progress", Modifier.settleNext()) {
@@ -1149,7 +1238,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                   )
                   else {
                     Choice(listOf(-1) + charts.indices + (if (hasImbalance) listOf(IMBALANCE_CHART) else emptyList()), chart, { if (it == IMBALANCE_CHART) "Imbalance" else if (it < 0) "All" else charts[it].first }) { chart = it }
-                    RangeChoice(listOf(90L, 365L, 0L), range, { if (it == 0L) "All" else if (it == 90L) "3M" else "1Y" }) { range = it }
+                    RangeChoice(listOf(30L, 90L, 365L, 0L), range, { if (it == 0L) "All" else if (it == 30L) "1M" else if (it == 90L) "3M" else "1Y" }) { range = it }
                     val (_, chartUnit, value) = charts[chart.coerceIn(charts.indices)]
                     val from = if (range == 0L) null else LocalDate.now().minusDays(range)
                     val points = chartPoints(sideProgress, from, value)
@@ -1182,7 +1271,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
             // Round 23: the PRs tab as the main tabs read: one hero (the estimated 1RM and its line), the records as tiles that peek at their workout, the PRs lately.
             if (tab == PRS && records.estimated1Rm != null) item {
                 val e1 = records.estimated1Rm!!
-                val history = progress.mapNotNull { it.estimated1Rm }.map(::shown)
+                // Cut to a line the card can draw: every session of a long log drew as a solid zigzag.
+                val history = clean.core.sparkPoints(progress.mapNotNull { it.estimated1Rm }.map(::shown), 48)
                 val setIn = byDate[e1.date]
                 HoldPeekBox("workout peek", setIn?.let { w -> { WorkoutPeek(model, w) } }) {
                     Section("", Modifier.settleNext(), hero = true, onClick = { model.open(Screen.WorkoutDetail(e1.date)) }, spacing = Space.s) {
@@ -1348,7 +1438,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                                 val estimate = if (w != null && r != null) realLoad(loadType, w, bodyweight)?.let { estimate1Rm(it, r, rule.shown(), set.rpe) } else null
                                 Row {
                                     Text(labels[i], Modifier.width(36.dp), style = small, color = typeColor(set.type), fontWeight = FontWeight.Bold)
-                                    Text((if (w != null && r != null) sign else "") + setValues(set, unit), Modifier.weight(1f), style = small)
+                                    SetValuesText((if (w != null && r != null) sign else "") + setValues(set, unit), w, unit, Modifier.weight(1f), style = small)
                                     Text(estimate?.let { "1RM " + showWeight(roundHalfUp(it).toDouble(), unit) } ?: "", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 PrBadges(setKinds.getOrNull(i).orEmpty(), Modifier.padding(start = 36.dp))
@@ -1383,6 +1473,22 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
 }
 
 /** How far the content of the exercise page follows a drag of [dx] px on tab [tab]: all of it, and less where there is no tab to go to. */
+/** A variation's chip text: what it adds to its parent, `Neutral Grip · Shoulder Width` for `Lat Pulldown (Cable) (Neutral Grip) (Shoulder Width)`. */
+internal fun variationLabel(name: String, parent: String): String =
+    if (name == parent) "Standard" else name.removePrefix(parent).trim().removePrefix("(").removeSuffix(")").split(") (").joinToString(" · ").ifEmpty { name }
+
+/**
+ * Round 57: an exercise's family as chips under its title: All (every variation together), Standard (the exercise with nothing added), then each
+ * variation. A chip moves the page along rather than deeper, so Back still goes where it went.
+ */
+@Composable
+internal fun VariationChips(model: AppModel, parent: String, family: List<String>, selected: String?) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        CleanChip(selected = selected == null, onClick = { if (selected != null) model.swapTo(Screen.Family(parent)) }, label = { Text("All") }, modifier = Modifier.testTag("variation chip"))
+        for (v in family) CleanChip(selected = selected == v, onClick = { if (selected != v) model.swapTo(Screen.ExerciseDetail(v)) }, label = { Text(variationLabel(v, parent)) }, modifier = Modifier.testTag("variation chip"))
+    }
+}
+
 private fun sideward(dx: Float, tab: Int): Float = if ((tab == 0 && dx > 0f) || (tab == EXERCISE_TABS.lastIndex && dx < 0f)) dx * 0.3f else dx
 
 /** The tab row's underline: the same one as the default, but it glides and stretches between tabs and follows a swipe ([span], see TabStretch.kt). */

@@ -27,4 +27,6 @@ expect class ConcurrentCache<K : Any, V : Any>() {
     operator fun set(key: K, value: V)
     /** The value for [key], worked out by [make] and stored when there is none yet. [make] may run more than once under a race. */
     fun getOrPut(key: K, make: () -> V): V
+    /** Forgets [key]'s value, so the next ask works it out again. */
+    fun remove(key: K)
 }

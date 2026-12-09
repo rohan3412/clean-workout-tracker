@@ -34,6 +34,7 @@ actual class ConcurrentCache<K : Any, V : Any> actual constructor() {
 
     actual operator fun get(key: K): V? = locked { map[key] }
     actual operator fun set(key: K, value: V) { locked { map[key] = value } }
+    actual fun remove(key: K) { locked { map.remove(key) } }
     actual fun getOrPut(key: K, make: () -> V): V {
         locked { map[key] }?.let { return it }
         val made = make() // outside the lock: make may use the cache itself

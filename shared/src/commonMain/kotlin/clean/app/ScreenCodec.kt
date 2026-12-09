@@ -33,6 +33,7 @@ fun encodeScreen(screen: Screen): String = when (screen) {
     is Screen.PrTimeline -> encode("PrTimeline", screen.exercise)
     is Screen.Calendar -> encode("Calendar", screen.day)
     is Screen.Overall -> encode("Overall", screen.exercise)
+    is Screen.Family -> encode("Family", screen.parent)
     is Screen.NoteReview -> encode("NoteReview", screen.exercise)
     is Screen.Photo -> encode("Photo", screen.name, screen.filter.takeIf { it != PhotoFilter.ALL }?.name)
     is Screen.PhotoCompare -> encode("PhotoCompare", screen.pose?.name)
@@ -42,7 +43,7 @@ fun encodeScreen(screen: Screen): String = when (screen) {
 }
 
 private val OBJECTS: Map<String, Screen> = listOf(
-    Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Bmi, Screen.Trophies, Screen.Program,
+    Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies, Screen.Program,
     Screen.PersonalBests, Screen.History, Screen.Body, Screen.Measurements,
     Screen.Photos, Screen.Correct, Screen.Moments,
 ).associateBy { it::class.simpleName!! }
@@ -66,6 +67,7 @@ fun decodeScreen(text: String): Screen? = runCatching {
         "PrTimeline" -> Screen.PrTimeline(s(0))
         "Calendar" -> Screen.Calendar(f[0])
         "Overall" -> Screen.Overall(s(0))
+        "Family" -> Screen.Family(s(0))
         "NoteReview" -> Screen.NoteReview(f[0])
         "Photo" -> Screen.Photo(s(0), f[1]?.let { PhotoFilter.valueOf(it) } ?: PhotoFilter.ALL)
         "PhotoCompare" -> Screen.PhotoCompare(f[0]?.let { Pose.valueOf(it) })

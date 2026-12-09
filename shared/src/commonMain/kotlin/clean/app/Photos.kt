@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -267,7 +268,7 @@ fun softBlurred(src: ImageBitmap): ImageBitmap {
 }
 
 /** One box blur of [v] (w by h) over [radius] pixels either way, along the rows and then the columns; the edge pixel repeats. */
-private fun boxBlur(v: FloatArray, w: Int, h: Int, radius: Int) {
+internal fun boxBlur(v: FloatArray, w: Int, h: Int, radius: Int) {
     val line = FloatArray(maxOf(w, h))
     val size = 2 * radius + 1
     fun run(count: Int, at: (Int) -> Int, put: (Int, Float) -> Unit) {
@@ -433,7 +434,7 @@ fun rememberPhotoAdd(model: AppModel, asker: String): () -> Unit {
 fun PhotosScreen(model: AppModel, first: PhotoFilter = PhotoFilter.ALL) {
     val pics by model.pics.collectAsState()
     val weighIns = model.weighIns()
-    var filter by remember { mutableStateOf(first) }
+    var filter by rememberSaveable { mutableStateOf(first) }
     val add = rememberPhotoAdd(model, "page")
     val days = remember(pics, filter) { groupPicsByDay(pics, filter) }
     val today = remember { LocalDate.now() }
@@ -453,7 +454,7 @@ fun PhotosScreen(model: AppModel, first: PhotoFilter = PhotoFilter.ALL) {
                         if (compare) QuietButton("Compare", { model.open(Screen.PhotoCompare(filter.pose)) })
                     }
                 }
-                if (days.isEmpty()) item { Text("No ${filter.label.lowercase()} photos yet.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (days.isEmpty()) item { Text("No ${filter.label.lowercase()} photos yet", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 for (day in days) {
                     item(key = "day-${day.day}") {
                         Column(Modifier.padding(start = Space.l, end = Space.l, top = Space.xl, bottom = Space.s)) {

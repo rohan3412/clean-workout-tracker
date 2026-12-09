@@ -15,6 +15,9 @@ class ImageCache(private val limitBytes: Long) {
         return v
     }
 
+    /** Empties the cache; for tests, which share it within one run. */
+    fun clear() { map.clear(); size = 0L }
+
     fun put(key: String, value: ImageBitmap) {
         map.remove(key)?.let { size -= sizeOf(it) }
         map[key] = value

@@ -70,8 +70,9 @@ class PrRuleTest {
     fun `a lift with seconds and reps is not a hold, and cardio has no holds`() {
         assertEquals(listOf(setOf(PrKind.ONE_RM, PrKind.VOLUME, PrKind.REPS)), kinds(listOf(w("2025-01-01", NewSet(SetType.NORMAL, 40.0, 10, seconds = 30.0))), LoadType.NORMAL))
         assertEquals(listOf(emptySet()), kinds(listOf(w("2025-01-01", NewSet(SetType.NORMAL, distanceMeters = 1000.0, seconds = 300.0))), LoadType.CARDIO))
-        // Warm-ups and drop sets set nothing.
-        assertEquals(listOf(emptySet()), kinds(listOf(w("2025-01-01", NewSet(SetType.WARMUP, seconds = 30.0), NewSet(SetType.DROP, seconds = 40.0)))))
+        // Warm-ups set nothing; a drop set counts like any working set (the user's rule, Round 55).
+        assertEquals(listOf(emptySet()), kinds(listOf(w("2025-01-01", NewSet(SetType.WARMUP, seconds = 30.0)))))
+        assertEquals(listOf(setOf(PrKind.DURATION)), kinds(listOf(w("2025-01-01", NewSet(SetType.WARMUP, seconds = 30.0), NewSet(SetType.DROP, seconds = 40.0)))))
     }
 
     @Test
@@ -110,9 +111,10 @@ class PrRuleTest {
         val before = bests.copy()
         val live = judgePrs(bests, tonight.map { PrSet(it.type, it.weightKg, it.reps, it.seconds) }, LoadType.NORMAL, null, EPLEY_RULE, commit = false)
         assertEquals(saved, live)
-        // 55 x 4 is a new best estimate and heavier than ever, so it carries the workout's one weight badge (a PR over the 45 kg match);
-        // the first 45 x 10 only equals its volume and reps, and its twin earns nothing.
-        assertEquals(listOf(emptySet(), setOf(PrKind.VOLUME_MATCHED, PrKind.REPS_MATCHED), emptySet(), setOf(PrKind.ONE_RM, PrKind.WEIGHT), emptySet(), emptySet()), saved)
+        // 55 x 4 is a new best estimate and heavier than ever, so it carries the workout's one weight badge (a PR over the 45 kg match).
+        // The drop set's 30 x 20 is the most volume and reps in a set (drop sets count, Round 55), so the first 45 x 10's matches of
+        // them give way to those PRs; its twin earns nothing.
+        assertEquals(listOf(emptySet(), emptySet(), emptySet(), setOf(PrKind.ONE_RM, PrKind.WEIGHT), emptySet(), setOf(PrKind.VOLUME, PrKind.REPS)), saved)
         // Nothing was folded in.
         assertEquals(before.estimate, bests.estimate)
         assertEquals(before.atWeight, bests.atWeight)
@@ -140,15 +142,16 @@ class PrRuleTest {
             w("2025-01-02", lift(65.0, 3)),
             // The same heaviest weight for the same reps: matched, not a new PR.
             w("2025-01-03", lift(65.0, 3)),
-            // Heavier only as a warm-up or a drop set: nothing.
+            // Heavier only as a warm-up: nothing.
             w("2025-01-04", lift(70.0, 2, SetType.WARMUP), lift(40.0, 2)),
+            // Heavier as a drop set: a weight PR (drop sets count, Round 55).
             w("2025-01-05", lift(70.0, 2, SetType.DROP), lift(40.0, 2)),
-            // Heavier as a working set again.
+            // Lighter than the drop set's 70 kg: nothing; heavier than it: a PR.
             w("2025-01-06", lift(62.5, 1), lift(67.5, 1)),
+            w("2025-01-07", lift(72.5, 1)),
         )
         assertEquals(
-            // The 40 kg of the fifth day is a match of the fourth's (the drop set's 70 kg does not count).
-            listOf(emptySet(), setOf(PrKind.WEIGHT), setOf(PrKind.WEIGHT_MATCHED), emptySet(), setOf(PrKind.WEIGHT_MATCHED), setOf(PrKind.WEIGHT)),
+            listOf(emptySet(), setOf(PrKind.WEIGHT), setOf(PrKind.WEIGHT_MATCHED), emptySet(), setOf(PrKind.WEIGHT), emptySet(), setOf(PrKind.WEIGHT)),
             weightKinds(log),
         )
     }

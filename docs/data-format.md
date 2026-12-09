@@ -157,11 +157,13 @@ Nothing in the formats changes. A rename or merge (`domain.md`, Renaming and mer
 
 ## The backup zip (2026-10-12)
 
+Checks around it (Round 42, 2026-12-01): before a backup is written (the manual one before the picked file is opened, the automatic one before its file is made) `Backup.requireSound` runs `PRAGMA integrity_check` on the live database and refuses with "The database failed its integrity check, so no backup was made. Older backups are untouched" when it does not answer `ok`, so a damaged file never becomes the newest of the five kept. A restore first copies the database it replaces (and its write-ahead log) to `files/before-restore/`, one copy that the next restore replaces and Delete everything removes; it is not part of a backup. If that copy cannot be made the restore stops before anything is deleted.
+
 Settings, Data, "Back up everything" writes one zip; it is Clean's own and nothing else reads it. It is not an export format: the Strong CSV stays the exact one, and a backup is not written to be read by other apps.
 
 - `clean-backup.json`: `{"format":"clean-backup","version":1,"db":9,"created":"2026-10-12T10:30:00","app":"1.0"}`. `db` is Room's schema version (`DB_VERSION`).
 - `clean.db`: the app's SQLite file as it is on the phone, copied after `PRAGMA wal_checkpoint(TRUNCATE)`. Because the file itself is the backup, every table (rows as text, measurements, settings, templates, kv with every option, program, home cards, rename log and the workout in progress) is in it unchanged, and a restore leaves every stored value byte-identical. An older backup is brought up to date by Room's migrations when the restored file is first opened.
-- `files/...`: from the app's `filesDir`, only the imported font (`files/font-*`), `files/animations/` (when the dialog's switch is on), `files/photos/`, `files/places/` and `files/avatars/` (the profile pictures).
+- `files/...`: from the app's `filesDir`, only the imported font (`files/font-*`), `files/photos/`, `files/places/` and `files/avatars/` (the profile pictures). Backups made before the exercise animations were removed may hold `files/animations/`; a restore ignores it.
 
 Restore rules: the zip is copied to the cache and inspected without changing anything; a missing or wrong manifest, a `db` or `version` above what this app knows ("made by a newer version of Clean") or a missing or unreadable `clean.db` is refused with a sentence. After a confirm, `clean.db` and the allowed `files/` entries are extracted into a staging folder in the cache (an entry that is not the manifest, `clean.db` or one of those paths, or whose normalised path leaves the staging folder, is ignored), and only then are the database closed, its `-wal` / `-shm` files removed and the files swapped in: the phone's font, photos and places are replaced by the backup's (or removed when it has none), animations only when the backup carries them. The app then restarts in a new process. Nothing is written to Health Connect. Delete everything removes the database and those same files and clears the cache, then restarts.
 
@@ -202,6 +204,19 @@ A tag is a short free-text word on a workout (`Deload`, `Sick`). It is Clean's o
 - A correction that moves a workout's start moves its tag with it; deleting a workout leaves its key (so Undo brings the tag back), and a tag whose workout is gone is not suggested (`tagsByUse`). Deleting the profile removes both prefixes.
 - While a workout runs its tag is `Draft.tag` (in the stored draft JSON as `tag`, when set) and is written under the key above when the workout is saved.
 - Leaving out of stats is one rule in one place: `AppModel.workouts` is `AppModel.allWorkouts` less the workouts whose tag is switched out (`statWorkouts`, core), and every statistic, record, streak, calendar and Home card reads `workouts`. History, a workout's own page, the summary, the backup count and the Health Connect send read `allWorkouts`, so a left-out workout is still listed and can be opened and edited.
+
+## Workout gyms (Round 55, 2026-12-05)
+
+Where a workout was done, at the user's ask: "keep a default (which may change, and there may be one off workouts in other places), the default or the main gym can be changed, and we can filter and color them differently". Like a tag, Clean's own data in the `kv` table, **never in the Strong CSV** (the export is unchanged), in the backup zip with the rest of the database, and no migration.
+
+- `gym:<profileId>:<workout start>` = the workout's gym. Tidied and spelt like a tag (`cleanTag`, `spellTag`).
+- `gym.main:<profileId>` = the main gym: a new workout is saved at it unless changed while it runs (`Draft.gym`, in the stored draft JSON as `gym`, when set). The first gym ever named becomes the main one. Round 57 ("no gym means no gym", the user, 2026-12-06): a workout with no key is at no gym; nothing counts it as at the main gym, and changing the main gym writes nothing onto past workouts (Round 56 did).
+- `gym.ask:<profileId>` = `on` (Round 57) when a new workout asks for its gym (Settings, Gyms, "A new workout": Ask me every time): it starts at no gym, with Add gym in the accent, and is saved at a gym only if one is picked. No key: a new workout starts at, and is saved at, the main gym.
+- `gyms` = `off` (Round 57) when gyms are switched off in Settings ("Track gyms"): no gym is shown and none leaves anything out of the stats; every `gym…` key stays, for when they are switched on again. On, or no key, by default.
+- `gym.out:<profileId>:<gym>` = `on` when that gym is switched to "Leave out of stats": its workouts drop out of every statistic, record and comparison, by the same rule as a tag (`statWorkouts`, applied to tags and then to gyms), and stay in History.
+- History filters by gym once more than one is in use; a workout at another gym than the main one shows its gym on its card. A correction that moves a workout's start moves its gym; deleting the profile removes all three.
+- Changing the main gym (Round 56) first writes the old main gym as `gym:` on every workout that has none, so past workouts keep their place; Undo removes those keys. Settings, Gyms sets the gym of every workout between two days at once (the main gym too is written, so those workouts stay at it if the main gym changes later).
+- A gym left out of the stats (Round 56) takes out only the exercises the gym changes: dumbbell, kettlebell, plate, band and body-weight exercises (`gymFree`) done there stay in the stats, and a workout with none of them drops out. A workout without a `gym:` key is at the main gym for this rule too. Nothing stored changes.
 
 ## The scheduled backup (2026-11-19, round 7)
 

@@ -16,6 +16,10 @@ private val CODES = mapOf(
  * minor (they grip, brace or steady: a quarter of a set).
  * Each variant becomes `Name (Variant)`; `-` is the movement with no suffix. Names follow the
  * `Name (Equipment)` convention of the user's existing data so the two line up.
+ * Round 57 (the user's rule: every name is `Exercise (Equipment) (Variation)`): a line written `Movement - Kind: Equipment` makes
+ * `Movement (Equipment) (Kind)`, and a variant written `Equipment - Attachment` makes `(Equipment) (Attachment)`, so
+ * `Lat Pulldown - Wide Grip: Cable` is `Lat Pulldown (Cable) (Wide Grip)` and `Cable - Rope` is `(Cable) (Rope)`. The names they had
+ * before (Strong's, `Lat Pulldown - Wide Grip (Cable)`, `Triceps Pushdown (Cable - Rope)`) are other names for them ([LEGACY_NAMES]).
  * Flag `bw`: the logged weight is added to bodyweight. A variant called `Assisted` is always an
  * assisted lift and one called `Bodyweight` always a bodyweight lift.
  * Flag `time`: logged as seconds (plus a weight where one is held). Flag `cardio`: logged as distance and time.
@@ -393,8 +397,12 @@ Yoga: - |  |  | cardio
 
 private fun muscles(codes: String): Set<Muscle> = codes.split(' ').filter { it.isNotEmpty() }.mapTo(LinkedHashSet()) { CODES.getValue(it) }
 
-/** A table line's exercises, each with the movement its line is about: the part of the line's name before any ` - `. */
-private fun parse(table: String): List<Pair<LibraryExercise, String>> =
+/** A table line's exercises, each with the movement its line is about (the part of the line's name before any ` - `) and the name it had before Round 57. */
+private class Parsed(val exercise: LibraryExercise, val movement: String, val oldName: String)
+
+private fun parse(table: String): List<Pair<LibraryExercise, String>> = parseNamed(table).map { it.exercise to it.movement }
+
+private fun parseNamed(table: String): List<Parsed> =
     table.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.flatMap { line ->
         val parts = line.split('|').map { it.trim() }
         val base = parts[0].substringBeforeLast(':').trim()
@@ -413,9 +421,19 @@ private fun parse(table: String): List<Pair<LibraryExercise, String>> =
                 flag == "bw" || variant == "Bodyweight" -> LoadType.BODYWEIGHT
                 else -> LoadType.NORMAL
             }
-            LibraryExercise(if (variant == "-") base else "$base ($variant)", use, type) to base.substringBefore(" - ").trim()
+            val movement = base.substringBefore(" - ").trim()
+            val kind = base.substringAfter(" - ", "").trim()
+            val equipment = if (variant == "-") emptyList() else variant.split(" - ").map { it.trim() }
+            val name = movement + equipment.joinToString("") { " ($it)" } + (if (kind.isEmpty()) "" else " ($kind)")
+            Parsed(LibraryExercise(name, use, type), movement, if (variant == "-") base else "$base ($variant)")
         }
     }.toList()
+
+/** Round 57: each library name as written before the `Exercise (Equipment) (Variation)` rule, to the name now, for the ones that changed. */
+internal val LEGACY_NAMES: Map<String, String> by lazy {
+    (parseNamed(TABLE) + parseNamed(MORE_TABLE) + parseNamed(GOOGLE_TABLE)).filter { it.oldName != it.exercise.name }.associate { it.oldName to it.exercise.name }
+}
+private val LEGACY_BY_NORM: Map<String, String> by lazy { LEGACY_NAMES.entries.associate { norm(it.key) to it.value } }
 
 private val HAND_WRITTEN: List<Pair<LibraryExercise, String>> by lazy { parse(TABLE) }
 
@@ -722,7 +740,9 @@ private val CANONICAL = ConcurrentCache<String, String>()
 private val BY_NORM: Map<String, LibraryExercise> by lazy { LIBRARY.associateBy { norm(it.name) } }
 
 private val ALIAS_LINES: List<Pair<String, String>> by lazy {
-    (ALIASES + GOOGLE_ALIASES).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.map { it.substringBefore(" = ") to it.substringAfter(" = ") }.toList()
+    // A target still written the old way (Strong's `Lat Pulldown - Wide Grip (Cable)`) is the library name it became (Round 57).
+    (ALIASES + GOOGLE_ALIASES).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
+        .map { it.substringBefore(" = ") to it.substringAfter(" = ").let { target -> LEGACY_NAMES[target] ?: target } }.toList()
 }
 private val EXACT_ALIASES: Map<String, String> by lazy { ALIAS_LINES.filter { !it.first.startsWith("*") }.associate { norm(it.first) to it.second } }
 private val MOVEMENT_ALIASES: Map<String, String> by lazy {
@@ -738,8 +758,10 @@ fun canonicalName(name: String): String? = CANONICAL.getOrPut(name) { findCanoni
 
 private fun findCanonical(name: String): String? {
     if (BY_NAME.containsKey(name)) return null
+    LEGACY_NAMES[name]?.let { return it }
     val n = norm(name)
     BY_NORM[n]?.let { return it.name }
+    LEGACY_BY_NORM[n]?.let { return it }
     EXACT_ALIASES[n]?.let { if (BY_NAME.containsKey(it)) return it }
     // "Movement (Equipment)": try the movement's other name and the equipment's shorthand.
     val open = name.indexOf('(')
@@ -751,6 +773,7 @@ private fun findCanonical(name: String): String? {
         " (" + (EQUIPMENT_ALIASES[inner] ?: inner) + ")"
     } else if (tail.isEmpty()) "" else " " + norm(tail)
     BY_NORM[norm(base + bracket)]?.let { return it.name }
+    LEGACY_BY_NORM[norm(base + bracket)]?.let { return it }
     // "Barbell Bench Press" is another way of writing "Bench Press (Barbell)".
     if (open < 0) {
         for ((prefix, equipment) in LEADING_EQUIPMENT) {
@@ -765,6 +788,8 @@ private fun findCanonical(name: String): String? {
 /** Every other name each library exercise is known by, for search. */
 private val OTHER_NAMES: Map<String, List<String>> by lazy {
     val names = HashMap<String, MutableList<String>>()
+    // The name each had before Round 57 is found by search too.
+    for ((old, now) in LEGACY_NAMES) names.getOrPut(now) { mutableListOf() } += old
     for ((alias, canonical) in ALIAS_LINES) {
         if (!alias.startsWith("*")) {
             if (BY_NAME.containsKey(canonical) && norm(alias) != norm(canonical)) names.getOrPut(canonical) { mutableListOf() } += alias

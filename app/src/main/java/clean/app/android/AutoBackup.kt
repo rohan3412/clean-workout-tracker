@@ -62,6 +62,8 @@ object AutoBackup {
      */
     fun backupInto(context: Context, dir: DocumentFile, now: LocalDateTime = LocalDateTime.now(), keep: Int = AUTO_BACKUP_KEEP): String {
         if (!dir.exists() || !dir.isDirectory || !dir.canWrite()) throw IllegalStateException("The backup folder cannot be written to")
+        // A damaged database is never written, so the five older backups stay as they are.
+        Backup.requireSound(context)
         // Two backups in the same minute would share a name: the second is not written.
         val name = autoBackupName(now)
         val existing = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
@@ -70,7 +72,7 @@ object AutoBackup {
         val file = dir.createFile("application/zip", name.removeSuffix(".zip")) ?: throw IllegalStateException("The backup file could not be made in that folder")
         if (file.name != name) file.renameTo(name)
         try {
-            context.contentResolver.openOutputStream(file.uri, "wt")!!.use { Backup.write(context, it, withAnimations = false, now = now) }
+            context.contentResolver.openOutputStream(file.uri, "wt")!!.use { Backup.write(context, it, now = now) }
         } catch (e: Exception) {
             file.delete()
             throw e
@@ -80,7 +82,12 @@ object AutoBackup {
     }
 
     /** How the chosen folder (the tree's Uri as stored) is opened. A seam for tests, which give a plain folder where the phone gives a document tree. */
-    internal var openFolder: (Context, String) -> DocumentFile? = { context, tree -> DocumentFile.fromTreeUri(context, Uri.parse(tree)) }
+    internal var openFolder: (Context, String) -> DocumentFile? = { context, tree ->
+        // Round 57: without the phone's lasting permission for the folder every write fails, so that is said first, in words that say what to do.
+        val uri = Uri.parse(tree)
+        if (context.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isWritePermission }) throw IllegalStateException(AutoBackupKeys.FOLDER_LOST)
+        DocumentFile.fromTreeUri(context, uri)
+    }
 
     /** Runs a backup into the chosen folder and records how it went. Blocking. */
     suspend fun run(context: Context): Boolean = attempt(context) == null
@@ -100,7 +107,8 @@ object AutoBackup {
             dao.remove(ERROR)
             null
         } catch (e: Exception) {
-            val why = e.message ?: "The backup could not be made"
+            // A permission refused part way (the folder's grant taken back) is said as the lost folder; anything else by its own sentence.
+            val why = if (e is SecurityException) AutoBackupKeys.FOLDER_LOST else e.message?.takeIf { it.isNotBlank() } ?: "The backup could not be made"
             dao.put(Kv(ERROR, why))
             why
         }

@@ -70,6 +70,11 @@ class IosPlatform(private val host: IosHost) : Platform {
     private val pickers = IosPickers()
     private val notifications get() = host.notifications
 
+    init {
+        // The exercise animations were taken out of the app: any imported earlier are deleted.
+        scope.launch { Fs.delete(Fs.join(Fs.root, "animations")) }
+    }
+
     // ---- Clock and language
 
     override fun uptimeMillis(): Long = IosFormats.uptimeMillis()
@@ -114,9 +119,11 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Sounds and buzzes
 
-    override fun prepareFeedback() { scope.launch { IosFeedback.prepare() } }
+    override fun prepareFeedback(rest: RestTone, finish: clean.app.FinishTone) { scope.launch { IosFeedback.prepare() } }
     override fun bell(tone: RestTone) = IosFeedback.bell(tone)
     override fun chime(volume: Float) = IosFeedback.chime(volume)
+    override fun softTick() = IosFeedback.tick()
+    override fun finishSound(tone: clean.app.FinishTone, volume: Float) = IosFeedback.finish(tone, volume)
     override fun haptic(kind: clean.app.Haptic) = IosFeedback.haptic(kind)
     override fun pulse(millis: Long) = IosFeedback.pulse(millis)
 
@@ -130,14 +137,13 @@ class IosPlatform(private val host: IosHost) : Platform {
     }
 
     override fun cancelRestAlert() = notifications.cancelRest()
-    override fun postWorkoutNotice(name: String, startMillis: Long, text: String?, setDone: Boolean, rest: clean.app.platform.NoticeRest?) = notifications.postWorkout(name, text, setDone)
+    override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: clean.app.platform.NoticeRest?, afterRest: Boolean) = notifications.postWorkout(name, text)
     override fun cancelWorkoutNotice() = notifications.cancelWorkout()
 
     override fun syncWorkoutReminder(days: String?, time: String?) =
         notifications.syncReminder(parseRemindDays(days).map { it.isoDayNumber }.toSet(), parseClock(time) ?: REMIND_DEFAULT_TIME)
 
     override var onRestNotificationAction: ((Boolean) -> Unit)? = null
-    override var onSetDoneNotification: (() -> Unit)? = null
 
     @Composable
     override fun rememberNotificationPermissionRequest(onResult: (Boolean) -> Unit): () -> Unit {
@@ -218,6 +224,11 @@ class IosPlatform(private val host: IosHost) : Platform {
         IosHandles.stage(handle, "picked.zip") ?: throw IllegalStateException("That file could not be read")
     }
 
+    override var restoreCheck: Boolean
+        get() = platform.Foundation.NSUserDefaults.standardUserDefaults.boolForKey("restoreCheck")
+        set(value) = platform.Foundation.NSUserDefaults.standardUserDefaults.setBool(value, "restoreCheck")
+    override fun folderWritable(handle: String): Boolean = IosHandles.access(handle) { it.path?.let(Fs::isDirectory) } == true
+    override suspend fun healthStepsAllowed(): Boolean = false
     override fun discardStaged(path: String) { Fs.delete(path) }
     override suspend fun takeStaged(path: String): ByteArray = withContext(Dispatchers.Default) { (Fs.read(path) ?: ByteArray(0)).also { Fs.delete(path) } }
 
@@ -237,10 +248,8 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Backup
 
-    override fun animationsBytes(): Long = IosBackup.animationsBytes()
-
-    override suspend fun writeBackup(handle: String, withAnimations: Boolean) = withContext(Dispatchers.Default) {
-        val bytes = IosBackup.build(appVersionName.orEmpty(), withAnimations, clean.core.currentLocalDateTime())
+    override suspend fun writeBackup(handle: String) = withContext(Dispatchers.Default) {
+        val bytes = IosBackup.build(appVersionName.orEmpty(), clean.core.currentLocalDateTime())
         if (!IosHandles.write(handle, bytes)) throw IllegalStateException("The backup could not be written there")
     }
 
@@ -252,17 +261,6 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     /** There is no process to restart: the root builds a new model, which opens the database afresh (and Room migrates an older file). */
     override fun restartApp() = host.restartModel()
-
-    // ---- Animations
-
-    override fun animationCount(): Int = IosPictures.animationCount()
-    override fun clearAnimations() = IosPictures.clearAnimations()
-    override suspend fun importAnimations(handle: String, wanted: Set<String>): Int = withContext(Dispatchers.Default) { IosPictures.importAnimations(handle, wanted) }
-
-    @Composable
-    override fun rememberAnimationPicture(media: String): (@Composable (Modifier) -> Unit)? = IosPictures.rememberAnimationPicture(media)
-
-    override fun animationStill(media: String): ImageBitmap? = IosPictures.animationStill(media)
 
     // ---- Pictures
 

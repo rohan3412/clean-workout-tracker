@@ -49,10 +49,10 @@ val SETTINGS_PAGE_DEFS: List<SettingsPageDef> = listOf(
         listOf(SettingsChip("Weekly target", listOf("s-consistency")), SettingsChip("Estimated 1RM", listOf("s-onerm")), SettingsChip("Weekly sets", listOf("s-weeksets"))),
     ),
     SettingsPageDef(
-        PAGE_LOOK, CleanIcons.LookLine, listOf("ap-mode", "ap-theme", "ap-black", "ap-dock", "ap-text", "ap-cbsafe", "ap-sticky"),
+        PAGE_LOOK, CleanIcons.LookLine, listOf("ap-mode", "ap-theme", "ap-black", "ap-dock", "ap-text", "ap-cbsafe", "ap-sticky", "ap-figure"),
         listOf(
             SettingsChip("Theme", listOf("ap-mode", "ap-theme")), SettingsChip("Background", listOf("ap-black")), SettingsChip("Dock", listOf("ap-dock")),
-            SettingsChip("Text", listOf("ap-text")), SettingsChip("Colours", listOf("ap-cbsafe", "ap-sticky")),
+            SettingsChip("Text", listOf("ap-text")), SettingsChip("Colours", listOf("ap-cbsafe", "ap-sticky")), SettingsChip("Body", listOf("ap-figure")),
         ),
     ),
     SettingsPageDef(
@@ -72,12 +72,12 @@ val SETTINGS_PAGE_DEFS: List<SettingsPageDef> = listOf(
         listOf(SettingsChip("Import", listOf("s-import")), SettingsChip("Export", listOf("s-export")), SettingsChip("Health Connect", listOf("s-health"))),
     ),
     SettingsPageDef(
-        PAGE_LIBRARY, CleanIcons.BooksLine, listOf("s-templates", "s-renamed", "s-tidy", "s-animations"),
-        listOf(SettingsChip("Templates", listOf("s-templates", "s-renamed")), SettingsChip("Tidy up", listOf("s-tidy")), SettingsChip("Animations", listOf("s-animations"))),
+        PAGE_LIBRARY, CleanIcons.BooksLine, listOf("s-templates", "s-renamed", "s-tidy"),
+        listOf(SettingsChip("Templates", listOf("s-templates", "s-renamed")), SettingsChip("Tidy up", listOf("s-tidy"))),
     ),
     SettingsPageDef(
-        PAGE_ABOUT, CleanIcons.Info, listOf("s-changes", "s-source", "s-credits", "s-tips"),
-        listOf(SettingsChip("What's new", listOf("s-changes")), SettingsChip("Source", listOf("s-source")), SettingsChip("Licences", listOf("s-credits")), SettingsChip("Tips", listOf("s-tips"))),
+        PAGE_ABOUT, CleanIcons.Info, listOf("s-changes", "s-source", "s-credits", "s-tips", "s-speed"),
+        listOf(SettingsChip("What's new", listOf("s-changes")), SettingsChip("Source", listOf("s-source")), SettingsChip("Licences", listOf("s-credits")), SettingsChip("Tips", listOf("s-tips")), SettingsChip("Speed", listOf("s-speed"))),
     ),
 )
 
@@ -99,7 +99,7 @@ const val CHIPS_FROM = 3
  * [rememberSettingsNow], which reads the stored options, so whatever shows it is drawn again when a setting changes.
  */
 class SettingsNow(
-    private val o: Map<String, String>, private val model: AppModel, private val folder: String?, private val animations: Int, private val hasHealth: Boolean,
+    private val o: Map<String, String>, private val model: AppModel, private val folder: String?, private val hasHealth: Boolean,
     private val renamed: Int, private val now: kotlinx.datetime.LocalDateTime, private val look: clean.app.ui.theme.Look, private val goal: Int,
     private val templates: Int, private val version: String?,
 ) {
@@ -131,7 +131,7 @@ class SettingsNow(
         PAGE_PRIVACY -> "$blurred · $locked"
         PAGE_BACKUP -> joined(last, folder, schedule).ifEmpty { "Not set up" }
         PAGE_TRANSFER -> joined(healthText, o["health.last"]?.takeIf { hasHealth && on("health", false) && it.isNotEmpty() }?.let { "last sync $it" }).ifEmpty { "Import and export workouts" }
-        PAGE_LIBRARY -> joined(plural(templates, "template"), if (renamed > 0) "$renamed renamed" else null, if (animations > 0) "$animations animations" else null)
+        PAGE_LIBRARY -> joined(plural(templates, "template"), if (renamed > 0) "$renamed renamed" else null)
         PAGE_ABOUT -> joined(version?.let { "Clean $it" } ?: "Clean", "what's new, source, tips")
         else -> ""
     }
@@ -148,6 +148,7 @@ class SettingsNow(
         "ap-mode" -> mode
         "ap-theme" -> look.themeName
         "ap-black" -> background
+        "ap-figure" -> o["figure:${model.activeId.value}"] ?: "male"
         "ap-dock" -> if (on("dock.left", false)) "plus on the left" else "plus on the right"
         "ap-text" -> o["textSize"] ?: "Medium"
         "ap-cbsafe" -> if (on("theme.cbsafe", false)) "on" else "off"
@@ -160,7 +161,6 @@ class SettingsNow(
         "s-health" -> healthText?.removePrefix("Health Connect ")
         "s-templates" -> plural(templates, "template")
         "s-renamed" -> if (renamed > 0) "$renamed" else null
-        "s-animations" -> if (animations == 0) "none" else "$animations"
         "s-changes" -> version
         else -> null
     }
@@ -177,7 +177,7 @@ class SettingsNow(
         "s-rest-sound" -> listOf("Rest sound · $tone", "Finish chime · ${word("finish.chime", false)}")
         "s-autofill" -> listOf("Warm-up sets · $warm", "Working sets · $working", "Drop sets · $drops")
         "s-during" -> listOf(
-            "Suggest what to try · ${word("workout.hint", true)}", "Celebrate on finishing · ${word("reward.celebrate", true)}", "Summary · ${word("workout.summary", true)}",
+            "Suggest what to try · ${word("workout.hint", true)}", "Show PRs during a workout · ${word("workout.prs", true)}", "Celebrate on finishing · ${word("reward.celebrate", true)}", "Summary · ${word("workout.summary", true)}",
             "RPE on the number pad · ${word("workout.rpe", true)}", "Show the next set · ${word("workout.highlight", true)}", "Shrink finished exercises · ${word("workout.compact", true)}",
             "Workout on the lock screen · ${word("workout.notif", true)}",
         )
@@ -219,7 +219,7 @@ fun rememberSettingsNow(model: AppModel): SettingsNow {
     val folder = remember(folderPath) { if (folderPath.isEmpty()) null else runCatching { platform.folderName(folderPath) }.getOrNull() ?: "chosen folder" }
     val goal = targetFor(goals, weekStart(LocalDate.now()))
     return remember(options, oneRm, theme, background, performance, look, range, goals, templates, now, renamed, folder) {
-        SettingsNow(options, model, folder, platform.animationCount(), platform.hasHealth, renamed, now, look, goal, templates.size, platform.appVersionName)
+        SettingsNow(options, model, folder, platform.hasHealth, renamed, now, look, goal, templates.size, platform.appVersionName)
     }
 }
 

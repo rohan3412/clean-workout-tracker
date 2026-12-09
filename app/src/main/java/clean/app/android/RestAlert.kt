@@ -34,8 +34,16 @@ import kotlinx.coroutines.runBlocking
  * down meanwhile. All of it is on the phone; nothing here goes online.
  */
 object RestAlert {
-    private const val COUNTDOWN = "clean.app.REST_COUNTDOWN"
-    private const val END = "clean.app.REST_END"
+    internal const val COUNTDOWN = "clean.app.REST_COUNTDOWN"
+    internal const val END = "clean.app.REST_END"
+    /** Fifteen seconds before the end: the notification is posted again with the timer in amber (the one at the end less five seconds, [COUNTDOWN], posts it in red). */
+    internal const val AMBER = "clean.app.REST_AMBER"
+    /** The warning buzz before the end is gone (2026-12-08); an alarm set for it by an older version is only ever taken back, by this name. */
+    private const val OLD_WARN = "clean.app.REST_WARN"
+    private const val AMBER_COLOUR = 0xFFFFB300.toInt()
+    private const val RED_COLOUR = 0xFFE53935.toInt()
+    /** The timer once the rest is over and it counts the time since. */
+    internal const val GREY = 0xFF9AA0A6.toInt()
     internal const val ADD = "clean.app.REST_ADD"
     internal const val SKIP = "clean.app.REST_SKIP"
     /** Seconds the notification's "+15 s" adds. */
@@ -49,8 +57,41 @@ object RestAlert {
     private fun bellChannel(tone: RestTone) = "rest_over_${tone.key}"
     private const val QUIET_CHANNEL = "rest_running"
 
-    private fun alarmFor(context: Context, action: String, end: Long, flags: Int): PendingIntent? =
-        PendingIntent.getBroadcast(context, action.hashCode(), Intent(context, RestAlertReceiver::class.java).setAction(action).putExtra("end", end), flags or PendingIntent.FLAG_IMMUTABLE)
+    /** The rest's timer colour: the look's accent, amber in the last 15 s, red in the last 5 s. */
+    internal fun restColour(end: Long, now: Long, accent: Int): Int = when {
+        end - now <= 5000 -> RED_COLOUR
+        end - now <= 15000 -> AMBER_COLOUR
+        else -> accent
+    }
+
+    /**
+     * The status bar's icon for the rest's moment, as [restColour] has its colour (2026-12-09: the chip in the status bar takes no colour, only the
+     * icon, so the icon itself changes): a stopwatch, an hourglass in the last 15 s, a bell in the last 5 s.
+     */
+    internal fun restIcon(end: Long, now: Long): Int = when {
+        end - now <= 5000 -> R.drawable.ic_stat_rest_now
+        end - now <= 15000 -> R.drawable.ic_stat_rest_soon
+        else -> R.drawable.ic_stat_rest
+    }
+
+    /** The look's accent as the app stored it (kv `widget.colors`, as the widgets read it), or its default. */
+    internal suspend fun accentOf(dao: CleanDao): Int = TodayColours.of(dao.get("widget.colors")).accent
+
+    private fun accentNow(context: Context): Int =
+        runCatching { runBlocking { accentOf(CleanDb.open(context).dao()) } }.getOrElse { TodayColours.of(null).accent }
+
+    /** The colour of the rest's timer right now. */
+    internal fun colourNow(context: Context, end: Long): Int = restColour(end, System.currentTimeMillis(), accentNow(context))
+
+    /** An alarm; it carries what the notification posted again at that moment needs, for when the app is gone. */
+    private fun alarmFor(
+        context: Context, action: String, end: Long, flags: Int, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false,
+    ): PendingIntent? =
+        PendingIntent.getBroadcast(
+            context, action.hashCode(),
+            Intent(context, RestAlertReceiver::class.java).setAction(action).putExtra("end", end).putExtra("key", key).putExtra("total", total).putExtra("next", next).putExtra("notice", inWorkoutNotice),
+            flags or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     private fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -93,8 +134,12 @@ object RestAlert {
      */
     fun schedule(context: Context, end: Long, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        set(alarms, maxOf(System.currentTimeMillis(), end - 5000), alarmFor(context, COUNTDOWN, end, PendingIntent.FLAG_UPDATE_CURRENT))
+        val now = System.currentTimeMillis()
+        set(alarms, maxOf(now, end - 5000), alarmFor(context, COUNTDOWN, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice))
         set(alarms, end, alarmFor(context, END, end, PendingIntent.FLAG_UPDATE_CURRENT))
+        // The timer turns amber 15 s before the end, if that is still to come.
+        if (end - 15_000 > now) set(alarms, end - 15_000, alarmFor(context, AMBER, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice))
+        else alarmFor(context, AMBER, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
         // With the workout notification on, it carries the countdown and the buttons itself (WorkoutNotice), so there is only one notification.
         if (inWorkoutNotice) context.getSystemService(NotificationManager::class.java).cancel(RUNNING_ID) else post(context, end, key, total, next)
     }
@@ -104,11 +149,15 @@ object RestAlert {
      * layout is the larger form (countdown, how far the rest has gone, the next set), the one form since 1.1.0; the collapsed view is one line.
      * The bar is set when this is posted and when the rest changes, never every second.
      */
-    private fun post(context: Context, end: Long, key: String?, total: Int, next: String?) {
+    internal fun post(context: Context, end: Long, key: String?, total: Int, next: String?) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         channels(context)
         val left = (end - System.currentTimeMillis()).coerceAtLeast(0)
+        if (Build.VERSION.SDK_INT >= 36) {
+            manager.notify(RUNNING_ID, liveUpdate(context, QUIET_CHANNEL, "Rest", next, end, total, key, next).build())
+            return
+        }
         // The collapsed view is the one-line form, since the shade shows a silent notification collapsed and the larger
         // layout does not fit there; the system's own arrow opens the larger one.
         val small = RemoteViews(context.packageName, R.layout.notif_rest_compact)
@@ -124,16 +173,36 @@ object RestAlert {
         }
         manager.notify(
             RUNNING_ID,
-            builder(context, QUIET_CHANNEL).setContentTitle("Rest").setContentText(next).setCustomContentView(small).setCustomBigContentView(large).setStyle(Notification.DecoratedCustomViewStyle())
-                .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
+            builder(context, QUIET_CHANNEL).setSmallIcon(restIcon(end, System.currentTimeMillis())).setContentTitle("Rest").setContentText(next).setCustomContentView(small).setCustomBigContentView(large).setStyle(Notification.DecoratedCustomViewStyle())
+                .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setColor(colourNow(context, end))
                 .addAction(button(context, "+$MORE s", ADD, end, key, total, next)).addAction(button(context, "Skip", SKIP, end, key, total, next)).build(),
         )
+    }
+
+    /**
+     * Round 55 (the user's ask: a rest timer "similar to how BeReal uses it and Zomato uses it"): on Android 16 and later the countdown is a Live
+     * Update, the kind of notification Android promotes to a chip in the status bar counting down, kept at the top of the lock screen and the shade.
+     * Android only promotes a notification in its own standard look, so this one has no layout of its own: the title, the next set and a
+     * countdown to [end], which the status-bar chip shows, with "+15 s" and "Skip". No progress bar: Android does not move one by itself,
+     * and redrawing it every second would wake the phone for nothing. It needs the
+     * POST_PROMOTED_NOTIFICATIONS permission (in the manifest, granted on install; the user can turn Live Updates off for the app in Settings,
+     * and then it is an ordinary notification). As before, only while the app is behind or the screen is off.
+     */
+    internal fun liveUpdate(context: Context, channel: String, title: String, text: String?, end: Long, total: Int, key: String?, next: String?): Notification.Builder {
+        val builder = builder(context, channel).setContentTitle(title).setContentText(text)
+            .setWhen(end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(button(context, "+$MORE s", ADD, end, key, total, next)).addAction(button(context, "Skip", SKIP, end, key, total, next))
+        // Never colorized (Android will not promote a colorized notification): the colour only tints the icon and the time, and may or may not reach the status-bar chip.
+        builder.setColor(colourNow(context, end)).setSmallIcon(restIcon(end, System.currentTimeMillis()))
+        if (Build.VERSION.SDK_INT >= 36) builder.setRequestPromotedOngoing(true)
+        return builder
     }
 
     /** Takes back the alarms and both notifications: the app is in front again, or the rest is over or skipped. */
     fun cancel(context: Context) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        for (action in listOf(COUNTDOWN, END)) alarmFor(context, action, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
+        for (action in listOf(COUNTDOWN, END, AMBER, OLD_WARN)) alarmFor(context, action, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel(RUNNING_ID)
         manager.cancel(OVER_ID)
@@ -194,29 +263,36 @@ class RestAlertReceiver : BroadcastReceiver() {
     internal suspend fun handle(context: Context, intent: Intent) {
         val dao = CleanDb.open(context).dao()
         when (intent.action) {
-            "clean.app.REST_COUNTDOWN" -> if (restEndOf(dao).vibrate) RestAlert.countdown(context, intent.getLongExtra("end", 0))
+            RestAlert.COUNTDOWN -> {
+                if (restEndOf(dao).vibrate) RestAlert.countdown(context, intent.getLongExtra("end", 0))
+                repost(context, dao, intent)
+            }
+            RestAlert.AMBER -> repost(context, dao, intent)
             RestAlert.ADD, RestAlert.SKIP -> {
                 // The app is gone: the alarms and the stored rest are changed here.
                 val add = intent.action == RestAlert.ADD
                 val key = intent.getStringExtra("key")
                 val end = intent.getLongExtra("end", 0) + RestAlert.MORE * 1000L
                 val notice = noticeOf(dao)
+                // Skipped: the rest is over now, and the clock counts from here.
+                if (!add) putRestOver(dao, System.currentTimeMillis())
                 RestAlert.cancel(context)
                 if (add && end > System.currentTimeMillis()) {
                     val shown = intent.getIntExtra("total", 0) + RestAlert.MORE
                     val next = intent.getStringExtra("next")
                     RestAlert.schedule(context, end, key, shown, next, inWorkoutNotice = notice != null)
-                    if (notice != null) WorkoutNotice.post(context, notice.name, notice.startMillis, null, setDone = false, rest = NoticeRest(end, key, shown, next))
-                } else if (notice != null) postPlain(context, notice)
+                    if (notice != null) WorkoutNotice.post(context, notice.name, notice.startMillis, null, rest = NoticeRest(end, key, shown, next))
+                } else if (notice != null) postPlain(context, dao, notice)
                 if (key != null) {
                     val total = dao.get(key)?.substringAfter('|', "")?.toIntOrNull() ?: 0
                     if (add) dao.put(clean.app.data.Kv(key, "$end|${total + RestAlert.MORE}")) else dao.remove(key)
                 }
             }
-            "clean.app.REST_END" -> {
+            RestAlert.END -> {
+                putRestOver(dao, intent.getLongExtra("end", System.currentTimeMillis()))
                 RestAlert.over(context, if (restEndOf(dao).sound) RestTone.of(dao.get("rest.tone")) else null)
                 // The workout notification goes back to its plain form.
-                noticeOf(dao)?.let { postPlain(context, it) }
+                noticeOf(dao)?.let { postPlain(context, dao, it) }
             }
         }
     }
@@ -229,9 +305,26 @@ class RestAlertReceiver : BroadcastReceiver() {
         return draft.takeIf { it.pastDate == null && it.editOf == null }
     }
 
-    private fun postPlain(context: Context, d: Draft) {
-        val next = nextSetOf(d)
-        WorkoutNotice.post(context, d.name, d.startMillis, workoutNotifText(next?.words(), null), setDone = next != null)
+    /** Where the last rest ended is kept for the workout notification's clock (kv `draft:restover:<profile>`, as AppModel keeps it). */
+    private suspend fun putRestOver(dao: CleanDao, at: Long) {
+        val profile = dao.get("active")?.toLongOrNull() ?: return
+        dao.put(clean.app.data.Kv("draft:restover:$profile", at.toString()))
+    }
+
+    private suspend fun postPlain(context: Context, dao: CleanDao, d: Draft) {
+        val over = dao.get("active")?.toLongOrNull()?.let { dao.get("draft:restover:$it")?.toLongOrNull() } ?: 0L
+        WorkoutNotice.post(context, d.name, maxOf(over, d.startMillis), workoutNotifText(nextSetOf(d)?.words(), null), afterRest = over > d.startMillis)
+    }
+
+    /** The rest's notification again, in the colour of the moment (amber, red); the same content and buttons, and no sound. */
+    private suspend fun repost(context: Context, dao: CleanDao, intent: Intent) {
+        val end = intent.getLongExtra("end", 0)
+        if (end <= System.currentTimeMillis()) return
+        val key = intent.getStringExtra("key")
+        val total = intent.getIntExtra("total", 0)
+        val next = intent.getStringExtra("next")
+        if (!intent.getBooleanExtra("notice", false)) { RestAlert.post(context, end, key, total, next); return }
+        noticeOf(dao)?.let { WorkoutNotice.post(context, it.name, it.startMillis, null, rest = NoticeRest(end, key, total, next)) }
     }
 
     /** How a rest ends, read from the database (the app may not be running). */

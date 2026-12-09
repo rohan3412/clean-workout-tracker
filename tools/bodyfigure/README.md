@@ -14,6 +14,12 @@ MuscleMap has one "upper back"; which of its paths are Clean's lats is `LATS` in
 (indexes 0 and 3, the two large lower outlines; override with the `LATS` environment variable).
 `BodyPaths.kt` is generated: change the script, not the file.
 
+The female figure comes from the same sources with `GENDER=female` (its own box, margins and `LATS`/`HIP_BANDS` defaults are set in the script); it writes `BodyPathsFemale.kt`:
+
+```
+GENDER=female python tools/bodyfigure/bodygen.py tools/bodyfigure/musclemap write shared/src/commonMain/kotlin/clean/app/BodyPathsFemale.kt
+```
+
 Sides. MuscleMap lists a part's paths under `common:`, `left:` and `right:`; `BodyPart.side` is the
 person's own side of each (null across the midline: the neck's centre outline, head and hair). The
 `left:` lists are on the viewer's left in both views (the script checks every path against the
