@@ -97,10 +97,6 @@ fun sidePairs(isSet: List<Boolean>): List<Pair<Int, Int?>> =
 fun pairHolding(isSet: List<Boolean>, index: Int): Pair<Int, Int?>? =
     sidePairs(isSet).firstOrNull { it.first == index || it.second == index }
 
-/** The item indices that go when the pair holding [index] is removed. */
-fun pairIndices(isSet: List<Boolean>, index: Int): List<Int> =
-    pairHolding(isSet, index)?.let { listOfNotNull(it.first, it.second) }.orEmpty()
-
 /** How many sets a card with [setCount] sets is short of whole pairs: 1 when the last pair has no right half, else 0. */
 fun setsToCompletePairs(setCount: Int): Int = setCount % 2
 
@@ -112,13 +108,6 @@ fun setsToAddPair(setCount: Int): Int = if (setCount % 2 == 1) 1 else 2
  * partner, or one whose partner is already done, gets the ordinary rest for its kind of set.
  */
 fun startsSidesRest(hasPartner: Boolean, partnerDone: Boolean): Boolean = hasPartner && !partnerDone
-
-/**
- * The kinds of the planned sets of a left and right exercise, one per pair (a template keeps `n`, not `2n`).
- * With [done] given, only the pairs with a set done count, as the template of a workout that was done.
- */
-fun pairTypes(types: List<SetType>, done: List<Boolean>? = null): List<SetType> =
-    types.indices.chunked(2).filter { c -> done == null || c.any { done.getOrElse(it) { false } } }.map { types[it.first()] }
 
 /**
  * One workout's [rows] with the [nth] block of [exercise] (counted as [buildWorkouts] cuts blocks) marked as left and

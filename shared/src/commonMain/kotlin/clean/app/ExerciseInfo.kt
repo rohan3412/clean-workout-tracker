@@ -9,8 +9,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** How to do an exercise: the steps in order, and the id of its animation in the dataset the text comes from. */
-class ExerciseInfo(val steps: List<String>, val media: String)
+/** How to do an exercise: the steps in order. */
+class ExerciseInfo(val steps: List<String>)
 
 /**
  * The how-to texts of the built-in exercises, from `assets/exercise_info.json` (made by
@@ -30,19 +30,13 @@ object ExerciseInfos {
         return map[name] ?: canonicalName(name)?.let { map[it] }
     }
 
-    /** The animation ids of every exercise that has steps. */
-    suspend fun media(platform: Platform): Set<String> {
-        val map = all ?: lock.withLock { all ?: load(platform).also { all = it } }
-        return map.values.mapTo(HashSet()) { it.media }
-    }
-
     private suspend fun load(platform: Platform): Map<String, ExerciseInfo> = withContext(ioDispatcher) {
         val root = JSONObject(platform.readBundledText("exercise_info.json") ?: "{}")
         val map = HashMap<String, ExerciseInfo>(root.length() * 2)
         for (key in root.keys()) {
             val entry = root.getJSONObject(key)
             val steps = entry.getJSONArray("s")
-            map[key] = ExerciseInfo(List(steps.length()) { steps.getString(it) }, entry.getString("m"))
+            map[key] = ExerciseInfo(List(steps.length()) { steps.getString(it) })
         }
         map
     }

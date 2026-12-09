@@ -242,10 +242,10 @@ private fun ThinBar(fraction: Double, modifier: Modifier = Modifier) {
 
 /** A small tile with a number and a grey word under it, opening [onClick]. */
 @Composable
-private fun Chip(number: String, word: String, onClick: () -> Unit) {
+private fun Chip(number: String, word: String, onPress: (() -> Unit)? = null, onClick: () -> Unit) {
     val shape = MaterialTheme.shapes.medium
     Column(
-        Modifier.clip(shape).tile(shape, frosted = true).clickable(onClick = onClick).padding(horizontal = Space.m + 2.dp, vertical = Space.m)
+        Modifier.clip(shape).tile(shape, frosted = true).then(if (onPress != null) Modifier.onPressStart(onPress) else Modifier).clickable(onClick = onClick).padding(horizontal = Space.m + 2.dp, vertical = Space.m)
             .semantics(mergeDescendants = true) { contentDescription = "$number $word" },
         verticalArrangement = Arrangement.spacedBy(Space.xxs),
     ) {
@@ -262,7 +262,7 @@ private fun StatChips(model: AppModel) {
     // settings and bodyweights are keys only so the volume is worked out again when they change.
     val settings by model.settings.collectAsState()
     val bodyweights by model.bodyweights.collectAsState()
-    val volume = remember(workouts, settings, bodyweights) { workouts.sumOf { volumeOf(it, model::loadOf) } }
+    val volume = remember(workouts, settings, bodyweights) { workouts.sumOf { model.keptVolume(it) } }
     val best = consistency?.streak?.best ?: 0
     if (workouts.isEmpty()) {
         Box(Modifier.padding(horizontal = Space.l)) { AddLine("Start a workout") { model.openWorkoutSheet() } }
@@ -382,7 +382,7 @@ private fun strengthLifts(model: AppModel, bodyKg: Double?): List<StrengthLift> 
             // Round 19: what a hold shows: the set behind that estimate, its day and the change since the session before.
             val unit = model.unitOf(name)
             val session = sessions[at]
-            val best = session.sets.filter { it.type != clean.core.SetType.WARMUP && it.type != clean.core.SetType.DROP }.mapNotNull { s ->
+            val best = session.sets.filter { it.type != clean.core.SetType.WARMUP }.mapNotNull { s ->
                 val load = s.weight?.let { clean.core.realLoad(loadType, it, bodyweights.at(session.date)) } ?: return@mapNotNull null
                 val estimate = s.reps?.let { clean.core.estimate1Rm(load, it, rule, s.rpe) } ?: return@mapNotNull null
                 s to estimate
@@ -444,7 +444,7 @@ private fun StrengthSection(model: AppModel) {
                     PeekLine(lift.peek[2])
                 }, Modifier.fillMaxWidth()) {
                 Column(
-                    Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(lift.name, tab = 2)) }.padding(vertical = Space.s),
+                    Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(lift.name, tab = 2)) }.clickable { model.open(Screen.ExerciseDetail(lift.name, tab = 2)) }.padding(vertical = Space.s),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -458,7 +458,7 @@ private fun StrengthSection(model: AppModel) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = Space.xs), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Chip(shortNumber(monthPrs), if (monthPrs == 1.0) "PR this month" else "PRs this month") { model.open(Screen.PersonalBests) }
+            Chip(shortNumber(monthPrs), if (monthPrs == 1.0) "PR this month" else "PRs this month", onPress = { model.warm(Screen.PersonalBests) }) { model.open(Screen.PersonalBests) }
             if (split != null) {
                 val order = SplitGroup.entries.sortedByDescending { split.of(it) }
                 val lead = order.first()
@@ -479,7 +479,7 @@ private fun GoalsSection(model: AppModel) {
     val bodyweights by model.bodyweights.collectAsState()
     val best = consistency?.streak?.best ?: 0
     val next = remember(workouts, prs, settings, bodyweights, best) {
-        nextMilestone(milestones(workouts.map { it.day }, workouts.map { volumeOf(it, model::loadOf) }, workouts.map { recordCount(it, prs[it.date].orEmpty()) }, best))
+        nextMilestone(milestones(workouts.map { it.day }, workouts.map { model.keptVolume(it) }, workouts.map { recordCount(it, prs[it.date].orEmpty()) }, best))
     }
     val earned = remember(consistency) { consistency?.awards.orEmpty().filter { it.earned != null }.sortedByDescending { it.earned } }
     var choosing by remember { mutableStateOf(false) }

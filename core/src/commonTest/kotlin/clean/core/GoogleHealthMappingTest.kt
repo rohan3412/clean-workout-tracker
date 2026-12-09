@@ -16,8 +16,9 @@ class GoogleHealthMappingTest {
         assertEquals(emptyList(), LIBRARY.groupBy { it.name }.filter { it.value.size > 1 }.keys.toList())
         // The lookup by letter case and hyphens (BY_NORM in Library.kt) must not have two exercises for one spelling.
         assertEquals(emptyList(), LIBRARY.groupBy { it.name.lowercase().replace('-', ' ').replace(Regex("""\s+"""), " ").trim() }.filter { it.value.size > 1 }.keys.toList())
-        assertEquals(emptyList(), NAMES_BEFORE.filter { libraryExercise(it) == null })
-        assertEquals(emptyList(), NAMES_BEFORE.filter { canonicalName(it) != null })
+        // Round 57: a name moved to `Exercise (Equipment) (Variation)` leads to its new name.
+        assertEquals(emptyList(), NAMES_BEFORE.filter { libraryExercise(LEGACY_NAMES[it] ?: it) == null })
+        assertEquals(emptyList(), NAMES_BEFORE.filter { canonicalName(it) != LEGACY_NAMES[it] })
         assertTrue(LIBRARY.size >= NAMES_BEFORE.size + 500, "only ${LIBRARY.size - NAMES_BEFORE.size} exercises were added")
     }
 
@@ -26,7 +27,7 @@ class GoogleHealthMappingTest {
             val other = line.substringBefore(" => ")
             val was = line.substringAfter(" => ")
             val now = canonicalName(other)
-            if (now == was) null else "$other: was $was, now $now"
+            if (now == (LEGACY_NAMES[was] ?: was)) null else "$other: was $was, now $now"
         }
         assertEquals(emptyList(), changed)
     }
@@ -42,13 +43,13 @@ class GoogleHealthMappingTest {
             "Safety bar squat" to "Squat (Safety Bar)",
             "Back squat with safety bar" to "Squat (Safety Bar)",
             "TRX pull-up" to "Pull Up (Suspension)",
-            "Barbell Spoto bench press" to "Bench Press - Spoto (Barbell)",
+            "Barbell Spoto bench press" to "Bench Press (Barbell) (Spoto)",
             "Banded woodchops" to "Wood Chop (Band)",
             "Leg abductor" to "Hip Abductor (Machine)",
             "Ab wheel rollout" to "Ab Wheel",
             "Treadmill run" to "Running (Treadmill)",
             "Dumbbell front squat" to "Front Squat (Dumbbell)",
-            "Wide-grip cable lat pulldown with bench" to "Lat Pulldown - Wide Grip (Cable)",
+            "Wide-grip cable lat pulldown with bench" to "Lat Pulldown (Cable) (Wide Grip)",
         )
         assertEquals(emptyList(), pairs.filter { (google, library) -> (if (libraryExercise(google) != null) google else canonicalName(google)) != library })
     }
@@ -72,7 +73,7 @@ class GoogleHealthMappingTest {
         assertEquals("Squat", libraryOverall("Squat (Safety Bar)"))
         assertEquals("Front Squat", libraryOverall("Front Squat (Dumbbell)"))
         assertEquals("Deadlift", libraryOverall("Sumo Deadlift (Dumbbell)"))
-        assertEquals("Dip", libraryOverall("Chest Dip - Forward Leaning"))
+        assertEquals("Dip", libraryOverall("Chest Dip (Forward Leaning)"))
     }
 
     @Test fun libraryResultsFindExercisesByGoogleSpellings() {

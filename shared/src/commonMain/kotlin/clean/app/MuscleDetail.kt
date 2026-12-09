@@ -1,5 +1,6 @@
 package clean.app
 
+import clean.core.muscleSets
 import clean.core.time.*
 import clean.app.ui.theme.LocalLook
 import clean.core.fatigueWord
@@ -122,24 +123,32 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
     LaunchedEffect(Unit) { model.refreshMuscles() }
     val days = model.muscleDays
     val musclesOf = remember(settings) { { name: String -> model.musclesOf(name) } }
-    val now = remember(workouts) { LocalDateTime.now() }
-    val from = if (days == 0L) null else now.minusDays(days)
-    val all by model.muscleSetCounts.collectAsState()
+    // Round 50: where the sets come from, by side and by week, worked out off the main thread from the touch that opened the page and kept
+    // for the next visit (`PageWork.kt`); null only for the frame or two while the touch's work finishes, when the page shows its bar alone.
+    var page by remember(muscle, days) { mutableStateOf(model.muscleNow(muscle, days, workouts, settings)) }
+    LaunchedEffect(muscle, days, workouts, settings) { page = model.muscleLater(muscle, days, workouts, settings) }
+    val pick = rememberGymPick(model, workouts)
+    val atGym = remember(muscle, days, pick.gym, pick.workouts, settings) { pick.gym?.let { model.makeMuscle(muscle, days, pick.workouts) } }
+    val here = atGym ?: page ?: run {
+        Scaffold(containerColor = pageContainer(), topBar = { BackBar(muscle.label, model::back) }) { }
+        return
+    }
+    val now = here.now
+    val everyGym by model.muscleSetCounts.collectAsState()
+    // With a gym chosen the sets are counted from its workouts alone; fatigue and strength stay the whole body's.
+    val all = remember(everyGym, pick.gym, pick.workouts, days, settings) { if (pick.gym == null) everyGym else muscleSets(pick.workouts, if (days == 0L) null else LocalDateTime.now().minusDays(days), musclesOf) }
     val palette = LocalLook.current.scale
-    val headData by model.headFigures.collectAsState()
+    val headsEveryGym by model.headFigures.collectAsState()
+    val headData = remember(headsEveryGym, pick.gym, pick.workouts, days, settings) { if (pick.gym == null) headsEveryGym else model.headFiguresOf(pick.workouts, days) }
     // The heads of this group with sets in the time frame, shaded against the largest like the Body tab's.
     val headsHere = Head.entries.filter { it.group == muscle }.mapNotNull { head -> headData.sets[head]?.takeIf { it > 0 }?.let { head to it } }
     val top = headsHere.maxOfOrNull { it.second } ?: 1.0
     val otherWork = headData.other[muscle] ?: 0.0
-    val parts = remember(workouts, settings, days, muscle) { muscleBreakdown(workouts, from, musclesOf, muscle) }
+    val parts = here.parts
     val total = all[muscle] ?: 0.0
     // What each side was worked, only where some of the work was left and right (otherwise the sides are the same).
-    val sideCredit = remember(workouts, settings, days, muscle, parts) {
-        if (parts.exercises.none { it.hasSides() }) null else muscleSetsBySide(workouts, from, musclesOf)[muscle]
-    }
-    val sideWeeks = remember(workouts, settings, days, muscle, sideCredit) {
-        if (sideCredit == null) emptyMap() else muscleSideWeeks(workouts, from, musclesOf, muscle)
-    }
+    val sideCredit = here.sideCredit
+    val sideWeeks = here.sideWeeks
     val last = figures?.lastTrained?.get(muscle)
     val tired = figures?.fatigue?.get(muscle) ?: 0.0
     val strength = figures?.strength?.get(muscle) ?: 0.0
@@ -165,18 +174,9 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
     }
     // The length of the period in weeks; for "All", from the first workout logged.
     val span = if (days != 0L) days / 7.0 else
-        workouts.firstOrNull()?.let { parseDate(it.date) }?.let { Duration.between(it, now).toDays() / 7.0 }?.coerceAtLeast(1.0) ?: 1.0
+        pick.workouts.firstOrNull()?.let { parseDate(it.date) }?.let { Duration.between(it, now).toDays() / 7.0 }?.coerceAtLeast(1.0) ?: 1.0
     // One point per week, Monday to Sunday, weeks without the muscle included as zero.
-    val weekly: List<Pair<LocalDate, Double>> = remember(parts) {
-        val byWeek = HashMap<LocalDate, Double>()
-        for (w in parts.workouts) {
-            val monday = parseDate(w.date)?.toLocalDate()?.let(::weekStart) ?: continue
-            byWeek[monday] = (byWeek[monday] ?: 0.0) + w.counted
-        }
-        val first = byWeek.keys.minOrNull() ?: return@remember emptyList()
-        val weeks = ChronoUnit.WEEKS.between(first, weekStart(now.toLocalDate()))
-        (0..weeks).map { first.plusWeeks(it) }.map { it to (byWeek[it] ?: 0.0) }
-    }
+    val weekly: List<Pair<LocalDate, Double>> = here.weekly
 
     // The weekly target of this muscle (null when switched off for it), and the dialog that changes it.
     val range = model.setRanges.collectAsState().value[muscle]
@@ -223,6 +223,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
     Scaffold(containerColor = pageContainer(), topBar = { BackBar(muscle.label, model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item {
+                GymFilter(pick.gyms, pick.gym, pick.select)
                 Section("") {
                     RangeChoice(listOf(7L, 30L, 90L, 0L), days, { if (it == 0L) "All" else if (it == 7L) "Week" else "${it}d" }) { model.muscleDays = it }
                     // Only this muscle is lit, with its heads over it; tapping another one on the figure goes to it.
@@ -299,7 +300,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
             if (sideCredit != null) item { SidesSection(model, sideCredit, sideWeeks, parts.exercises, now, "muscle") }
             if (headsHere.isNotEmpty()) item {
                 Section("Heads") {
-                    for ((head, v) in headsHere) LabelValue(head.label, setsText(sets(v))) { model.open(Screen.HeadDetail(head)) }
+                    for ((head, v) in headsHere) LabelValue(head.label, setsText(sets(v)), onPress = { model.warm(Screen.HeadDetail(head)) }) { model.open(Screen.HeadDetail(head)) }
                     if (otherWork > 0) LabelValue("Other work", setsText(sets(otherWork)))
                 }
             }
@@ -347,7 +348,7 @@ private fun ColumnScope.ExerciseParts(model: AppModel, exercises: List<MuscleExe
             else -> "$counted · main"
         }
         Row(
-            Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(e.name)) }.padding(vertical = Space.xs),
+            Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(e.name)) }.clickable { model.open(Screen.ExerciseDetail(e.name)) }.padding(vertical = Space.xs),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -364,19 +365,24 @@ private fun ColumnScope.ExerciseParts(model: AppModel, exercises: List<MuscleExe
 fun HeadDetailScreen(model: AppModel, head: Head) {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
-    val headData by model.headFigures.collectAsState()
-    val all by model.muscleSetCounts.collectAsState()
+    val headsEveryGym by model.headFigures.collectAsState()
+    val everyGym by model.muscleSetCounts.collectAsState()
     val days = model.muscleDays
-    val from = if (days == 0L) null else LocalDateTime.now().minusDays(days)
-    val musclesOf = remember(settings) { { name: String -> model.musclesOf(name) } }
-    val exercises = remember(workouts, settings, days, head) { headBreakdown(workouts, from, musclesOf, head) }
+    val pick = rememberGymPick(model, workouts)
+    val headData = remember(headsEveryGym, pick.gym, pick.workouts, days, settings) { if (pick.gym == null) headsEveryGym else model.headFiguresOf(pick.workouts, days) }
+    val all = remember(everyGym, pick.gym, pick.workouts, days, settings) { if (pick.gym == null) everyGym else muscleSets(pick.workouts, if (days == 0L) null else LocalDateTime.now().minusDays(days)) { model.musclesOf(it) } }
+    val atGym = remember(head, days, pick.gym, pick.workouts, settings) { pick.gym?.let { model.makeHead(head, days, pick.workouts) } }
+    // Round 51: as a muscle's page (Round 50), worked out off the main thread from the touch that opened it and kept (`PageWork.kt`).
+    var page by remember(head, days) { mutableStateOf(model.headNow(head, days, workouts, settings)) }
+    LaunchedEffect(head, days, workouts, settings) { page = model.headLater(head, days, workouts, settings) }
+    val here = atGym ?: page ?: run {
+        Scaffold(containerColor = pageContainer(), topBar = { BackBar(head.label, model::back) }) { }
+        return
+    }
+    val exercises = here.exercises
     val total = headData.sets[head] ?: 0.0
-    val sideCredit = remember(workouts, settings, days, head, exercises) {
-        if (exercises.none { it.hasSides() }) null else headSetsBySide(workouts, from, musclesOf)[head]
-    }
-    val sideWeeks = remember(workouts, settings, days, head, sideCredit) {
-        if (sideCredit == null) emptyMap() else headSideWeeks(workouts, from, musclesOf, head)
-    }
+    val sideCredit = here.sideCredit
+    val sideWeeks = here.sideWeeks
     val primary = MaterialTheme.colorScheme.primary
     val palette = LocalLook.current.scale
     val bodyMode by model.remembered("bodyMode", "Balance")
@@ -394,6 +400,7 @@ fun HeadDetailScreen(model: AppModel, head: Head) {
                 }
             }
             item {
+                GymFilter(pick.gyms, pick.gym, pick.select)
                 Section("") {
                     RangeChoice(listOf(7L, 30L, 90L, 0L), days, { if (it == 0L) "All" else if (it == 7L) "Week" else "${it}d" }) { model.muscleDays = it }
                     // The group's shape in a quiet tint with this head over it; a head the figure has no outline for shows the group alone.

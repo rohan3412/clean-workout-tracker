@@ -186,7 +186,7 @@ fun TodayCard(model: AppModel, templates: List<Template>, workouts: List<Workout
 
     // A workout in progress is what today is about, whatever was planned: Up next becomes In progress.
     model.draft?.let { draft ->
-        Section("", onClick = { model.resumeWorkout() }) {
+        Section("", Modifier.onPressStart { model.warmWorkout() }, onClick = { model.resumeWorkout() }) {
             Caption("In progress")
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 MorphText(androidx.compose.ui.text.AnnotatedString(draft.name), "name", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)

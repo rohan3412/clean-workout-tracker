@@ -75,6 +75,19 @@ interface Platform {
     /** The longer side of the screen in pixels, the size a photo is decoded to for full-screen viewing. */
     val screenLongSidePx: Int
 
+    // ---- The speed check (Round 49, `SpeedCheck.kt`); nothing of it leaves the phone
+
+    /** The phone's maker, model and system version, for the head of the speed check's lines; empty where it is not known. */
+    val deviceLabel: String get() = ""
+
+    /** How long the app took from its process starting to [firstFrameUptime] (a [uptimeMillis] reading), or null where the phone does not say. */
+    fun startupMillis(firstFrameUptime: Long): Long? = null
+
+    /** Starts noting how long each frame takes to draw, as the phone itself reports it; null where it reports none (iOS for now). */
+    fun watchFrames(): FrameWatch? = null
+    /** Whether [watchFrames] gives frame times here, so the speed check is offered. */
+    val canWatchFrames: Boolean get() = false
+
     /** A line for the developer log (debug builds only show it). */
     fun log(message: String)
 
@@ -106,6 +119,8 @@ interface Platform {
 
     /** Redraws the home-screen widgets and brings the launcher shortcuts up to date. */
     fun refreshWidgets()
+    /** The refresh asked for as the app starts: Android skips it when the widgets were drawn by this version today (they follow every change as it is made). */
+    fun refreshWidgetsAtStart() = refreshWidgets()
 
     /** Makes the launcher icon the one of the [theme]. */
     fun applyAppIcon(theme: String)
@@ -118,10 +133,14 @@ interface Platform {
 
     // ---- Sounds and buzzes
 
-    /** Loads the sounds once; asked again it does nothing. */
-    fun prepareFeedback()
+    /** Gets the sounds ready: at least the chosen rest tone, the chosen finish tone and the record chime (Android loads any other the first time it plays). Asked again it does only what is new. */
+    fun prepareFeedback(rest: RestTone, finish: clean.app.FinishTone)
     fun bell(tone: RestTone)
     fun chime(volume: Float = 0.8f)
+    /** The rest warning's soft tick (Round 47): the wood block, quietly. */
+    fun softTick()
+    /** The sound of a finished workout, [tone] at [volume]. */
+    fun finishSound(tone: clean.app.FinishTone, volume: Float = 0.7f)
     /** One buzz of the app's vocabulary ([clean.app.Haptic]): the phone's own effect for it (Android's `HapticFeedbackConstants` with a fall-back on older phones, the iPhone's Taptic generators). Screens go through `rememberHaptic`, which also honours Haptic ticks and doubles nothing. */
     fun haptic(kind: clean.app.Haptic)
     fun pulse(millis: Long)
@@ -132,8 +151,12 @@ interface Platform {
     fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean)
     fun cancelRestAlert()
 
-    /** The notification of the workout in progress; with [rest] it shows that rest (its countdown, the next set, "+15 s" and "Skip") in place of the separate rest notification. */
-    fun postWorkoutNotice(name: String, startMillis: Long, text: String?, setDone: Boolean, rest: NoticeRest? = null)
+    /**
+     * The notification of the workout in progress; its clock counts up from [since] (when the last rest ended, or the workout's start before the first one);
+     * with [rest] it shows that rest (its countdown, the next set, "+15 s" and "Skip") in place of the separate rest notification.
+     */
+    /** [afterRest]: [since] is the end of a rest, and the clock shows the time past it in minus; otherwise it counts the workout up from [since]. */
+    fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest? = null, afterRest: Boolean = false)
     fun cancelWorkoutNotice()
 
     /** The alarm of the workout-day reminder, from the stored [days] and [time]. */
@@ -141,9 +164,6 @@ interface Platform {
 
     /** The running app's own way of changing its rest from the notification's buttons (true adds [REST_NOTIFICATION_MORE] seconds, false skips). */
     var onRestNotificationAction: ((Boolean) -> Unit)?
-
-    /** The running app's own way of ticking the next set from the workout notification. */
-    var onSetDoneNotification: (() -> Unit)?
 
     /** Asks for the notification permission; the callback says whether it was given. */
     @Composable fun rememberNotificationPermissionRequest(onResult: (Boolean) -> Unit): () -> Unit
@@ -172,6 +192,16 @@ interface Platform {
     /** Asks for the writing of workouts and weights, or, with [steps], the reading of steps; the callback says whether it was given. */
     @Composable fun rememberHealthPermissionRequest(steps: Boolean, onResult: (Boolean) -> Unit): () -> Unit
 
+    // ---- After a restore (`RestoreCheck.kt`)
+
+    /** Set when a backup has been put back, until the page of what this phone still needs is closed. Kept outside the database, which the restore replaces. */
+    var restoreCheck: Boolean
+
+    /** Whether the app may still write to the folder [handle] names. */
+    fun folderWritable(handle: String): Boolean
+
+    suspend fun healthStepsAllowed(): Boolean
+
     // ---- Pickers and the files they name
 
     /** The phone's file saver; the returned function takes the suggested name, the callback the handle (null when cancelled). */
@@ -191,6 +221,9 @@ interface Platform {
 
     /** The phone's date picker and then its time picker; [onPick] gets the choice, with [initial]'s seconds. Not in the future. */
     fun pickDateTime(initial: LocalDateTime, onPick: (LocalDateTime) -> Unit)
+
+    /** Round 56: the phone's date picker alone, for a day (Settings' Gyms). Not in the future. By default the date and time pickers, keeping the date. */
+    fun pickDate(initial: kotlinx.datetime.LocalDate, onPick: (kotlinx.datetime.LocalDate) -> Unit) = pickDateTime(LocalDateTime(initial, kotlinx.datetime.LocalTime(12, 0))) { onPick(it.date) }
 
     /** The phone's time picker. */
     fun pickTime(hour: Int, minute: Int, onPick: (hour: Int, minute: Int) -> Unit)
@@ -219,9 +252,7 @@ interface Platform {
 
     // ---- Backup (Settings, Data)
 
-    /** The size of the imported animations, which are most of a big backup. */
-    fun animationsBytes(): Long
-    suspend fun writeBackup(handle: String, withAnimations: Boolean)
+    suspend fun writeBackup(handle: String)
     fun isBackup(path: String): Boolean
 
     /** What the backup at [path] holds; throws with a sentence fit to show when it cannot be restored. Blocking. */
@@ -238,20 +269,6 @@ interface Platform {
 
     /** Starts the app again so everything is read afresh: on Android a new process (it does not return), on iOS a new model under the same screen. */
     fun restartApp()
-
-    // ---- The exercise animations the user imported
-
-    fun animationCount(): Int
-    fun clearAnimations()
-
-    /** Copies out of the zip [handle] names every animation whose id is in [wanted]; how many were kept, or throws when it is not a zip. */
-    suspend fun importAnimations(handle: String, wanted: Set<String>): Int
-
-    /** The moving picture of an exercise, as something to draw, or null while it loads or when there is none. */
-    @Composable fun rememberAnimationPicture(media: String): (@Composable (Modifier) -> Unit)?
-
-    /** A small still of an exercise's animation (its first frame), or null. Blocking. */
-    fun animationStill(media: String): ImageBitmap?
 
     // ---- Pictures kept in the app's storage (all blocking: call them off the main thread)
 
@@ -316,6 +333,22 @@ interface LabelPaint {
     val textSize: Float
     var alpha: Int
     fun draw(canvas: Canvas, text: String, x: Float, y: Float)
+}
+
+/**
+ * One frame: [totalMs] from when it should have started to when the phone finished it (what the eye sees), [appMs] the part the app's own
+ * thread spent on it (input, animation, measuring and drawing the commands; the rest is the phone drawing them, the blur included), and
+ * whether it was [late] for the screen's refresh. Round 55: [frameMs] is how long one frame lasts on the screen it was drawn for
+ * (16.7 ms at 60 Hz, 8.3 at 120), so a phone with a faster screen is judged against its own, shorter frame.
+ */
+class FrameTime(val totalMs: Double, val appMs: Double, val late: Boolean, val frameMs: Double = FRAME_MS_60HZ)
+
+/** One frame at 60 a second, for a phone that does not say its screen's rate. */
+const val FRAME_MS_60HZ = 1000.0 / 60
+
+/** Frame times being noted since [Platform.watchFrames]; [stop] ends it and gives each frame, oldest first. */
+fun interface FrameWatch {
+    fun stop(): List<FrameTime>
 }
 
 /** Whether a whole pixel is inside a shape. */

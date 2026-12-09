@@ -87,8 +87,6 @@ private val PARSED_HEAD_RULES: List<HeadRule> by lazy {
 
 private val NOT_A_HEAD_WORD = Regex("[^a-z0-9]+")
 
-private fun headHas(words: String, phrase: String): Boolean = " $words ".let { " $phrase " in it || " ${phrase}s " in it }
-
 private val HEADS_MADE = ConcurrentCache<Pair<String, MuscleUse>, Map<Head, Double>>()
 
 /**
@@ -101,7 +99,7 @@ fun headsFor(name: String, groups: MuscleUse): Map<Head, Double> {
         val words = name.lowercase().replace(NOT_A_HEAD_WORD, " ").trim()
         var found = emptyMap<Head, Double>()
         for (rule in PARSED_HEAD_RULES) {
-            if (rule.alternatives.none { alt -> alt.all { headHas(words, it) } } || rule.not.any { headHas(words, it) }) continue
+            if (rule.alternatives.none { alt -> alt.all { hasPhrase(words, it) } } || rule.not.any { hasPhrase(words, it) }) continue
             val kept = rule.heads.filterKeys { it.group in bare.primary || it.group in bare.secondary }
             if (kept.isNotEmpty()) { found = kept; break }
         }

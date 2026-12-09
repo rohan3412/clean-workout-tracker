@@ -69,6 +69,19 @@ class DataPathSpeedTest {
         var total = 0.0
         total += time("buildWorkouts", 20) { buildWorkouts(rows) }
         total += time("prsOf", 10) { prsOf(workouts, OneRm.DEFAULT) }
+        // Round 49: one set of a workout in the middle edited, then the records judged again for what changed only.
+        run {
+            val builder = WorkoutBuilder()
+            val before = builder.build(rows)
+            val prs = prsOf(before, OneRm.DEFAULT)
+            val middle = before[before.size / 2]
+            val edited = builder.build(rows.map { if (it.date == middle.date && it.setOrder == "1") it.copy(reps = "1") else it })
+            time("prsAfterChange (one workout edited)", 10) { prsAfterChange(prs, before, edited, OneRm.DEFAULT) }
+            // Each build is one workout changed from the one before it: the two lists in turn.
+            val other = rows.map { r -> if (r.date == middle.date && r.setOrder == "1") r.copy(reps = "1") else r }
+            var flip = false
+            time("WorkoutBuilder (one workout edited)", 10) { flip = !flip; builder.build(if (flip) rows else other) }
+        }
         val targets = targetsOrDefault(emptyList(), workouts, today)
         total += time("targetsOrDefault", 20) { targetsOrDefault(emptyList(), workouts, today) }
         total += time("consistency", 20) { consistency(workouts, targets, today) }

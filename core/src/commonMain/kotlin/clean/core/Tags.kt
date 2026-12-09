@@ -29,3 +29,15 @@ fun tagsByUse(tagOf: Map<String, String>, existing: Set<String>): List<String> =
  */
 fun statWorkouts(all: List<Workout>, tagOf: Map<String, String>, leaveOut: Set<String>): List<Workout> =
     if (leaveOut.isEmpty() || tagOf.isEmpty()) all else all.filter { w -> tagOf[w.date]?.let { it in leaveOut } != true }
+
+/**
+ * [statWorkouts] for gyms (Round 56): a workout at a gym left out of the stats ([leaveOut]; a workout without a gym of its own is at
+ * the [main] one) keeps only the exercises the gym makes no difference to ([gymFree]: free weights, body weight), and drops out
+ * when none is left. The same list when nothing is left out.
+ */
+fun statWorkoutsByGym(all: List<Workout>, gymOf: Map<String, String>, main: String?, leaveOut: Set<String>, gymFree: (String) -> Boolean): List<Workout> =
+    if (leaveOut.isEmpty()) all else all.mapNotNull { w ->
+        val gym = gymOf[w.date] ?: main
+        if (gym == null || gym !in leaveOut) w
+        else w.blocks.filter { gymFree(it.exercise) }.takeIf { it.isNotEmpty() }?.let { w.copy(blocks = it) }
+    }

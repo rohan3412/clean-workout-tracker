@@ -48,9 +48,9 @@ class BackupOnDeviceTest {
 
     private fun repo() = Repo(CleanDb.open(context))
 
-    private fun backupFile(withAnimations: Boolean = true): File {
+    private fun backupFile(): File {
         val file = File(context.cacheDir, "test-backup-${System.nanoTime()}.zip")
-        file.outputStream().use { Backup.write(context, it, withAnimations) }
+        file.outputStream().use { Backup.write(context, it) }
         return file
     }
 

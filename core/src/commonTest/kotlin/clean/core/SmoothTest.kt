@@ -36,4 +36,17 @@ class SmoothTest {
         assertEquals(listOf(2.0, 2.0), monotoneSlopes(doubleArrayOf(0.0, 3.0), doubleArrayOf(1.0, 7.0)).toList())
         assertEquals(listOf(0.0), monotoneSlopes(doubleArrayOf(0.0), doubleArrayOf(1.0)).toList())
     }
+
+    @Test
+    fun aLongSeriesIsCutToEvenMeansEndingOnTheLatestValue() {
+        val values = List(300) { it.toDouble() }
+        val points = sparkPoints(values, 24)
+        assertEquals(24, points.size)
+        // The first point is the mean of the first 12 values (0..11), the last is the latest value itself.
+        assertEquals(5.5, points.first(), 1e-9)
+        assertEquals(299.0, points.last(), 1e-9)
+        assertTrue(points.zipWithNext().all { (a, b) -> b > a })
+        // Short series are left as they are.
+        assertEquals(listOf(1.0, 2.0, 3.0), sparkPoints(listOf(1.0, 2.0, 3.0), 24))
+    }
 }

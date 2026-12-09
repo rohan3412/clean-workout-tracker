@@ -9,7 +9,9 @@ import clean.core.MeasurementEntry
 import clean.core.Muscle
 import clean.core.MeasurementFile
 import clean.core.Measurements
+import clean.core.NamePair
 import clean.core.NewBlock
+import clean.core.similarNames
 import clean.core.STANDARD_MEASUREMENTS
 import clean.core.WorkoutCsv
 import clean.core.parseForeign
@@ -22,12 +24,15 @@ import clean.core.renameRows
 import clean.core.restoreRows
 import clean.core.withSidesMarker
 import clean.core.rowsFor
+import clean.core.impossibleDates
 
 /** What an import would add, shown to the user before anything is written. */
 class WorkoutImport(
     val rows: List<WorkoutRow>, val workouts: Int, val alreadyThere: Int, val from: String?, val to: String?,
     /** What kind of file it was, how many of its exercises this profile has not logged, what was left out and why, and the weigh-ins to add. */
     val label: String = "", val newExercises: Int = 0, val skipped: Map<String, Int> = emptyMap(), val weights: List<ForeignWeight> = emptyList(),
+    /** The new workouts dated on a day their month does not have, as written in the file (read as the month's last day, kept as written). */
+    val impossible: List<String> = emptyList(),
 )
 class MeasurementImport(val files: List<MeasurementFile>, val newEntries: List<MeasurementEntity>, val alreadyThere: Int)
 
@@ -54,11 +59,15 @@ class Repo(private val db: CleanDb) {
         dao.remove(isoFixKey(id))
         dao.remove("isofix.done:$id")
         dao.remove("isofix.hidden:$id")
-        for (base in listOf("goal.week", "program", "reward.seen", "target.sets", "deload.snooze", "home.cards", "profile.cards", "home.lift", "goal.weight", "welcome", "tpl.colors", "tpl.colors.scope") + Muscle.entries.map { "target.${it.name}" }) dao.remove("$base:$id")
+        for (base in listOf("goal.week", "program", "reward.seen", "target.sets", "deload.snooze", "home.cards", "profile.cards", "home.lift", "goal.weight", "welcome", "figure", "tpl.colors", "tpl.colors.scope") + Muscle.entries.map { "target.${it.name}" }) dao.remove("$base:$id")
         dao.removePrefix("prog:$id:")
         dao.removePrefix("sides:$id:")
         dao.removePrefix("tag:$id:")
         dao.removePrefix("tag.out:$id:")
+        // Round 55: each workout's gym, the main gym and the gyms left out of the stats.
+        dao.removePrefix("gym:$id:")
+        dao.remove("gym.main:$id")
+        dao.removePrefix("gym.out:$id:")
         dao.removePrefix("tpl.color:$id:")
         dao.deleteProfileRow(id)
     }
@@ -85,6 +94,26 @@ class Repo(private val db: CleanDb) {
         return WorkoutImport(
             fresh, dates.size, rows.map { it.date }.distinct().size - dates.size, dates.minOrNull(), dates.maxOrNull(),
             label, fresh.map { it.exerciseName }.filter { it !in known }.distinct().size, skipped, weights.filter { it.date.take(10) !in weighed }.distinctBy { it.date.take(10) },
+            impossibleDates(dates),
+        )
+    }
+
+    /** The names in [import] that look like an exercise this profile has or the library knows (I-049); empty when every name is plain. */
+    suspend fun similarNamesIn(profileId: Long, import: WorkoutImport): List<NamePair> = withContext(Dispatchers.Default) {
+        val stored = dao.rowsNow(profileId).mapTo(HashSet()) { it.exerciseName }
+        val incoming = HashMap<String, Int>()
+        for (row in import.rows) if (row.setOrder != "Note" && row.setOrder != "Rest Timer") incoming[row.exerciseName] = (incoming[row.exerciseName] ?: 0) + 1
+        similarNames(incoming, stored)
+    }
+
+    /** [import] with the exercise names in [names] (the file's spelling to the one chosen) written in its rows; the file's other names are untouched. */
+    suspend fun renameIncoming(profileId: Long, import: WorkoutImport, names: Map<String, String>): WorkoutImport {
+        if (names.isEmpty()) return import
+        val known = dao.rowsNow(profileId).mapTo(HashSet()) { it.exerciseName }
+        val rows = import.rows.map { row -> names[row.exerciseName]?.let { row.copy(exerciseName = it) } ?: row }
+        return WorkoutImport(
+            rows, import.workouts, import.alreadyThere, import.from, import.to, import.label,
+            rows.map { it.exerciseName }.filter { it !in known }.distinct().size, import.skipped, import.weights, import.impossible,
         )
     }
 

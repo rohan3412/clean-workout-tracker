@@ -61,16 +61,14 @@ object IosBackup {
         }
     }
 
-    fun animationsBytes(): Long = Fs.folderBytes(Fs.join(Fs.root, "animations"))
 
     /** The backup zip as bytes. Blocking. The log of the database is moved into its file first, so the one file is complete. */
-    fun build(app: String, withAnimations: Boolean, now: kotlinx.datetime.LocalDateTime): ByteArray {
+    fun build(app: String, now: kotlinx.datetime.LocalDateTime): ByteArray {
         val conn = BundledSQLiteDriver().open(dbPath)
         try { rows(conn, "PRAGMA wal_checkpoint(TRUNCATE)") } finally { conn.close() }
         val db = Fs.read(dbPath) ?: throw IllegalStateException("The database could not be read")
         val files = ArrayList<Pair<String, ByteArray>>()
         for (folder in BackupFormat.FOLDERS) {
-            if (folder == "animations" && !withAnimations) continue
             for (relative in Fs.files(Fs.join(Fs.root, folder))) {
                 val name = "$folder/$relative"
                 files += name to (Fs.read(Fs.join(Fs.root, folder, relative)) ?: continue)
@@ -102,7 +100,7 @@ object IosBackup {
         try {
             Fs.write(temp, zip.bytes(dbEntry(zip)))
             val contents = contentsOf(temp)
-            BackupInspected(manifest, contents, zip.entries.any { BackupFormat.carriedName(it.name)?.startsWith("animations/") == true })
+            BackupInspected(manifest, contents)
         } finally {
             deleteDb(temp)
         }
@@ -123,16 +121,15 @@ object IosBackup {
             deleteDb(check)
         }
         val carried = zip.entries.filter { !it.isDirectory }.mapNotNull { e -> BackupFormat.carriedName(e.name)?.let { it to e } }
-        val hasAnimations = carried.any { it.first.startsWith("animations/") }
         CleanDb.close()
         deleteDb(dbPath)
         if (!Fs.write(dbPath, db)) throw Refused("The database could not be written")
-        // The photos and places belong to the database being put back, so the phone's own go either way; a backup without animations leaves the phone's alone.
-        for (folder in BackupFormat.FOLDERS) if (folder != "animations" || hasAnimations) Fs.delete(Fs.join(Fs.root, folder))
+        // The photos and places belong to the database being put back, so the phone's own go either way.
+        for (folder in BackupFormat.FOLDERS) Fs.delete(Fs.join(Fs.root, folder))
         for ((name, entry) in carried) Fs.write(Fs.join(Fs.root, name), zip.bytes(entry))
     }
 
-    /** Takes everything the app keeps off the phone: the database, animations, photos, moments, places and the cache. Then restart. */
+    /** Takes everything the app keeps off the phone: the database, photos, moments, places and the cache. Then restart. */
     fun wipe() {
         CleanDb.close()
         deleteDb(dbPath)

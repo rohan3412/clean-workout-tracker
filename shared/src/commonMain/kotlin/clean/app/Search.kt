@@ -30,7 +30,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -76,6 +77,13 @@ class SearchOpener internal constructor(private val keyboard: State<SoftwareKeyb
     var query by mutableStateOf("")
     /** Round 28: a pinned field (the exercise pickers') stays out: its close control, Back and a lost focus only empty it. */
     var pinned = false
+    /**
+     * Round 57: whether the field's screen is the one in front. The Library is a tab, kept under any page opened from it, and its field took the
+     * first Back from that page (closing a search the user meant to come back to). Asked when Back comes (a tab under a page is not recomposed,
+     * so its handler cannot be switched off in time): a field whose screen is behind another passes Back on to [backBehind], the page's Back.
+     */
+    var inFront: () -> Boolean = { true }
+    var backBehind: () -> Unit = {}
 
     /** Collapses the field, forgetting what was typed, and puts the keyboard away. */
     fun close() {
@@ -101,10 +109,17 @@ class SearchOpener internal constructor(private val keyboard: State<SoftwareKeyb
     }
 }
 
+/**
+ * Round 57 (the user: "if i am in history and i am searching something, and i click a workout, and then i go back, the search disappears"): what is typed
+ * and whether the field is out are kept with the page, so a page opened from a result and closed again finds the search as it was left.
+ */
 @Composable
 fun rememberSearchOpener(): SearchOpener {
     val keyboard = rememberUpdatedState(LocalSoftwareKeyboardController.current)
-    return remember { SearchOpener(keyboard) }
+    return rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<SearchOpener, List<Any>>(
+        save = { listOf(it.open, it.query) },
+        restore = { saved -> SearchOpener(keyboard).apply { open = saved[0] as Boolean; query = saved[1] as String } },
+    )) { SearchOpener(keyboard) }
 }
 
 /**
@@ -115,7 +130,7 @@ fun rememberSearchOpener(): SearchOpener {
 @Composable
 fun SearchBox(opener: SearchOpener, placeholder: String, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
-    BackHandler(enabled = opener.open && !opener.pinned) { opener.close() }
+    BackHandler(enabled = opener.open && !opener.pinned) { if (opener.inFront()) opener.close() else opener.backBehind() }
     AnimatedVisibility(
         opener.open,
         enter = if (motion) expandVertically(Motion.search(), Alignment.Top) + fadeIn(Motion.search()) else EnterTransition.None,

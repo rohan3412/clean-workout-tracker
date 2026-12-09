@@ -172,6 +172,10 @@ interface CleanDao {
     @Query("SELECT * FROM kv WHERE `key` NOT LIKE 'draft:%'") fun kv(): Flow<List<Kv>>
     @Query("SELECT value FROM kv WHERE `key` = :key") suspend fun get(key: String): String?
     @Upsert suspend fun put(kv: Kv)
+    /** Round 56: many at once (Settings' Gyms setting the gym of many workouts), in one transaction. */
+    @Upsert suspend fun putAll(kvs: List<Kv>)
+    /** Round 56: removes these keys; callers keep a call under SQLite's 999 variables (chunks of 500). */
+    @Query("DELETE FROM kv WHERE `key` IN (:keys)") suspend fun removeAll(keys: List<String>)
     @Query("DELETE FROM kv WHERE `key` = :key") suspend fun remove(key: String)
     @Query("DELETE FROM kv WHERE `key` LIKE :prefix || '%'") suspend fun removePrefix(prefix: String)
 }

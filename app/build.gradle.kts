@@ -9,7 +9,7 @@ plugins {
 
 // The app is offline (see README.md): the merged manifest, libraries included, must never ask for the INTERNET permission.
 // Raise by one for every APK handed out; each split APK's own code is made from it in onVariants below.
-val VERSION_CODE = 8
+val VERSION_CODE = 36
 
 // The ABIs that get their own APK, with the digit each adds to the versionCode (see onVariants below).
 val ABI_CODES = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
@@ -69,6 +69,20 @@ android {
         }
     }
 
+    // The release key (docs/distribution.md): read from the environment, never from a file in git. With all four set the release APKs are signed
+    // with it; with none they keep the debug key, as before. CLEAN_RELEASE_KEYSTORE is the path of the keystore file.
+    val releaseKeystore = System.getenv("CLEAN_RELEASE_KEYSTORE")?.takeIf { it.isNotBlank() }
+    if (releaseKeystore != null) {
+        signingConfigs {
+            create("clean") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("CLEAN_RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("CLEAN_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("CLEAN_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             // The build that goes on the phone: shrunk and optimised, which a debug build is not, and
@@ -76,7 +90,32 @@ android {
             optimization {
                 enable = true
             }
+            // Round 54: `-Pmeasure` builds the same release with R8's renaming off (measure.pro), so a profile taken on the emulator with
+            // simpleperf names the real functions. Only for measuring; the APKs handed out are built without it.
+            if (project.hasProperty("measure")) proguardFiles(file("measure.pro"))
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "clean" else "debug")
+        }
+        // Round 55: two builds for the benchmark module only (benchmark/, tools/speed/benchmark.sh), never handed out. Each has its own app id,
+        // clean.app.benchmark, so installing, clearing and uninstalling it never touches clean.app and its data; src/benchmark adds a receiver
+        // that fills it with invented workouts. "benchmark" is the release build as handed out; "profiling" is the same unshrunk, so the start-up
+        // profile it records names the source's own classes and methods, which the release build's shrinker then maps.
+        create("benchmark") {
+            initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+            matchingFallbacks += listOf("release")
+        }
+        create("profiling") {
+            initWith(getByName("benchmark"))
+            optimization {
+                enable = false
+            }
+        }
+    }
+    sourceSets {
+        getByName("profiling") {
+            java.srcDir("src/benchmark/java")
+            manifest.srcFile("src/benchmark/AndroidManifest.xml")
         }
     }
     compileOptions {
@@ -101,6 +140,14 @@ android {
             // Each test class gets a fresh test JVM: in one long JVM the Robolectric launches slow down class after class until they time out
             // (the whole suite in one JVM, 2026-11-21: the first 18 classes passed, then nearly every test from Round15Test on timed out at 60 s).
             if (project.hasProperty("regression")) { test.useJUnit { includeCategories("clean.app.Regression"); excludeCategories("clean.app.Tour") }; test.forkEvery = 1 }
+            // `-Psuite` (tools/test/suite.sh): the whole suite in one Gradle launch, a fresh test JVM per class as above, `-PtestForks=N` of them
+            // side by side (2 by default), and a failed test tried once more, since a Robolectric launch can time out under load; the script
+            // names any test that passed only on the second try. Before 2026-12-05 the suite was one Gradle launch per class (about 25 minutes).
+            if (project.hasProperty("suite")) {
+                test.forkEvery = 1
+                test.maxParallelForks = (project.findProperty("testForks") as String?)?.toIntOrNull() ?: 2
+                test.extensions.configure<org.gradle.testretry.TestRetryTaskExtension> { maxRetries.set(1); failOnPassedAfterRetry.set(false) }
+            }
             if (onCi) {
                 test.maxParallelForks = 1
                 // The test JVM's default heap is 512 MB, small for a Robolectric launch of the whole app; the runner has 16 GB.
@@ -156,4 +203,4 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
-}
+}

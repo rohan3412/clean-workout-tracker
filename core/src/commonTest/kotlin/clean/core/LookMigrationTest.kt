@@ -81,7 +81,8 @@ class LookMigrationTest {
         assertEquals("Graphite", themeFor("#FF33CC55"))
         assertEquals("Ocean", themeFor("Ocean"))
         assertEquals("Cobalt", themeFor("Cobalt"))
-        assertEquals(12, ACCENT_CHOICES.size)
+        assertEquals(12, TWELVE_THEME_CHOICES.size)
+        assertEquals(8, ACCENT_CHOICES.size)
         assertEquals(8, OLD_THEME_CHOICES.size)
         assertEquals("Graphite", ACCENT_CHOICES.first())
     }
@@ -91,10 +92,10 @@ class LookMigrationTest {
         // Round 34: Moss to Green, Ocean to Cobalt, Ice to Lagoon, Plum to Iris; the rest keep their names.
         val expected = mapOf("Moss" to "Green", "Ocean" to "Cobalt", "Ice" to "Lagoon", "Plum" to "Iris", "Rose" to "Rose", "Ember" to "Ember", "Crimson" to "Crimson", "Graphite" to "Graphite")
         for ((old, now) in expected) assertEquals(now, twelveThemeFor(old), old)
-        for (old in OLD_THEME_CHOICES) assertTrue(twelveThemeFor(old) in ACCENT_CHOICES, old)
+        for (old in OLD_THEME_CHOICES) assertTrue(twelveThemeFor(old) in TWELVE_THEME_CHOICES, old)
         assertEquals("Graphite", twelveThemeFor(null)); assertEquals("Graphite", twelveThemeFor("Mono"))
         // The new names stay (a second look at a migrated value changes nothing).
-        for (name in ACCENT_CHOICES) assertEquals(name, twelveThemeFor(name))
+        for (name in TWELVE_THEME_CHOICES) assertEquals(name, twelveThemeFor(name))
         // The backgrounds that are gone: Blueprint is Grid, Marks is Plus, Default is Plain, any other dropped one is Theme's own; a kept id and Theme's own stay.
         val bg = mapOf("blueprint" to "grid", "marks" to "plus", "default" to "plain", "prism" to "theme", "slant" to "theme", "ripple" to "theme", "tide" to "theme", "beams" to "theme", "pulse" to "theme",
             "topo" to "topo", "pools" to "pools", "studio" to "studio", "dots" to "dots", "photo" to "photo", "theme" to "theme")
@@ -104,6 +105,23 @@ class LookMigrationTest {
         assertEquals(mapOf(LOOK_ACCENT_KEY to "Cobalt", LOOK_V3_KEY to "1", "look.background" to "grid"), written)
         assertEquals(mapOf(LOOK_ACCENT_KEY to "Graphite", LOOK_V3_KEY to "1"), migrateTwelveThemes(emptyMap()))
         assertNull(migrateTwelveThemes(mapOf(LOOK_ACCENT_KEY to "Cobalt", LOOK_V3_KEY to "1")))
+    }
+
+    @Test
+    fun theTwelveThemesBecomeEightOnce() {
+        // Round 42: Slate to Graphite, Ember to Saffron, Green to Chartreuse, Lagoon to Teal, Orchid to Iris, Rose to Crimson; the eight keep their names.
+        val expected = mapOf("Slate" to "Graphite", "Ember" to "Saffron", "Green" to "Chartreuse", "Lagoon" to "Teal", "Orchid" to "Iris", "Rose" to "Crimson")
+        for ((old, now) in expected) assertEquals(now, eightThemeFor(old), old)
+        for (name in ACCENT_CHOICES) assertEquals(name, eightThemeFor(name))
+        for (old in TWELVE_THEME_CHOICES) assertTrue(eightThemeFor(old) in ACCENT_CHOICES, old)
+        assertEquals("Graphite", eightThemeFor(null)); assertEquals("Graphite", eightThemeFor("Mono"))
+        assertEquals(mapOf(LOOK_ACCENT_KEY to "Crimson", LOOK_V4_KEY to "1"), migrateEightThemes(mapOf(LOOK_ACCENT_KEY to "Rose", LOOK_V3_KEY to "1")))
+        assertEquals(mapOf(LOOK_ACCENT_KEY to "Graphite", LOOK_V4_KEY to "1"), migrateEightThemes(emptyMap()))
+        assertNull(migrateEightThemes(mapOf(LOOK_ACCENT_KEY to "Rose", LOOK_V4_KEY to "1")))
+        // The whole chain from the first 1.1.0 look: Pink became Rose, then Rose stayed Rose, then Rose is Crimson.
+        assertEquals("Crimson", eightThemeFor(twelveThemeFor(themeFor("Pink"))))
+        // The new backgrounds are kept ids.
+        for (id in listOf("hatch", "stripes", "rings")) assertEquals(id, twelveBackgroundFor(id))
     }
 
     @Test

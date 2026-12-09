@@ -128,17 +128,20 @@ fun previousName(period: StatsPeriod, today: LocalDate): String? {
 }
 
 /**
- * One grey sentence setting a period against the same elapsed part of the one before: "1 fewer workout than October, volume down 8 %".
- * The volume part is left out when the earlier period lifted nothing; a rise from nothing in workouts reads as a plain count.
+ * One grey sentence setting a period against the same elapsed part of the one before, and saying so: "1 fewer workout than by now in October,
+ * volume down 8 %" ([name] is the month's name, or "last week" / "last year", which read "by now last week"). The volume part is left out when
+ * either period has lifted nothing so far (2026-12-03: on the 3rd of a month with no workout yet it read "volume down 100 %", which says
+ * nothing the count does not); a rise from nothing in workouts reads as a plain count.
  */
 fun comparisonSentence(now: PeriodTotals, before: PeriodTotals, name: String): String {
     val diff = now.workouts - before.workouts
+    val then = if (name.startsWith("last ")) "by now $name" else "by now in $name"
     val count = when {
-        diff > 0 -> "$diff more workout${if (diff == 1) "" else "s"} than $name"
-        diff < 0 -> "${-diff} fewer workout${if (diff == -1) "" else "s"} than $name"
-        else -> "Same number of workouts as $name"
+        diff > 0 -> "$diff more workout${if (diff == 1) "" else "s"} than $then"
+        diff < 0 -> "${-diff} fewer workout${if (diff == -1) "" else "s"} than $then"
+        else -> "Same number of workouts as $then"
     }
-    if (before.volume <= 0.0) return count
+    if (before.volume <= 0.0 || now.volume <= 0.0) return count
     val percent = jRound((now.volume - before.volume) / before.volume * 100)
     val volume = when {
         percent > 0 -> "volume up $percent %"

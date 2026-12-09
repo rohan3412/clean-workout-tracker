@@ -5,6 +5,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class TickHintsTest {
+    /** The first of [setsAbove]: the set "Same" copies from by position alone. */
+    private fun setAbove(isSet: List<Boolean>, index: Int, paired: Boolean): Int? = setsAbove(isSet, index, paired).firstOrNull()
+
     @Test fun emptyBoxesTakeTheirHints() {
         assertEquals(Accepted("60", "8"), acceptHints("", "", "60", "8", LoadType.NORMAL))
     }

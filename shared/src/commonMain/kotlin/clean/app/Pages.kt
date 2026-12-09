@@ -58,6 +58,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
@@ -193,7 +194,7 @@ fun RoutineScreen(model: AppModel, name: String) {
     val bodyweights by model.bodyweights.collectAsState()
     val list = remember(workouts, name) { workouts.filter { it.name == name } }
     // settings and bodyweights are keys only so the volume is worked out again when they change.
-    val volumes = remember(list, settings, bodyweights) { list.map { volumeOf(it, model::loadOf) } }
+    val volumes = remember(list, settings, bodyweights) { list.map { model.keptVolume(it) } }
     val days = remember(list) { list.map { parseDate(it.date)?.toLocalDate() } }
     val openOn = { day: LocalDate -> list.lastOrNull { it.day == day.toString() }?.let { model.open(Screen.WorkoutDetail(it.date)) }; Unit }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar(name, model::back) }) { padding ->
@@ -248,22 +249,38 @@ fun MonthScreen(model: AppModel, month: String) {
     val settings by model.settings.collectAsState()
     val bodyweights by model.bodyweights.collectAsState()
     val allPrs by model.prs.collectAsState()
-    var shownMonth by remember { mutableStateOf(runCatching { YearMonth.parse(month) }.getOrDefault(YearMonth.now())) }
+    // Kept with the page (Round 57), so a workout opened from another month and closed again comes back to that month.
+    var shownText by rememberSaveable { mutableStateOf(month) }
+    val shownMonth = runCatching { YearMonth.parse(shownText) }.getOrDefault(YearMonth.now())
     val key = shownMonth.toString()
-    val earlierKey = shownMonth.minusMonths(1).toString()
-    val list = remember(workouts, key) { workouts.filter { it.day.startsWith(key) } }
-    val earlier = remember(workouts, earlierKey) { workouts.filter { it.day.startsWith(earlierKey) } }
-    val volume = remember(list, settings, bodyweights) { list.sumOf { volumeOf(it, model::loadOf) } }
-    val volumeBefore = remember(earlier, settings, bodyweights) { earlier.sumOf { volumeOf(it, model::loadOf) } }
-    val sets = remember(list, settings) { muscleSets(list, null) { model.musclesOf(it) }.entries.sortedByDescending { it.value } }
-    val prs = remember(list, allPrs) { prRows(list, allPrs) }
-    val prsBefore = remember(earlier, allPrs) { prCount(prRows(earlier, allPrs)) }
-    val seen = remember { HashSet<String>() }
     val title = runCatching { shownMonth.format(MONTH_TITLE) }.getOrDefault(key)
     val today = LocalDate.now()
+    // Round 50: worked out off the main thread from the touch that opened the page, and kept (`PageWork.kt`); the months either side are
+    // worked out once this one is up, so the buttons under the bar step to a month that is ready. Null only while the touch's work finishes.
+    var page by remember(key) { mutableStateOf(model.monthNow(shownMonth, workouts, settings, bodyweights, allPrs)) }
+    LaunchedEffect(key, workouts, settings, bodyweights, allPrs) {
+        page = model.monthLater(shownMonth, workouts, settings, bodyweights, allPrs)
+        model.warm(Screen.Month(shownMonth.minusMonths(1).toString()))
+        if (shownMonth < YearMonth.from(today)) model.warm(Screen.Month(shownMonth.plusMonths(1).toString()))
+    }
+    val pick = rememberGymPick(model, workouts)
+    val atGym = remember(key, pick.gym, pick.workouts, settings, bodyweights, allPrs) { pick.gym?.let { model.makeMonth(shownMonth, pick.workouts, allPrs) } }
+    val here = atGym ?: page ?: run {
+        Scaffold(containerColor = pageContainer(), topBar = { BackBar(title, model::back) }) { }
+        return
+    }
+    val list = here.list
+    val earlier = here.earlier
+    val volume = here.volume
+    val volumeBefore = here.earlierVolume
+    val sets = remember(here) { here.sets.entries.sortedByDescending { it.value } }
+    val prs = here.prs
+    val prsBefore = here.earlierPrs
+    val seen = remember { HashSet<String>() }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar(title, model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            item { PeriodNav("Month before", "Month after", shownMonth < YearMonth.from(today), { shownMonth = shownMonth.minusMonths(1) }, { shownMonth = shownMonth.plusMonths(1) }) }
+            item { GymFilter(pick.gyms, pick.gym, pick.select) }
+            item { PeriodNav("Month before", "Month after", shownMonth < YearMonth.from(today), { shownText = shownMonth.minusMonths(1).toString() }, { shownText = shownMonth.plusMonths(1).toString() }) }
             if (list.isEmpty()) {
                 item { EmptyState("No workouts in $title", "Nothing was logged this month. Step to another month with the buttons above.") }
                 return@LazyColumn
@@ -292,7 +309,7 @@ fun MonthScreen(model: AppModel, month: String) {
             if (sets.isNotEmpty()) item {
                 Section("Sets per muscle") {
                     val top = sets.first().value.coerceAtLeast(1.0)
-                    for ((muscle, n) in sets) SetsRow(muscle.label, shortNumber(roundHalfUp(n * 10) / 10.0), "${muscle.label}, ${setsText(shortNumber(roundHalfUp(n * 10) / 10.0))}", onClick = { model.open(Screen.MuscleDetail(muscle)) }) { m ->
+                    for ((muscle, n) in sets) SetsRow(muscle.label, shortNumber(roundHalfUp(n * 10) / 10.0), "${muscle.label}, ${setsText(shortNumber(roundHalfUp(n * 10) / 10.0))}", onPress = { model.warm(Screen.MuscleDetail(muscle)) }, onClick = { model.open(Screen.MuscleDetail(muscle)) }) { m ->
                         ThinBar((n / top).toFloat(), MaterialTheme.colorScheme.primary, 6.dp, m)
                     }
                 }
@@ -396,6 +413,13 @@ fun CalendarScreen(model: AppModel, selected: String?) {
     LaunchedEffect(mode, workouts) { data = model.calendarData(mode, workouts) }
     val seconds: Map<LocalDate, Double> = data?.seconds.orEmpty()
     val byDay = data?.byDay.orEmpty()
+    // Round 56 (the user's pick): days with a workout away from the main gym carry a small dot in the colour History gives an away gym.
+    val gyms by model.workoutGyms.collectAsState()
+    val mainGym by model.mainGym.collectAsState()
+    val gymsOn = model.flag(GYMS_KEY)
+    val awayDays = remember(workouts, gyms, mainGym, gymsOn) {
+        if (!gymsOn) emptySet() else workouts.filter { w -> gyms[w.date].let { !it.isNullOrEmpty() && it != mainGym } }.mapTo(HashSet()) { it.day }
+    }
     // The day a past workout is being added to.
     var logging by remember { mutableStateOf<LocalDate?>(null) }
     // Shaded between a short day and a long one (the 5th and 95th percentiles), so ordinary days spread over the whole scale.
@@ -481,7 +505,7 @@ fun CalendarScreen(model: AppModel, selected: String?) {
             ) {
                 items(months, key = { it.toString() }) { month ->
                     val count = perMonth[month.toString()] ?: 0
-                    Row(Modifier.fillMaxWidth().clickable { model.open(Screen.Month(month.toString())) }.padding(top = Space.l, bottom = Space.s), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth().onPressStart { model.warm(Screen.Month(month.toString())) }.clickable { model.open(Screen.Month(month.toString())) }.padding(top = Space.l, bottom = Space.s), horizontalArrangement = Arrangement.SpaceBetween) {
                         Caption(month.format(MONTH_TITLE))
                         Text(plural(count, "workout"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -509,10 +533,18 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                                         .clickable(enabled = day <= today) { tick(); open = if (open == day) null else day },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
+                                    // Today sits on a solid disc, which shows on an empty day and on any shade.
+                                    if (day == today) Box(
+                                        Modifier.size(28.dp).background(MaterialTheme.colorScheme.onSurface, clean.app.ui.theme.PillShape).testTag("today"),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text(day.dayOfMonth.toString(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.surface) }
+                                    else Text(
                                         day.dayOfMonth.toString(),
-                                        fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
                                         color = if (value <= 0) MaterialTheme.colorScheme.onSurfaceVariant else color.readableOn(),
+                                    )
+                                    if (day.toString() in awayDays) Box(
+                                        Modifier.align(Alignment.BottomCenter).padding(bottom = Space.xs).size(5.dp)
+                                            .background(MaterialTheme.colorScheme.tertiary, clean.app.ui.theme.PillShape).testTag("away gym"),
                                     )
                                 }
                             }
@@ -543,7 +575,7 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                     ) {
                         Text(prettyDay(day), Modifier.padding(horizontal = Space.m, vertical = Space.xs), fontWeight = FontWeight.Bold)
                         if (done.isEmpty()) Text("No workout", Modifier.padding(horizontal = Space.m, vertical = Space.s), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        for (w in done) DayWorkoutLines(model, w, Modifier.fillMaxWidth().clickable { open = null; model.open(Screen.WorkoutDetail(w.date)) }.padding(horizontal = Space.m, vertical = Space.s))
+                        for (w in done) DayWorkoutLines(model, w, Modifier.fillMaxWidth().onPressStart { model.warm(Screen.WorkoutDetail(w.date)) }.clickable { open = null; model.open(Screen.WorkoutDetail(w.date)) }.padding(horizontal = Space.m, vertical = Space.s))
                         // Holding a day does not peek on this page: this card, from a tap, has all of it.
                         Text("Log a workout", Modifier.fillMaxWidth().clickable { open = null; logging = day }.padding(horizontal = Space.m, vertical = Space.s), color = MaterialTheme.colorScheme.primary)
                     }
@@ -559,10 +591,29 @@ fun CalendarScreen(model: AppModel, selected: String?) {
 fun OverallScreen(model: AppModel, exercise: String) {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
-    val bodyweights by model.bodyweights.collectAsState()
-    val rule by model.oneRm.collectAsState()
     val overall = remember(settings, exercise) { model.overallOf(exercise) }
     val members = remember(settings, workouts, exercise) { model.variationsOf(exercise).ifEmpty { listOf(exercise) } }
+    RollUp(model, overall, overall, members, exercise, chips = null)
+}
+
+/**
+ * Round 57: the "All" chip of an exercise's variations (the user's design: one page per `Exercise (Equipment)`, the grip, stance and
+ * attachment variations as chips under it, each chip its own records, All their volume and sets together).
+ */
+@Composable
+fun FamilyScreen(model: AppModel, parent: String) {
+    val workouts by model.workouts.collectAsState()
+    val settings by model.settings.collectAsState()
+    val family = remember(settings, workouts, parent) { model.familyOf(parent) }
+    RollUp(model, parent, parent, family, parent, chips = { VariationChips(model, parent, family, null) })
+}
+
+@Composable
+private fun RollUp(model: AppModel, title: String, overall: String, members: List<String>, exercise: String, chips: (@Composable () -> Unit)?) {
+    val workouts by model.workouts.collectAsState()
+    val settings by model.settings.collectAsState()
+    val bodyweights by model.bodyweights.collectAsState()
+    val rule by model.oneRm.collectAsState()
     val unit = model.unitOf(exercise)
     fun shown(kg: Double) = if (unit == "lb") kg / KG_PER_LB else kg
     // Per variation: its sessions, its PRs and one line of progress per session.
@@ -581,9 +632,9 @@ fun OverallScreen(model: AppModel, exercise: String) {
         // Oldest first.
         map.entries.sortedBy { it.key }.associateTo(LinkedHashMap()) { it.key to it.value }
     }
-    var chart by remember { mutableStateOf(0) }
-    var only by remember { mutableStateOf<String?>(null) }
-    Scaffold(containerColor = pageContainer(), topBar = { BackBar(overall, model::back) }) { padding ->
+    var chart by rememberSaveable { mutableStateOf(0) }
+    var only by rememberSaveable { mutableStateOf<String?>(null) }
+    Scaffold(containerColor = pageContainer(), topBar = { Column { BackBar(title, model::back); chips?.invoke() } }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item {
                 Section("") {
@@ -860,6 +911,9 @@ fun SummaryScreen(model: AppModel, date: String) {
             item {
                 Section("Done") {
                     Text(prettyDate(workout.date), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Round 57 (the user: the gym "should also be shown post workout"): where it was, or Add gym, a tap from changing.
+                    val gyms by model.workoutGyms.collectAsState()
+                    GymLine(model, gyms[workout.date].orEmpty(), live = false) { model.setWorkoutGym(workout.date, it) }
                     // The 10th, 25th, 50th, 100th... workout of this profile says so, quietly.
                     roundWorkoutLine(workouts.indexOfFirst { it.date == workout.date } + 1)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     var note by remember(workout.date, workout.notes) { mutableStateOf(workout.notes) }
@@ -868,6 +922,12 @@ fun SummaryScreen(model: AppModel, date: String) {
                     LabelValue("Volume", countUp(play, 1, volume) { model.volume(it) } + change(volume, volumeBefore, "kg")) { model.open(Screen.WorkoutDetail(workout.date)) }
                     LabelValue("Working sets", countUp(play, 2, sets) { shortNumber(roundHalfUp(it * 2) / 2.0) } + change(sets, before?.workingCount, "sets", 0.5))
                     LabelValue("PRs", countUp(play, 3, prCount(prs)) { shortNumber(roundHalfUp(it * 2) / 2.0) })
+                    // Round 56 (the user's pick): first-time PRs are grey and not counted once the lifter is seasoned, so new exercises get a line of
+                    // their own here; the PR count stays as it is. A tap opens the first of them.
+                    val firsts = clean.core.firstTimes(workout, allPrs[workout.date].orEmpty())
+                    if (firsts.isNotEmpty()) LabelValue("First times", firsts.size.toString(), spoken = "First times, ${firsts.size}: ${firsts.joinToString()}") {
+                        model.open(Screen.ExerciseDetail(firsts.first()))
+                    }
                     Text(if (before == null) "The first workout under this name." else "In brackets: against ${prettyDay(before.date)}, the last time you did ${workout.name}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -998,22 +1058,36 @@ fun WeekScreen(model: AppModel, monday: String) {
     val allPrs by model.prs.collectAsState()
     var start by remember { mutableStateOf(runCatching { LocalDate.parse(monday) }.getOrDefault(LocalDate.now())) }
     val end = start.plusDays(7)
-    val list = remember(workouts, start) { workouts.filter { it.day >= start.toString() && it.day < end.toString() } }
+    // Round 50: worked out off the main thread from the touch that opened the page, and kept (`PageWork.kt`); the weeks either side are
+    // worked out once this one is up. Null only while the touch's work finishes, when the page shows its bar alone.
+    var page by remember(start) { mutableStateOf(model.weekNow(start, workouts, settings, bodyweights, allPrs)) }
+    LaunchedEffect(start, workouts, settings, bodyweights, allPrs) {
+        page = model.weekLater(start, workouts, settings, bodyweights, allPrs)
+        model.warm(Screen.Week(start.minusWeeks(1).toString()))
+        if (end <= LocalDate.now()) model.warm(Screen.Week(start.plusWeeks(1).toString()))
+    }
+    val pick = rememberGymPick(model, workouts)
+    val atGym = remember(start, pick.gym, pick.workouts, settings, bodyweights, allPrs) { pick.gym?.let { model.makeWeek(start, pick.workouts, allPrs) } }
+    val here = atGym ?: page ?: run {
+        Scaffold(containerColor = pageContainer(), topBar = { BackBar("Week of ${prettyDay(start)}", model::back) }) { }
+        return
+    }
+    val list = here.list
     // What has been usual: the eight weeks before, averaged.
-    val earlier = remember(workouts, start) { workouts.filter { it.day >= start.minusWeeks(8).toString() && it.day < start.toString() } }
-    val musclesOf = remember(settings) { { n: String -> model.musclesOf(n) } }
-    val now = remember(list, settings) { muscleSets(list, null, musclesOf) }
-    val usual = remember(earlier, settings) { muscleSets(earlier, null, musclesOf).mapValues { it.value / 8 } }
-    val volume = remember(list, settings, bodyweights) { list.sumOf { volumeOf(it, model::loadOf) } }
-    val usualVolume = remember(earlier, settings, bodyweights) { earlier.sumOf { volumeOf(it, model::loadOf) } / 8 }
-    val prs = remember(list, allPrs) { prRows(list, allPrs) }
-    val usualPrs = remember(earlier, allPrs) { prCount(prRows(earlier, allPrs)) / 8 }
+    val earlier = here.earlier
+    val now = here.sets
+    val usual = remember(here) { here.earlierSets.mapValues { it.value / 8 } }
+    val volume = here.volume
+    val usualVolume = here.earlierVolume / 8
+    val prs = here.prs
+    val usualPrs = here.earlierPrs / 8
     val ranges by model.setRanges.collectAsState()
     val colors = LocalCleanColors.current
     val seen = remember { HashSet<String>() }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Week of ${prettyDay(start)}", model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item { DeloadHint(model, Modifier.padding(horizontal = Space.l, vertical = Space.xs)) }
+            item { GymFilter(pick.gyms, pick.gym, pick.select) }
             item { PeriodNav("Week before", "Week after", end <= LocalDate.now(), { start = start.minusWeeks(1) }, { start = start.plusWeeks(1) }) }
             item {
                 val time = list.sumOf { it.durationSeconds }
@@ -1052,7 +1126,7 @@ fun WeekScreen(model: AppModel, monday: String) {
                         val usualSaid = shortNumber(roundHalfUp(u * 10) / 10.0)
                         SetsRow(
                             muscle.label, said, "${muscle.label}, ${setsText(said)}, usual $usualSaid" + (state?.let { ", " + it.name.lowercase() + " the weekly target" } ?: ""),
-                            sub = "usual $usualSaid", onClick = { model.open(Screen.MuscleDetail(muscle)) },
+                            sub = "usual $usualSaid", onPress = { model.warm(Screen.MuscleDetail(muscle)) }, onClick = { model.open(Screen.MuscleDetail(muscle)) },
                         ) { m -> SetsBar(n, scaleMax, color, m, usual = u, range = range) }
                     }
                 }

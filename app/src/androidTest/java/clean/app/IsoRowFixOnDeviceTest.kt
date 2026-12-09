@@ -89,7 +89,7 @@ class IsoRowFixOnDeviceTest {
         assertEquals(1, plan.leftAlone)
 
         // The page's order: the backup is written first, and holds the database as it was.
-        val zip = ByteArrayOutputStream().also { Backup.write(sandbox, it, false) }.toByteArray()
+        val zip = ByteArrayOutputStream().also { Backup.write(sandbox, it) }.toByteArray()
         val entries = ZipInputStream(zip.inputStream()).use { z -> generateSequence { z.nextEntry?.name }.toList() }
         assertTrue(entries.containsAll(listOf("clean-backup.json", "clean.db")))
 

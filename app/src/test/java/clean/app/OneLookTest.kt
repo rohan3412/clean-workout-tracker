@@ -20,11 +20,10 @@ class OneLookTest {
         // A title-medium bold line is a section title unless it is one of these names or numbers, which have their own place.
         val allowed = mapOf(
             "Common.kt" to 1,     // SectionTitle itself
-            "Active.kt" to 2,     // an exercise's name in a workout, in the accent and draggable; the value in a number box
+            "Active.kt" to 3,     // an exercise's name in a workout, in the accent and draggable, and in the practice workout; the value in a number box
             "Workouts.kt" to 2,   // a workout card's name, as the card's title and as the row the History card's row travels from
             "Share.kt" to 1,      // a figure on the share picture
             "Photos.kt" to 2,     // captions over a full-screen photo and a comparison
-            "WhatsNew.kt" to 1,   // a highlight's headline on the What's new page
             "Templates.kt" to 1,  // the name of a start tile on the Workout sheet (Empty workout, Pick exercises), a card title and no section
         )
         val found = sources.mapValues { count(it.value, "typography.titleMedium, fontWeight = FontWeight.Bold") }.filterValues { it > 0 }

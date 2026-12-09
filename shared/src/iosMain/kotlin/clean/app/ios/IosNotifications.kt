@@ -2,6 +2,7 @@
 
 package clean.app.ios
 
+import platform.Foundation.NSSelectorFromString
 import clean.app.RestTone
 import clean.app.currentMillis
 import clean.app.data.CleanDb
@@ -44,7 +45,7 @@ import platform.darwin.NSObject
  * The rest alert, the workout notice and the workout-day reminder, as the phone's local notifications (nothing here goes online).
  * iOS cannot count a notification down, buzz at the last seconds from the background or keep a notification "ongoing"; what Android does
  * with alarms and a live notification is here a notification scheduled for the end of the rest (with the chosen sound), a quiet one
- * in the Notification Center with "+15 s" and "Skip" on it, and a quiet one for the workout with "Set done". Live Activities need a
+ * in the Notification Center with "+15 s" and "Skip" on it, and a quiet one for the workout. Live Activities need a
  * widget extension and are left out.
  */
 class IosNotifications(private val host: IosHost) {
@@ -61,11 +62,9 @@ class IosNotifications(private val host: IosHost) {
         center.delegate = delegate
         val more = UNNotificationAction.actionWithIdentifier(REST_ADD, "+$REST_NOTIFICATION_MORE s", 0uL)
         val skip = UNNotificationAction.actionWithIdentifier(REST_SKIP, "Skip", 0uL)
-        val done = UNNotificationAction.actionWithIdentifier(SET_DONE, "Set done", 0uL)
         center.setNotificationCategories(
             setOf(
                 UNNotificationCategory.categoryWithIdentifier(CATEGORY_REST, listOf(more, skip), emptyList<Any>(), 0uL),
-                UNNotificationCategory.categoryWithIdentifier(CATEGORY_WORKOUT, listOf(done), emptyList<Any>(), 0uL),
             ),
         )
         refreshPermission()
@@ -92,7 +91,8 @@ class IosNotifications(private val host: IosHost) {
             setTitle(title)
             if (body != null) setBody(body)
             if (category != null) setCategoryIdentifier(category)
-            if (quiet) setInterruptionLevel(UNNotificationInterruptionLevel.UNNotificationInterruptionLevelPassive)
+            // The quiet level is iOS 15's.
+            if (quiet && respondsToSelector(NSSelectorFromString("setInterruptionLevel:"))) setInterruptionLevel(UNNotificationInterruptionLevel.UNNotificationInterruptionLevelPassive)
             setUserInfo(info)
         }
 
@@ -118,8 +118,8 @@ class IosNotifications(private val host: IosHost) {
 
     // ---- The workout in progress
 
-    fun postWorkout(name: String, text: String?, setDone: Boolean) {
-        add(WORKOUT, content(name.ifBlank { "Workout" }, text, if (setDone) CATEGORY_WORKOUT else null, quiet = true, info = mapOf("action" to "workout")), null)
+    fun postWorkout(name: String, text: String?) {
+        add(WORKOUT, content(name.ifBlank { "Workout" }, text, null, quiet = true, info = mapOf("action" to "workout")), null)
     }
 
     fun cancelWorkout() {
@@ -166,10 +166,6 @@ class IosNotifications(private val host: IosHost) {
                     if (add) dao.put(Kv(key, "$end|${total + REST_NOTIFICATION_MORE}")) else dao.remove(key)
                 }
             }
-            SET_DONE -> {
-                val callback = host.platform.onSetDoneNotification
-                if (callback != null) onMain { callback() } else host.openAction("setdone")
-            }
             else -> (info["action"] as? String)?.takeIf { it != "open" }?.let { host.openAction(it) }
         }
     }
@@ -195,10 +191,8 @@ class IosNotifications(private val host: IosHost) {
 
     companion object {
         private const val CATEGORY_REST = "clean.rest"
-        private const val CATEGORY_WORKOUT = "clean.workout"
         private const val REST_ADD = "clean.REST_ADD"
         private const val REST_SKIP = "clean.REST_SKIP"
-        private const val SET_DONE = "clean.SET_DONE"
         private const val REST_OVER = "clean.rest.over"
         private const val REST_RUNNING = "clean.rest.running"
         private const val WORKOUT = "clean.workout"

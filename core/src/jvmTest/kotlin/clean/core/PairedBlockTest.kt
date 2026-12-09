@@ -311,11 +311,4 @@ class PairedBlockTest {
         assertTrue(kinds[2].isNotEmpty() && kinds[3].isNotEmpty())
         assertTrue(kinds[4].isEmpty() && kinds[5].isEmpty())
     }
-
-    @Test
-    fun `a round keeps the left half's kind in a template made from the workout`() {
-        // pairTypes keeps one kind per round: the first half's (a template holds one kind per planned round).
-        val types = listOf(SetType.FAILURE, SetType.NORMAL, SetType.WARMUP, SetType.WARMUP)
-        assertEquals(listOf(SetType.FAILURE, SetType.WARMUP), pairTypes(types))
-    }
 }

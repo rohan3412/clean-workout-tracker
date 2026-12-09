@@ -1,5 +1,6 @@
 package clean.app
 
+import androidx.compose.foundation.lazy.LazyListState
 import clean.core.time.*
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalDate
@@ -20,10 +21,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.Dp
+import clean.core.asFirstSession
 import clean.core.setLabels
 import clean.core.numbered
 import clean.core.roundCounts
 import clean.core.roundKind
+import clean.core.spokenSetName
 import clean.core.acceptHints
 import clean.core.carriedSets
 import clean.core.setsAbove
@@ -257,6 +260,36 @@ private class FocusSlot {
     var info by mutableStateOf<FocusInfo?>(null)
 }
 
+/**
+ * Round 55: the order of [current]'s variations in "Switch variation": most words in common with [current]'s own (its equipment and grip,
+ * what tells variations apart) first, then the one done most lately ([lastDone], a stored date or null), then A to Z.
+ */
+fun variationOrder(current: String, lastDone: (String) -> String?): Comparator<String> {
+    fun words(name: String) = name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
+    val mine = words(current)
+    return compareByDescending<String> { v -> (words(v) intersect mine).size }
+        .thenByDescending { lastDone(it).orEmpty() }
+        .thenBy { it.lowercase() }
+}
+
+/** Round 55: a hold on a card's weight unit switches [exercise] between kg and lb ([AppModel.flipUnit]); a tap does nothing. */
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.unitHold(model: AppModel, exercise: String, unit: String): Modifier = combinedClickable(
+    onLongClickLabel = if (unit == "lb") "Show this exercise in kg" else "Show this exercise in lb",
+    onLongClick = { model.buzz(Haptic.Tick); model.flipUnit(exercise) }, onClick = {},
+)
+
+/**
+ * Round 55: a typed [weight] in [from] as it reads in [to], for switching an exercise's unit mid-workout. Into lb it is the nearest half pound,
+ * as everywhere; into kg the nearest quarter kilo, so a load typed in kg and switched to lb and back is the same number again (100 kg is
+ * 220.5 lb, which is 100.02 kg: 100), as for any plate's weight. A quarter kilo is smaller than the smallest plate.
+ */
+fun flipWeight(weight: Double, from: String, to: String): String = when {
+    from == to -> shortNumber(weight)
+    to == "lb" -> entryWeight(toKg(weight, from), "lb")
+    else -> decimalText(kotlin.math.round(toKg(weight, from) * 4) / 4).removeSuffix(".0")
+}
+
 /** A stored weight as text for an entry box: exact in kg, nearest half pound in lb. */
 fun entryWeight(kg: Double, unit: String): String =
     if (unit == "lb") shortNumber(kgToLb(kg)) else decimalText(kg).removeSuffix(".0")
@@ -370,6 +403,15 @@ fun ActiveScreen(model: AppModel) {
         }
         else list.animateScrollToItem(next + 1)
     }
+    // Round 52: opening at the top of the list, the first frame draws the bar, the title and the first exercise; the other cards and the buttons
+    // under them come in the next frame. A list coming back to where it was scrolled, or about to scroll to the next exercise (the effect above),
+    // is drawn whole at once, so it is never cut short under its own position. Cards that join in that second frame do not fade in ([fadeIns]):
+    // they look as they always did; only a card added later fades in.
+    var bodyNow by remember { mutableStateOf(false) }
+    var fadeIns by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { withFrameNanos { }; bodyNow = true; withFrameNanos { }; fadeIns = true }
+    // Read in this order so that, once [bodyNow] is set, the list's position is no longer read here (scrolling never redraws the page).
+    val whole = bodyNow || list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0 || (next != null && next > 0 && draft.lastDoneMillis != null)
     // Focus mode: a page per exercise, then a last page for adding one. It opens on the first exercise with a set to do,
     // and moves on by itself when the one on show is finished.
     val open = draft.blocks.map { b -> b.items.any { it is DraftSet && !it.done } }
@@ -425,120 +467,14 @@ fun ActiveScreen(model: AppModel) {
         onDispose { screenPlatform.keepScreenOn(false) }
     }
 
-    // Holding an exercise's name folds every card down to its name; dragging then moves it among
-    // the others, and letting go unfolds them again. The held card is drawn where the finger is
-    // (`fingerY` against its slot in the list), so it does not jump when it swaps with a neighbour,
-    // and it swaps when its centre passes the neighbour's centre.
-    var dragIndex by remember { mutableStateOf<Int?>(null) }
-    // The card still settling into its slot after the finger lifted, and how far it is from it.
-    var dropIndex by remember { mutableStateOf<Int?>(null) }
-    var settleOffset by remember { mutableStateOf(0f) }
-    var fingerY by remember { mutableStateOf(0f) }
-    var settling by remember { mutableStateOf<Job?>(null) }
     val haptic = rememberHaptic()
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
     val density = LocalDensity.current
-    // Where the finger took hold of the card, from the card's top (the middle of the name row until a card says), and how near an edge the list scrolls.
-    val grabDefault = with(density) { 34.dp.toPx() }
-    var grabPx by remember { mutableStateOf(grabDefault) }
-    val topZonePx = with(density) { REORDER_TOP_ZONE.toPx() }
-    val bottomZonePx = with(density) { REORDER_BOTTOM_ZONE.toPx() }
     // The number pad and the rest bar float over the list's end, so the list's visible bottom is above them.
     val pad = remember { Pad() }
     var restBarPx by remember { mutableStateOf(0) }
-    // A folded card's name sits this far lower in its row than the unfolded card's (the row is 52 dp, the unfolded one 48), so the folded card starts that much higher.
-    val foldedLift = with(density) { 2.dp.toPx() }
-    // Room above and below the list while it is folded, so the folded list can sit around the held name wherever that is on the screen.
-    var roomTop by remember { mutableStateOf(0f) }
-    var roomBottom by remember { mutableStateOf(0f) }
-    val scrollPx = with(density) { 12.dp.toPx() }
-    /** The list's entry for the card at [index]; the item before the cards is the title. */
-    fun slot(index: Int) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index + 1 }
-    /** Where an entry's top is on the screen (its offset counts from the list's padded start). */
-    fun top(item: androidx.compose.foundation.lazy.LazyListItemInfo) = item.offset + list.layoutInfo.beforeContentPadding
-    /** How far the held card is drawn from its slot. */
-    fun heldOffset(): Float = dragIndex?.let { i -> slot(i)?.let { fingerY - grabPx - top(it) } } ?: settleOffset
-    fun dragBy(dy: Float) { if (dragIndex != null) fingerY += dy }
-    /** Gives the list [top] and [bottom] of room at its ends, every card staying where it is on the screen. */
-    fun reroom(top: Float, bottom: Float) {
-        val first = list.layoutInfo.visibleItemsInfo.firstOrNull() ?: return
-        val before = list.layoutInfo.beforeContentPadding
-        val padding = before - roomTop + top
-        roomTop = top
-        roomBottom = bottom
-        list.requestScrollToItem(first.index, (padding - (first.offset + before)).coerceAtLeast(0f).toInt())
-    }
-    /** Cuts the room given at the ends down to what is needed: a blank above the title or below the last entry, when they are on the screen. */
-    fun trimRoom() {
-        val info = list.layoutInfo
-        val low = info.beforeContentPadding - roomTop
-        val title = info.visibleItemsInfo.firstOrNull { it.index == 0 }
-        val footer = info.visibleItemsInfo.firstOrNull { it.index == draft.blocks.size + 1 }
-        reroom(
-            if (title != null) (top(title) - low).coerceAtLeast(0f) else 0f,
-            if (footer != null) (info.viewportSize.height - (top(footer) + footer.size)).toFloat().coerceAtLeast(0f) else 0f,
-        )
-    }
-    fun drop() {
-        val i = dragIndex ?: return
-        // The cards unfold with the dropped one where it was let go (as far as the list's ends allow).
-        val held = fingerY - grabPx
-        val room = list.layoutInfo.viewportSize.height.toFloat()
-        val low = list.layoutInfo.beforeContentPadding - roomTop
-        roomTop = room
-        roomBottom = room
-        list.requestScrollToItem(i + 1, (low + room - held).coerceAtLeast(0f).toInt())
-        settleOffset = 0f
-        dragIndex = null
-        dropIndex = i
-        settling = scope.launch {
-            withFrameNanos { }
-            withFrameNanos { }
-            trimRoom()
-            if (motion) Animatable(settleOffset).animateTo(0f, Motion.short()) { settleOffset = value }
-            settleOffset = 0f
-            dropIndex = null
-            // The room kept above the title (and below the last card) so nothing jumped while folded is given back: the list glides
-            // up to its normal top. Kept, it left a blank half screen above the workout's title until the page was left (the user's
-            // screenshot, 2026-11-19).
-            val fromTop = roomTop
-            val fromBottom = roomBottom
-            if (fromTop > 0f || fromBottom > 0f) {
-                if (motion) Animatable(1f).animateTo(0f, Motion.short()) { roomTop = fromTop * value; roomBottom = fromBottom * value }
-                roomTop = 0f
-                roomBottom = 0f
-            }
-        }
-    }
-    LaunchedEffect(dragIndex != null) {
-        var frames = 0
-        while (dragIndex != null) {
-            withFrameNanos { }
-            val i = dragIndex ?: break
-            // Once the folded list is laid out, the room it was given is cut down to what it needs, with the held card staying where it is.
-            if (++frames == 2) trimRoom()
-            // Near the top or bottom the list scrolls, faster the nearer the edge; the card stays under the finger.
-            val viewport = list.layoutInfo.viewportSize.height
-            val push = reorderPush(fingerY, viewport - pad.height - restBarPx.toFloat(), topZonePx, bottomZonePx)
-            if (push != 0f) list.scrollBy(push.coerceIn(-1f, 1f) * scrollPx)
-            // One step per frame, when the card's centre has passed the neighbour's centre.
-            val me = slot(i) ?: continue
-            val centre = fingerY - grabPx + me.size / 2f
-            val below = slot(i + 1)
-            val above = slot(i - 1)
-            val by = when {
-                below != null && centre > top(below) + below.size / 2f -> 1
-                above != null && centre < top(above) + above.size / 2f -> -1
-                else -> 0
-            }
-            if (by != 0) {
-                model.moveExercise(i, by)
-                haptic(Haptic.Tick)
-                dragIndex = i + by
-            }
-        }
-    }
+    val cards = rememberCardDrag(list, draft.blocks.size, { pad.height + restBarPx.toFloat() }) { i, by -> model.moveExercise(i, by) }
 
     // A card is known by its own id, so it glides when the order changes and the pad stays on it, even with an exercise there twice.
     val keys = remember(draft.blocks) { cardKeys(draft.blocks) }
@@ -558,9 +494,9 @@ fun ActiveScreen(model: AppModel) {
         val name = model.draft?.name ?: "Workout"
         val saved = model.finishWorkout()
         if (saved != null) {
-            // D16: the optional soft chime (the PR chime, quieter), off unless switched on beside the rest sound.
+            // D16: the optional finish sound (the chosen one, Rising triad until another is picked), off unless switched on beside the rest sound.
             model.buzz(Haptic.Heavy)
-            if (model.options.value["finish.chime"] == "on") model.platform.chime(0.5f)
+            if (model.options.value["finish.chime"] == "on") model.platform.finishSound(FinishTone.of(model.options.value["finish.tone"]), 0.7f)
             model.back()
             // What the workout came to, or just a word that it is saved.
             if (summary) model.open(Screen.Summary(saved))
@@ -581,7 +517,7 @@ fun ActiveScreen(model: AppModel) {
         if (request == "cancel") confirm = "cancel" else if (request == "finish") { if (model.validUnfinished(draft) > 0) confirm = "finish" else finish() }
     }
 
-    /** A card changed (or was removed, when [changed] is null): saved, and a set just ticked starts the rest (the model's own, so the notification's "Set done" does the same). */
+    /** A card changed (or was removed, when [changed] is null): saved, and a set just ticked starts the rest (the model's own). */
     fun blockChanged(index: Int, block: DraftBlock, changed: DraftBlock?) = model.blockChanged(index, block, changed)
 
     val feel = Feel(if (LocalMotion.current) "light" else "off")
@@ -599,8 +535,8 @@ fun ActiveScreen(model: AppModel) {
         object : PaddingValues {
             override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
             override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
-            override fun calculateTopPadding() = with(density) { roomTop.toDp() }
-            override fun calculateBottomPadding() = with(density) { roomBottom.toDp() } + padNow.value + barNow.value
+            override fun calculateTopPadding() = with(density) { cards.roomTop().toDp() }
+            override fun calculateBottomPadding() = with(density) { cards.roomBottom().toDp() } + padNow.value + barNow.value
         }
     }
     // A keyboard plugged into the phone types into the box the pad is on (C4): digits, point, Backspace; Enter is Next.
@@ -624,22 +560,12 @@ fun ActiveScreen(model: AppModel) {
             }
         }, containerColor = pageGround(),
         topBar = {
-            val now = nowMillis()
             Column(Modifier.statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = model::back) { Icon(CleanIcons.ChevronDown, "Minimise workout") }
                 // For the first five minutes cancelling is at hand up here, for a workout started by mistake; after that it is at the bottom.
                 if (early) DangerButton("Cancel", { confirm = "cancel" })
-                val rest = model.restEnd?.let { (it - now) / 1000 }?.takeIf { it > 0 }
-                // The rest in progress; a tap on it gives the ways to change it.
-                if (rest != null) Text(
-                    "Rest ${clock(rest)}", Modifier.weight(1f).clickable { restOptions = true }.minTouch().wrapContentHeight(Alignment.CenterVertically),
-                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
-                )
-                else Text(
-                    draft.lastDoneMillis?.let { "Since last set  ${clock((now - it) / 1000)}" } ?: "",
-                    Modifier.weight(1f), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                BarClock(model.restEnd, draft.lastDoneMillis) { restOptions = true }
                 // Back and forth between one exercise at a time and the whole list.
                 QuietButton(
                     if (focus) "All" else "Focus", { model.setOption("workout.focus", if (focus) "off" else "on") },
@@ -655,10 +581,7 @@ fun ActiveScreen(model: AppModel) {
             // The rest draining away, as a line under the bar.
             val end = model.restEnd
             if (end != null && model.restTotal > 0) {
-                // Read when drawing: a width read in composition recomposed the whole top bar each frame of the rest.
-                val left = animateFloatAsState(((end - now) / (model.restTotal * 1000f)).coerceIn(0f, 1f), Motion.clock(), label = "rest")
-                val bar = MaterialTheme.colorScheme.primary
-                Box(Modifier.fillMaxWidth().height(3.dp).background(MaterialTheme.colorScheme.surfaceVariant).drawBehind { drawRect(bar, size = androidx.compose.ui.geometry.Size(size.width * left.value, size.height)) })
+                RestLine(end, model.restTotal * 1000L, LocalMotion.current)
             }
             }
         },
@@ -671,42 +594,27 @@ fun ActiveScreen(model: AppModel) {
         ) }
         else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = listRoom) {
             item { WorkoutTitle(model, draft) }
-            itemsIndexed(draft.blocks, key = { i, _ -> keys[i] }) { index, block ->
+            itemsIndexed(if (whole) draft.blocks else draft.blocks.take(1), key = { i, _ -> keys[i] }) { index, block ->
+                if (!whole) TopFirstProbe.cards = maxOf(TopFirstProbe.cards, index + 1)
                 // Kept between redraws while nothing about it changes, so a key press redraws only the card it changed.
-                val collapsed = dragIndex != null
-                val lifted = dragIndex == index
+                val collapsed = cards.dragging() != null
+                val lifted = cards.dragging() == index
                 // Held from the pick-up until it has settled; it is not moved by the list's own placement.
-                val held = (dragIndex ?: dropIndex) == index
+                val held = cards.held() == index
                 val last = draft.blocks.lastIndex
                 val isNext = next == index
                 val reorder = remember(index, collapsed, lifted, held, last, isNext) {
                     Reorder(
                         collapsed = collapsed, lifted = lifted, held = held, canUp = index > 0, canDown = index < last,
                         move = { model.moveExercise(index, it) },
-                        start = { grab ->
-                            haptic(Haptic.Tick)
-                            settling?.cancel()
-                            settleOffset = 0f
-                            dropIndex = null
-                            // The card is held where it was touched, so it does not jump as it is picked up. Its name stays where it is
-                            // on the screen: the folded list is laid out around it, above it the cards before it and below it those after.
-                            grabPx = (grab ?: grabDefault) + foldedLift
-                            fingerY = (slot(index)?.let { top(it) } ?: 0) + grabPx - foldedLift
-                            val room = list.layoutInfo.viewportSize.height.toFloat()
-                            val low = list.layoutInfo.beforeContentPadding - roomTop
-                            roomTop = room
-                            roomBottom = room
-                            list.requestScrollToItem(index + 1, (low + room - (fingerY - grabPx)).coerceAtLeast(0f).toInt())
-                            dragIndex = index
-                        },
-                        drag = ::dragBy, end = ::drop, offset = ::heldOffset,
+                        start = { grab -> cards.start(index, grab) }, drag = cards.drag, end = cards.end, offset = cards.offset,
                         next = isNext, superset = { model.toggleSuperset(index) },
                     )
                 }
-                val glide = if (motion && !held) Modifier.animateItem(fadeInSpec = Motion.gap(), fadeOutSpec = Motion.gap(), placementSpec = Motion.part()) else Modifier
+                val glide = if (motion && !held) Modifier.animateItem(fadeInSpec = if (fadeIns) Motion.gap() else null, fadeOutSpec = Motion.gap(), placementSpec = Motion.part()) else Modifier
                 BlockCard(model, workouts, block, reorder, keys[index], pad, glide, onSwitch = { model.switchVariation(index, it) }, onUndo = offerUndo) { changed -> blockChanged(index, block, changed) }
             }
-            item {
+            if (whole) item {
                 Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     QuietButton("Add exercise", { picking = true }, Modifier.fillMaxWidth())
                     if (!early) DangerButton("Cancel workout", { confirm = "cancel" }, Modifier.fillMaxWidth())
@@ -771,6 +679,42 @@ fun ActiveScreen(model: AppModel) {
     }
 }
 
+/*
+ * The workout's clocks each read the time in a small piece of their own, so the tick of a second redraws only the words it changes and not the
+ * whole top bar or title (2026-12-03: each tick recomposed both, about 4 ms of the main thread a second on the emulator).
+ */
+
+/** The middle of the workout's top bar: the rest in progress, which a tap opens the ways to change ([onRest]), else the time since the last set ticked. */
+@Composable
+private fun RowScope.BarClock(restEnd: Long?, lastDone: Long?, onRest: () -> Unit) {
+    val now = nowMillis()
+    val rest = restEnd?.let { (it - now) / 1000 }?.takeIf { it > 0 }
+    if (rest != null) Text(
+        "Rest ${clock(rest)}", Modifier.weight(1f).clickable { onRest() }.minTouch().wrapContentHeight(Alignment.CenterVertically),
+        textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+    )
+    else Text(
+        lastDone?.let { "Since last set  ${clock((now - it) / 1000)}" } ?: "",
+        Modifier.weight(1f), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** The rest draining away, as a line under the top bar ([rememberRestLeft]: drawn again only when it moves a pixel, and read when drawing). */
+@Composable
+private fun RestLine(end: Long, totalMillis: Long, motion: Boolean) {
+    var lineWidth by remember { mutableStateOf(0) }
+    val left = rememberRestLeft(end, totalMillis, nowMillis(), lineWidth, motion)
+    val bar = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxWidth().height(3.dp).onSizeChanged { lineWidth = it.width }.background(MaterialTheme.colorScheme.surfaceVariant).drawBehind { drawRect(bar, size = androidx.compose.ui.geometry.Size(size.width * left.value, size.height)) })
+}
+
+/** The time the workout has run, under its name (or the day a past workout is logged for); it travels with the banner's clock ([MorphText]). */
+@Composable
+private fun WorkoutClock(pastDate: String?, startMillis: Long) {
+    val clockText = pastDate?.let { "Logging for " + prettyDate(it) } ?: clock((nowMillis() - startMillis) / 1000)
+    MorphText(androidx.compose.ui.text.AnnotatedString(clockText), "clock", onPage = true, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 /** The workout's name, to rename, over the time it has run (or the day it is logged for). */
 @Composable
 private fun WorkoutTitle(model: AppModel, draft: Draft) {
@@ -801,10 +745,21 @@ private fun WorkoutTitle(model: AppModel, draft: Draft) {
             textStyle = nameStyle,
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         )
-        val clockText = draft.pastDate?.let { "Logging for " + prettyDate(it) } ?: clock((nowMillis() - draft.startMillis) / 1000)
-        MorphText(androidx.compose.ui.text.AnnotatedString(clockText), "clock", onPage = true, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        // The workout has no menu of its own: the tag, always optional, is set down quietly beside the note, on one line.
-        NoteLine(draft.note, { model.putDraft(draft.copy(note = it)) }) { TagLine(model, draft.tag) { model.putDraft(draft.copy(tag = it)) } }
+        // Round 47: beside the clock, about how long is left, from the sets not ticked and this workout's own pace ([clean.core.secondsPerSet]).
+        val workouts by model.workouts.collectAsState()
+        val perSet = remember(workouts, draft.name) { clean.core.secondsPerSet(workouts, draft.name) }
+        val setsLeft = draft.blocks.sumOf { b -> b.items.count { it is DraftSet && !it.done } }
+        val left = if (draft.pastDate == null && draft.editOf == null) clean.core.timeLeftWords(setsLeft, perSet) else null
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WorkoutClock(draft.pastDate, draft.startMillis)
+            if (left != null) Text(" · $left", Modifier.testTag("time left"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // The workout has no menu of its own: the tag and the gym (Round 55), both optional, are set down quietly beside the note, on one line,
+        // so the page is no taller for them.
+        NoteLine(draft.note, { model.putDraft(draft.copy(note = it)) }) {
+            TagLine(model, draft.tag) { model.putDraft(draft.copy(tag = it)) }
+            GymLine(model, draft.gym, live = true, Modifier.padding(start = Space.l)) { model.putDraft(model.draft?.copy(gym = it)) }
+        }
     }
 }
 
@@ -901,6 +856,152 @@ fun reorderPush(fingerY: Float, visibleBottom: Float, topZone: Float, bottomZone
     else -> 0f
 }.coerceIn(-1f, 1f)
 
+/** Holding and dragging the cards of a list whose first item is a title and whose last is a footer; the workout page and the page that corrects a finished one. */
+internal class CardDrag(
+    val roomTop: () -> Float, val roomBottom: () -> Float,
+    /** The card under the finger, and that card or the one still settling. */
+    val dragging: () -> Int?, val held: () -> Int?,
+    val start: (Int, Float?) -> Unit, val drag: (Float) -> Unit, val end: () -> Unit, val offset: () -> Float,
+)
+
+@Composable
+internal fun rememberCardDrag(list: LazyListState, count: Int, cover: () -> Float, move: (Int, Int) -> Unit): CardDrag {
+    val countNow by rememberUpdatedState(count)
+    val coverNow by rememberUpdatedState(cover)
+    val moveNow by rememberUpdatedState(move)
+    val haptic = rememberHaptic()
+    val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
+    val density = LocalDensity.current
+    // Holding an exercise's name folds every card down to its name; dragging then moves it among
+    // the others, and letting go unfolds them again. The held card is drawn where the finger is
+    // (`fingerY` against its slot in the list), so it does not jump when it swaps with a neighbour,
+    // and it swaps when its centre passes the neighbour's centre.
+    var dragIndex by remember { mutableStateOf<Int?>(null) }
+    // The card still settling into its slot after the finger lifted, and how far it is from it.
+    var dropIndex by remember { mutableStateOf<Int?>(null) }
+    var settleOffset by remember { mutableStateOf(0f) }
+    var fingerY by remember { mutableStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    // Where the finger took hold of the card, from the card's top (the middle of the name row until a card says), and how near an edge the list scrolls.
+    val grabDefault = with(density) { 34.dp.toPx() }
+    var grabPx by remember { mutableStateOf(grabDefault) }
+    val topZonePx = with(density) { REORDER_TOP_ZONE.toPx() }
+    val bottomZonePx = with(density) { REORDER_BOTTOM_ZONE.toPx() }
+    // A folded card's name sits this far lower in its row than the unfolded card's (the row is 52 dp, the unfolded one 48), so the folded card starts that much higher.
+    val foldedLift = with(density) { 2.dp.toPx() }
+    // Room above and below the list while it is folded, so the folded list can sit around the held name wherever that is on the screen.
+    var roomTop by remember { mutableStateOf(0f) }
+    var roomBottom by remember { mutableStateOf(0f) }
+    val scrollPx = with(density) { 12.dp.toPx() }
+    /** The list's entry for the card at [index]; the item before the cards is the title. */
+    fun slot(index: Int) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index + 1 }
+    /** Where an entry's top is on the screen (its offset counts from the list's padded start). */
+    fun top(item: androidx.compose.foundation.lazy.LazyListItemInfo) = item.offset + list.layoutInfo.beforeContentPadding
+    /** How far the held card is drawn from its slot. */
+    fun heldOffset(): Float = dragIndex?.let { i -> slot(i)?.let { fingerY - grabPx - top(it) } } ?: settleOffset
+    fun dragBy(dy: Float) { if (dragIndex != null) fingerY += dy }
+    /** Gives the list [top] and [bottom] of room at its ends, every card staying where it is on the screen. */
+    fun reroom(top: Float, bottom: Float) {
+        val first = list.layoutInfo.visibleItemsInfo.firstOrNull() ?: return
+        val before = list.layoutInfo.beforeContentPadding
+        val padding = before - roomTop + top
+        roomTop = top
+        roomBottom = bottom
+        list.requestScrollToItem(first.index, (padding - (first.offset + before)).coerceAtLeast(0f).toInt())
+    }
+    /** Cuts the room given at the ends down to what is needed: a blank above the title or below the last entry, when they are on the screen. */
+    fun trimRoom() {
+        val info = list.layoutInfo
+        val low = info.beforeContentPadding - roomTop
+        val title = info.visibleItemsInfo.firstOrNull { it.index == 0 }
+        val footer = info.visibleItemsInfo.firstOrNull { it.index == countNow + 1 }
+        reroom(
+            if (title != null) (top(title) - low).coerceAtLeast(0f) else 0f,
+            if (footer != null) (info.viewportSize.height - (top(footer) + footer.size)).toFloat().coerceAtLeast(0f) else 0f,
+        )
+    }
+    fun drop() {
+        val i = dragIndex ?: return
+        // The cards unfold with the dropped one where it was let go (as far as the list's ends allow).
+        val held = fingerY - grabPx
+        val room = list.layoutInfo.viewportSize.height.toFloat()
+        val low = list.layoutInfo.beforeContentPadding - roomTop
+        roomTop = room
+        roomBottom = room
+        list.requestScrollToItem(i + 1, (low + room - held).coerceAtLeast(0f).toInt())
+        settleOffset = 0f
+        dragIndex = null
+        dropIndex = i
+        settling = scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            trimRoom()
+            if (motion) Animatable(settleOffset).animateTo(0f, Motion.short()) { settleOffset = value }
+            settleOffset = 0f
+            dropIndex = null
+            // The room kept above the title (and below the last card) so nothing jumped while folded is given back: the list glides
+            // up to its normal top. Kept, it left a blank half screen above the workout's title until the page was left (the user's
+            // screenshot, 2026-11-19).
+            val fromTop = roomTop
+            val fromBottom = roomBottom
+            if (fromTop > 0f || fromBottom > 0f) {
+                if (motion) Animatable(1f).animateTo(0f, Motion.short()) { roomTop = fromTop * value; roomBottom = fromBottom * value }
+                roomTop = 0f
+                roomBottom = 0f
+            }
+        }
+    }
+    LaunchedEffect(dragIndex != null) {
+        var frames = 0
+        while (dragIndex != null) {
+            withFrameNanos { }
+            val i = dragIndex ?: break
+            // Once the folded list is laid out, the room it was given is cut down to what it needs, with the held card staying where it is.
+            if (++frames == 2) trimRoom()
+            // Near the top or bottom the list scrolls, faster the nearer the edge; the card stays under the finger.
+            val viewport = list.layoutInfo.viewportSize.height
+            val push = reorderPush(fingerY, viewport - coverNow(), topZonePx, bottomZonePx)
+            if (push != 0f) list.scrollBy(push.coerceIn(-1f, 1f) * scrollPx)
+            // One step per frame, when the card's centre has passed the neighbour's centre.
+            val me = slot(i) ?: continue
+            val centre = fingerY - grabPx + me.size / 2f
+            // Never past the ends: the entries before and after the cards are the title and the footer.
+            val below = if (i < countNow - 1) slot(i + 1) else null
+            val above = if (i > 0) slot(i - 1) else null
+            val by = when {
+                below != null && centre > top(below) + below.size / 2f -> 1
+                above != null && centre < top(above) + above.size / 2f -> -1
+                else -> 0
+            }
+            if (by != 0) {
+                moveNow(i, by)
+                haptic(Haptic.Tick)
+                dragIndex = i + by
+            }
+        }
+    }
+    fun start(index: Int, grab: Float?) {
+        haptic(Haptic.Tick)
+        settling?.cancel()
+        settleOffset = 0f
+        dropIndex = null
+        // The card is held where it was touched, so it does not jump as it is picked up. Its name stays where it is
+        // on the screen: the folded list is laid out around it, above it the cards before it and below it those after.
+        grabPx = (grab ?: grabDefault) + foldedLift
+        fingerY = (slot(index)?.let { top(it) } ?: 0) + grabPx - foldedLift
+        val room = list.layoutInfo.viewportSize.height.toFloat()
+        val low = list.layoutInfo.beforeContentPadding - roomTop
+        roomTop = room
+        roomBottom = room
+        list.requestScrollToItem(index + 1, (low + room - (fingerY - grabPx)).coerceAtLeast(0f).toInt())
+        dragIndex = index
+    }
+    return remember {
+        CardDrag({ roomTop }, { roomBottom }, { dragIndex }, { dragIndex ?: dropIndex }, ::start, ::dragBy, ::drop, ::heldOffset)
+    }
+}
+
 /** What a card needs to be moved among the others: from its menu, or by holding its name and dragging. */
 private class Reorder(
     val collapsed: Boolean, val lifted: Boolean, val canUp: Boolean, val canDown: Boolean,
@@ -929,7 +1030,7 @@ class SetContext(
 
 /** What one [SetContext] was made from; the context is the current one while all of these are the same. */
 private class SetContextEntry(
-    val workouts: List<Workout>, val rule: OneRm, val bodyweights: clean.core.Bodyweights, val scheme: Progression?, val paired: Boolean,
+    var workouts: List<Workout>, val sessions: List<clean.core.Session>, val rule: OneRm, val bodyweights: clean.core.Bodyweights, val scheme: Progression?, val paired: Boolean,
     val loadType: LoadType, val unit: String, val context: SetContext,
 )
 
@@ -943,7 +1044,11 @@ fun AppModel.setContextFor(
     val type = loadTypeOf(exercise)
     val unit = unitOf(exercise)
     (setContextCache[exercise] as? SetContextEntry)?.let { e ->
-        if (e.workouts === workouts && e.rule == rule && e.bodyweights === bodyweights && e.scheme == scheme && e.paired == paired && e.loadType == type && e.unit == unit) return e.context
+        if (e.rule == rule && e.bodyweights === bodyweights && e.scheme == scheme && e.paired == paired && e.loadType == type && e.unit == unit) {
+            if (e.workouts === workouts) return e.context
+            // Round 48: another workout saved or deleted leaves this exercise's sessions as they were, and the context with them.
+            if (sessionsIn(workouts, exercise) == e.sessions) { e.workouts = workouts; return e.context }
+        }
     }
     val done = sessionsIn(workouts, exercise)
     val last = done.lastOrNull()
@@ -953,7 +1058,7 @@ fun AppModel.setContextFor(
         else nextFor(carriedSets(last, false, Side.LEFT), sc, type) to emptyList()
     } ?: (emptyList<Target>() to emptyList())
     val made = SetContext(unit, type, done, recordsBySide(done, rule, type, bodyweights::at), prBestsBySide(done, type, bodyweights::at, rule), left, right)
-    setContextCache[exercise] = SetContextEntry(workouts, rule, bodyweights, scheme, paired, type, unit, made)
+    setContextCache[exercise] = SetContextEntry(workouts, done, rule, bodyweights, scheme, paired, type, unit, made)
     return made
 }
 
@@ -963,6 +1068,8 @@ fun shortVariation(name: String, overall: String): String {
     return when {
         rest.isEmpty() -> "Standard"
         rest.startsWith("(") && rest.endsWith(")") && rest.count { it == '(' } == 1 -> rest.substring(1, rest.length - 1)
+        // Round 57: stacked labels, `(Neutral Grip) (Shoulder Width)`, read as `Neutral Grip · Shoulder Width`.
+        rest.startsWith("(") && rest.endsWith(")") && ") (" in rest && rest.count { it == '(' } == rest.count { it == ')' } -> rest.substring(1, rest.length - 1).split(") (").joinToString(" · ")
         else -> rest
     }
 }
@@ -1280,13 +1387,15 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             Caption(side)
                             Text(
                                 if (cardio) "km × min" else if (timed) "$unit × sec" else "$unit × reps", maxLines = 1,
+                                modifier = if (cardio) Modifier else Modifier.unitHold(model, block.exercise, unit),
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 } else {
                     Caption("Previous", Modifier.weight(1f), TextAlign.Center)
-                    Caption(if (cardio) "km" else unit, Modifier.width(84.dp), TextAlign.Center)
+                    // Round 55: holding the unit switches this exercise between kg and lb (the user's ask; AppModel.flipUnit).
+                    Caption(if (cardio) "km" else unit, Modifier.width(84.dp).then(if (cardio) Modifier else Modifier.unitHold(model, block.exercise, unit)), TextAlign.Center)
                     Caption(if (cardio) "min" else if (timed) "sec" else "reps", Modifier.width(84.dp), TextAlign.Center)
                     Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) { Icon(CleanIcons.Check, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
@@ -1305,19 +1414,27 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
             val rightOf = if (paired) sidePairs(block.items.map { it is DraftSet }).mapNotNull { (l, r) -> r?.let { l to it } }.toMap() else emptyMap()
             val rights = rightOf.values.toSet()
             val leftOf = rightOf.entries.associate { (l, r) -> r to l }
-            val live = liveRecords(block, contexts, bodyweight, rule)
+            val seasoned = remember(workouts) { clean.core.isSeasonedOn(workouts.size, workouts.firstOrNull()?.date, LocalDate.now()) }
+            val earned = liveRecords(block, contexts, bodyweight, rule, seasoned)
+            // Settings, In a workout, "Show PRs during a workout" (kv `workout.prs`, on unless "off"; Round 47, the user's word): off, a set shows
+            // no badge, gold wash or edge and nothing chimes; Finish and the workout's page still show every record.
+            val showPrs = model.flag("workout.prs")
+            val live = if (showPrs) earned else emptyMap()
             // A set ticked now that earns a new estimated 1RM gets a chime and a heavy buzz, once (once per round when either half does);
-            // those that had already earned one when the card appeared are not celebrated again.
-            val celebrated = remember { live.filterValues { PrKind.ONE_RM in it }.keys.map { leftOf[it] ?: it }.toMutableSet() }
+            // those that had already earned one when the card appeared are not celebrated again (read from what was earned, so switching the
+            // setting on mid-workout does not celebrate old ones).
+            val celebrated = remember { earned.filterValues { PrKind.ONE_RM in it }.keys.map { leftOf[it] ?: it }.toMutableSet() }
             val motion = LocalMotion.current
-            LaunchedEffect(live) {
-                val fresh = live.filterValues { PrKind.ONE_RM in it }.keys.map { leftOf[it] ?: it }.toSet().filter { celebrated.add(it) }
-                if (fresh.isNotEmpty() && motion) {
+            LaunchedEffect(earned) {
+                val fresh = earned.filterValues { PrKind.ONE_RM in it }.keys.map { leftOf[it] ?: it }.toSet().filter { celebrated.add(it) }
+                if (fresh.isNotEmpty() && motion && showPrs) {
                     model.buzz(Haptic.Heavy)
                     model.platform.chime()
                 }
             }
             var setNumber = 0
+            // How many warm-ups and drop sets have come so far, for what a screen reader calls each ("Warm-up 2", [spokenSetName]).
+            val ofKind = HashMap<SetType, Int>()
             // Focus mode: the first set not ticked (a half of a pair, or a set), for the page above the card.
             var focusInfo: FocusInfo? = null
             val rowsTotal = block.items.count { it is DraftSet } - rights.size
@@ -1336,6 +1453,8 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                     setNumber++
                     // A round is numbered unless every half it has is a warm-up; a round whose halves differ shows its number, each half its own letter.
                     if (roundCounts(item.type, other?.type)) position++
+                    val kind = roundKind(item.type, other?.type) ?: SetType.NORMAL
+                    ofKind[kind] = (ofKind[kind] ?: 0) + 1
                 }
                 // Each set is read against its own variation: its unit, how it is logged, its last session and its PRs.
                 val name = item.exercise ?: block.exercise
@@ -1374,7 +1493,9 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 }
                 lastSet = item
                 return SetView(
-                    index, item, name, c, (roundKind(item.type, other?.type) ?: SetType.NORMAL).let { if (it == SetType.NORMAL) position.toString() else it.letter }, "Set $setNumber",
+                    index, item, name, c, (roundKind(item.type, other?.type) ?: SetType.NORMAL).let { if (it == SetType.NORMAL) position.toString() else it.letter },
+                    // Spoken as shown (Round 47, the user's pick): working set 1 after two warm-ups is "Set 1", not "Set 3".
+                    (roundKind(item.type, other?.type) ?: SetType.NORMAL).let { spokenSetName(it, position, ofKind[it] ?: 1) },
                     before, aim, lastWeight, lastReps, hintWeight, hintReps, if (target == null) 0 else if (target.reps) 2 else 1, meta, shown,
                 ).also { views[index] = it }
             }
@@ -1382,6 +1503,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 when (item) {
                     is DraftNote -> {
                         position = 0
+                        ofKind.clear()
                         TextField(
                             value = item.text,
                             onValueChange = { replace(index, DraftNote(it)) },
@@ -1586,10 +1708,13 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                         "The sets not ticked yet carry on under the variation you pick, which keeps its own previous values and PRs.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // The ones already done come first, then the few built in for this exercise; the rest of a big group waits behind a line.
-                    val done = variations.filter { it != block.exercise && model.hasHistory(it) }
-                    val own = remember(settings, block.exercise) { model.suggestedVariations(block.exercise) }.filter { it !in done }
-                    val rest = variations.filter { it != block.exercise && it !in done && it !in own }
+                    // The ones already done, then the few built in for this exercise; the rest of a big group waits behind a line. Round 55 (the
+                    // user's ask): within each, the ones most like this one come first (on Shoulder Press (Cable), the other cable ones before band or
+                    // machine), then the ones done most lately, then A to Z.
+                    val order = remember(block.exercise, workouts) { variationOrder(block.exercise) { v -> model.sessionsIn(workouts, v).lastOrNull()?.date } }
+                    val done = variations.filter { it != block.exercise && model.hasHistory(it) }.sortedWith(order)
+                    val own = remember(settings, block.exercise) { model.suggestedVariations(block.exercise) }.filter { it !in done }.sortedWith(order)
+                    val rest = variations.filter { it != block.exercise && it !in done && it !in own }.sortedWith(order)
                     for (v in done) TextButton(onClick = { onSwitch(v); switching = false }) { Text(v) }
                     for (v in if (showAll) own + rest else own) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1738,7 +1863,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                 SetType.NORMAL -> "1, 2, 3  A normal working set."
                                 SetType.WARMUP -> "W  Warm-up: left out of set counts, volume and PRs."
                                 SetType.FAILURE -> "F  Taken to failure: counts like a normal set."
-                                SetType.DROP -> "D  Drop set: counts in sets and volume, but sets no PRs."
+                                SetType.DROP -> "D  Drop set: counts in sets, volume and PRs."
                             },
                             color = typeColor(type),
                         )
@@ -1806,7 +1931,7 @@ fun ProgressionDialog(model: AppModel, exercise: String, unit: String, sessions:
  * workout. By position in [block]. Cardio earns none. In a left and right card each half is judged
  * against its own side's history.
  */
-private fun liveRecords(block: DraftBlock, contexts: Map<String, SetContext>, bodyweight: Double?, rule: OneRm): Map<Int, Set<PrKind>> {
+private fun liveRecords(block: DraftBlock, contexts: Map<String, SetContext>, bodyweight: Double?, rule: OneRm, seasoned: Boolean = false): Map<Int, Set<PrKind>> {
     val kinds = HashMap<Int, Set<PrKind>>()
     val sides = HashMap<Int, Side>()
     if (block.paired) for ((left, right) in sidePairs(block.items.map { it is DraftSet })) {
@@ -1823,7 +1948,9 @@ private fun liveRecords(block: DraftBlock, contexts: Map<String, SetContext>, bo
             val kg = parseNumber(set.weight)?.let { toKg(it, c.unit) }
             if (c.loadType == LoadType.TIMED) PrSet(set.type, kg, null, parseNumber(set.reps)) else PrSet(set.type, kg, set.reps.trim().toIntOrNull(), null, set.rpe.toDoubleOrNull())
         }
-        c.bests.judge(sets, mine.map { sides[it.index] }, c.loadType, bodyweight, rule, commit = false).forEachIndexed { i, set -> kinds[mine[i].index] = set }
+        // Round 55: a seasoned lifter's first session of an exercise (or variation) is grey, as it will be saved (prsOf).
+        val firstSession = seasoned && c.sessions.isEmpty()
+        c.bests.judge(sets, mine.map { sides[it.index] }, c.loadType, bodyweight, rule, commit = false).forEachIndexed { i, set -> kinds[mine[i].index] = if (firstSession) set.asFirstSession() else set }
     }
     return kinds
 }
@@ -1868,6 +1995,9 @@ private fun SetRow(
     onRecord: () -> Unit,
     onChange: (DraftSet?) -> Unit,
     onTick: () -> Unit,
+    /** The tour's marks on the two boxes together and on the tick (`Modifier.tourTarget`); nothing for a real workout. */
+    fieldsMark: Modifier = Modifier,
+    tickMark: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
     val colors = LocalCleanColors.current
@@ -1927,7 +2057,7 @@ private fun SetRow(
     SetSwipe(set.done, onTick, { removeRow(true) }) {
     Column {
     Row(
-        Modifier.padding(horizontal = Space.xs).then(bounds).onGloballyPositioned { places[0] = it }.prEdge(landing.isNotEmpty()).doneTint(set.done, skin.rowDone).padding(start = Space.xs, end = Space.s, top = Space.xs, bottom = Space.xs),
+        Modifier.padding(horizontal = Space.xs).then(bounds).onGloballyPositioned { places[0] = it }.prEdge(landing.isNotEmpty()).prWash(record.any { !it.matched }).doneTint(set.done, skin.rowDone).padding(start = Space.xs, end = Space.s, top = Space.xs, bottom = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The set's number or letter; tapping it changes the type or removes the set.
@@ -1935,7 +2065,7 @@ private fun SetRow(
         Box(
             Modifier.width(44.dp).requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp).onGloballyPositioned { places[1] = it }
                 .clickable(onClickLabel = "Change type") { if (host != null) host.show(places[1], places[0], "Change type", typeItems) else menu = true }
-                .semantics { contentDescription = "$spoken, $typeWords${if (set.rpe.isEmpty()) "" else ", RPE ${set.rpe}"}. Change type" },
+                .semantics { contentDescription = "$spoken${if (set.type.numbered) ", $typeWords" else ""}${if (set.rpe.isEmpty()) "" else ", RPE ${set.rpe}"}. Change type" },
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1963,6 +2093,7 @@ private fun SetRow(
         }
         val weightUnit = if (loadType == LoadType.CARDIO) "kilometres" else if (unit == "lb") "pounds" else "kilograms"
         val repsUnit = if (loadType == LoadType.CARDIO) "minutes" else if (loadType == LoadType.TIMED) "seconds" else "reps"
+        Row(fieldsMark, verticalAlignment = Alignment.CenterVertically) {
         PadField(set.weight, hintWeight, focus == 1, Modifier.width(84.dp).padding(horizontal = Space.xs), "$spoken $weightWord, ${if (set.weight.isEmpty()) "empty" else "${set.weight} $weightUnit"}", tint = if (beatsBest) MaterialTheme.colorScheme.primary else null) { onFocus(false) }
         Box(Modifier.width(84.dp).padding(horizontal = Space.xs)) {
             PadField(set.reps, hintReps, focus == 2, Modifier.fillMaxWidth(), "$spoken $repsWord, ${if (set.reps.isEmpty()) "empty" else "${set.reps} $repsUnit"}") { onFocus(true) }
@@ -1972,12 +2103,13 @@ private fun SetRow(
                 color = colors.done, style = MaterialTheme.typography.labelMedium,
             )
         }
+        }
         // The whole cell is the checkbox; the press ripple stays on the box drawn in it. Correcting a finished workout has no ticks:
         // the place stays, empty, so the boxes line up as in a workout.
         val tickSource = remember { MutableInteractionSource() }
         val noTicks = LocalDraftSlot.current?.correcting == true
         Box(
-            Modifier.width(44.dp).requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp).padGround()
+            Modifier.width(44.dp).requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp).then(tickMark).padGround()
                 .then(if (noTicks) Modifier else Modifier.toggleable(set.done, tickSource, null, role = Role.Checkbox) { onTick() }
                     .semantics { contentDescription = spoken; stateDescription = if (set.done) "done" else "not done" }),
             contentAlignment = Alignment.Center,
@@ -2815,6 +2947,17 @@ fun CorrectScreen(model: AppModel) {
         slot.put(current.copy(blocks = blocks))
     }
 
+    val list = rememberLazyListState()
+    val motion = LocalMotion.current
+    val cards = rememberCardDrag(list, draft.blocks.size, { pad.height.toFloat() }) { i, by -> model.moveExercise(i, by, slot) }
+    val listRoom = remember(density) {
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
+            override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
+            override fun calculateTopPadding() = with(density) { cards.roomTop().toDp() }
+            override fun calculateBottomPadding() = with(density) { cards.roomBottom().toDp() }
+        }
+    }
     // A swipe that would tick a set does nothing here; one that removes still removes.
     val feel = Feel(if (LocalMotion.current) "light" else "off")
     CompositionLocalProvider(LocalFeel provides feel, LocalDraftSlot provides slot, LocalPad provides pad) {
@@ -2822,9 +2965,7 @@ fun CorrectScreen(model: AppModel) {
             modifier = Modifier.closePadOnTap(pad).imePadding(), containerColor = pageGround(),
             topBar = {
                 // The page's own bar, as every page has; Back asks first when something was changed.
-                androidx.compose.runtime.CompositionLocalProvider(LocalPageBackdrop provides null) { BackBar("Correct workout", ::leave) {
-                    MainButton("Save", ::save, Modifier.padding(end = Space.s), enabled = timesOk, contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.s))
-                } }
+                androidx.compose.runtime.CompositionLocalProvider(LocalPageBackdrop provides null) { BackBar("Correct workout", ::leave) }
             },
             bottomBar = {
                 AnimatedVisibility(pad.target != null, enter = Motion.appear(LocalMotion.current), exit = Motion.vanish(LocalMotion.current)) {
@@ -2836,24 +2977,33 @@ fun CorrectScreen(model: AppModel) {
                 }
             },
         ) { padding ->
-            LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-                item { CorrectHeader(model, draft) }
-                itemsIndexed(draft.blocks, key = { i, _ -> keys[i] }) { index, block ->
-                    val last = draft.blocks.lastIndex
-                    // Moved from the card's menu; there is no holding and dragging here.
-                    val reorder = remember(index, last) {
-                        Reorder(
-                            collapsed = false, lifted = false, canUp = index > 0, canDown = index < last, move = { model.moveExercise(index, it, slot) },
-                            start = {}, drag = {}, end = {}, held = false, offset = { 0f }, next = false, superset = { model.toggleSuperset(index, slot) },
-                        )
+            Box(Modifier.padding(padding).fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = listRoom) {
+                    item { CorrectHeader(model, draft) }
+                    itemsIndexed(draft.blocks, key = { i, _ -> keys[i] }) { index, block ->
+                        val last = draft.blocks.lastIndex
+                        val collapsed = cards.dragging() != null
+                        val lifted = cards.dragging() == index
+                        val held = cards.held() == index
+                        val reorder = remember(index, last, collapsed, lifted, held) {
+                            Reorder(
+                                collapsed = collapsed, lifted = lifted, held = held, canUp = index > 0, canDown = index < last, move = { model.moveExercise(index, it, slot) },
+                                start = { grab -> cards.start(index, grab) }, drag = cards.drag, end = cards.end, offset = cards.offset,
+                                next = false, superset = { model.toggleSuperset(index, slot) },
+                            )
+                        }
+                        val glide = if (motion && !held) Modifier.animateItem(placementSpec = Motion.part()) else Modifier
+                        BlockCard(model, workouts, block, reorder, keys[index], pad, glide, onSwitch = { model.switchVariation(index, it, slot) }, onUndo = offerUndo) { changed -> blockChanged(index, block, changed) }
                     }
-                    BlockCard(model, workouts, block, reorder, keys[index], pad, Modifier, onSwitch = { model.switchVariation(index, it, slot) }, onUndo = offerUndo) { changed -> blockChanged(index, block, changed) }
+                    item { Spacer(Modifier.height(120.dp)) }
                 }
-                item {
-                    Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                        QuietButton("Add exercise", { picking = true }, Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(120.dp))
-                    }
+                // The page's options float over the list, so they are at hand however long the workout is. The number pad takes their place.
+                if (pad.target == null && cards.dragging() == null) Row(
+                    Modifier.align(Alignment.BottomCenter).padding(Space.l).glass(cardShape()).padding(Space.s).testTag("correct options"),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QuietButton("Add exercise", { picking = true })
+                    MainButton("Save", ::save, enabled = timesOk)
                 }
             }
         }
@@ -2887,7 +3037,10 @@ private fun CorrectHeader(model: AppModel, draft: Draft) {
             textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         )
-        NoteLine(draft.note, { model.putCorrection(draft.copy(note = it)) }) { TagLine(model, draft.tag) { model.putCorrection(draft.copy(tag = it)) } }
+        NoteLine(draft.note, { model.putCorrection(draft.copy(note = it)) }) {
+            TagLine(model, draft.tag) { model.putCorrection(draft.copy(tag = it)) }
+            GymLine(model, draft.gym, live = false, Modifier.padding(start = Space.l)) { model.putCorrection(model.correction?.copy(gym = it)) }
+        }
         if (start != null && end != null) {
             // Moving the start keeps the end where it is, so the length follows; moving the end changes only the length.
             LabelValue("Start", prettyDate(clean.core.STRONG_DATE_FORMAT.format(start))) { platform.pickDateTime(start) { put(it, end) } }
@@ -2913,4 +3066,84 @@ fun padKeyOf(key: Key): String? = when (key) {
     Key.Period, Key.NumPadDot, Key.Comma, Key.NumPadComma -> "."
     Key.Backspace -> "back"
     else -> null
+}
+
+/**
+ * The tour's practice workout (rules in docs/design.md, "Round 45"): the workout page as it looks with one exercise under way, drawn from the page's own
+ * pieces (its top bar, [SetRow], [RestBar]) over made-up values held here and nowhere else. It is not a workout: no draft, nothing written, no rest
+ * alarm, notice or widget; the tour's layer over it takes every touch. From [TOUR_REST_STEP] on, its first set is ticked and a short rest runs.
+ * The parts the tour lights register themselves with `Modifier.tourTarget`.
+ */
+@Composable
+fun TourWorkout(model: AppModel, step: Int, modifier: Modifier = Modifier, contentAlpha: () -> Float = { 1f }) {
+    val profile by model.profile.collectAsState()
+    val unit = profile?.unit ?: "kg"
+    val lb = unit == "lb"
+    val weight = if (lb) "135" else "60"
+    val before = if (lb) "130" else "57.5"
+    val ticked = step >= clean.core.TOUR_REST_STEP
+    // Made up for the tour: one exercise, three sets, the first one typed in.
+    val sets = listOf(DraftSet(weight = weight, reps = "8", done = ticked), DraftSet(), DraftSet())
+    val started = remember { currentMillis() - 12 * 60_000L }
+    // A short rest from the tick, counted here: the app's own rest (and its alarm and notice) is never started.
+    val restSeconds = 90
+    val restEnd = remember(ticked) { if (ticked) currentMillis() + restSeconds * 1000L else null }
+    val kept = remember(restEnd) { longArrayOf(restEnd ?: 0L, restSeconds.toLong()) }
+    val now = nowMillis()
+    val motion = LocalMotion.current
+    CompositionLocalProvider(LocalFeel provides Feel(tick = "off"), LocalSolidGlass provides true) {
+    Box(modifier.fillMaxSize().background(pageGround())) {
+        Column(Modifier.fillMaxSize().graphicsLayer { alpha = contentAlpha() }.statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {}) { Icon(CleanIcons.ChevronDown, "Minimise workout") }
+                val rest = restEnd?.let { (it - now) / 1000 }?.takeIf { it > 0 }
+                if (rest != null) Text(
+                    "Rest ${clock(rest)}", Modifier.weight(1f), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+                ) else Spacer(Modifier.weight(1f))
+                QuietButton("Focus", {}, Modifier.padding(end = Space.s), contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.s))
+                MainButton("Finish", {}, Modifier.padding(end = Space.s).tourTarget(model, clean.core.TourTarget.FINISH), contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.s))
+            }
+            if (restEnd != null) {
+                var lineWidth by remember { mutableStateOf(0) }
+                val left = rememberRestLeft(restEnd, restSeconds * 1000L, now, lineWidth, motion)
+                val bar = MaterialTheme.colorScheme.primary
+                Box(Modifier.fillMaxWidth().height(3.dp).onSizeChanged { lineWidth = it.width }.background(MaterialTheme.colorScheme.surfaceVariant).drawBehind { drawRect(bar, size = androidx.compose.ui.geometry.Size(size.width * left.value, size.height)) })
+            }
+            Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
+                Text("Practice workout", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(clock((now - started) / 1000), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.fillMaxWidth().padding(vertical = Space.s)) {
+                Text("Bench Press (Barbell)", Modifier.padding(start = Space.l, end = Space.xs).heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(Modifier.padding(start = Space.s, end = Space.m, top = Space.s, bottom = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                    Caption("Set", Modifier.width(44.dp), TextAlign.Center)
+                    Caption("Previous", Modifier.weight(1f), TextAlign.Center)
+                    Caption(unit, Modifier.width(84.dp), TextAlign.Center)
+                    Caption("reps", Modifier.width(84.dp), TextAlign.Center)
+                    Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) { Icon(CleanIcons.Check, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                val current = sets.indexOfFirst { !it.done }
+                sets.forEachIndexed { i, set ->
+                    SetRow(
+                        set = set, label = "${i + 1}", spoken = "Set ${i + 1}", unit = unit, loadType = LoadType.NORMAL,
+                        previous = AnnotatedString("$before $unit × 8"), aimed = false, hintWeight = weight, hintReps = "8",
+                        // The first set beats last time's weight, so once ticked it shows the plaque, as a real one would.
+                        record = if (i == 0 && set.done) setOf(PrKind.WEIGHT) else emptySet(),
+                        beatsBest = false, bounds = Modifier, current = i == current, arrival = 0, items = sets, focus = 0,
+                        onFocus = {}, variations = emptyList(), onVariation = {}, onPlates = null, onPrevious = null, onTimer = null, timerRunning = false,
+                        onRecord = {}, onChange = {}, onTick = {},
+                        fieldsMark = if (i == 0) Modifier.tourTarget(model, clean.core.TourTarget.SET_FIELDS) else Modifier,
+                        tickMark = if (i == 0) Modifier.tourTarget(model, clean.core.TourTarget.SET_TICK) else Modifier,
+                    )
+                }
+                QuietButton("Add set", {}, Modifier.padding(horizontal = Space.l, vertical = Space.xs).fillMaxWidth())
+            }
+        }
+        // The rest bar, as the workout floats it over the page's foot.
+        AnimatedVisibility(restEnd != null, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = contentAlpha() }.navigationBarsPadding(), enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
+            RestBar(kept, NextSet("Bench Press (Barbell)", 2, null), motion, {}, {}, {}, {}, mark = Modifier.tourTarget(model, clean.core.TourTarget.REST))
+        }
+    }
+    }
 }

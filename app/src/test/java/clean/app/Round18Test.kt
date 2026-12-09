@@ -231,13 +231,13 @@ class Round18Test {
         val s = launch()
         go { model.tab = Tab.Home; model.openHistory() }
         settle()
-        for ((name, dark) in listOf("Graphite" to true, "Ember" to true, "Ember" to false, "Cobalt" to true, "Graphite" to false)) {
+        for ((name, dark) in listOf("Graphite" to true, "Saffron" to true, "Saffron" to false, "Cobalt" to true, "Graphite" to false)) {
             theme(name); look(dark)
             settle(500)
             shot("round18-history-${name.lowercase()}-${if (dark) "dark" else "light"}")
         }
         go { model.stack.clear(); model.tab = Tab.Progress }
-        for (name in listOf("Ember", "Graphite")) { theme(name); look(true); settle(500); shot("round18-progress-${name.lowercase()}") }
+        for (name in listOf("Saffron", "Graphite")) { theme(name); look(true); settle(500); shot("round18-progress-${name.lowercase()}") }
         s.close()
     }
 }

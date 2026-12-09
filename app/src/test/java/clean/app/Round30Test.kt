@@ -149,6 +149,8 @@ class Round30Test {
 
     @Test fun theSnapshotsFansThumbnailsGoThroughTheBlurPathWhenTheFlagIsOn() {
         launch()
+        // The thumbnail cache lives for the whole run: what earlier tests left in it could push this test's blurred thumbnail out (Round 51).
+        go { MOMENT_THUMBS.clear() }
         val files = makeMoments(4)
         go { model.setOption("photos.blur", "on"); model.refreshMoments() }
         compose.waitUntil(10_000) { model.moments.value.size == 4 }
@@ -293,7 +295,7 @@ class Round30Test {
         trace += fieldLeft()
         val moved = before - fieldLeft()
         assertTrue("trace $trace 300 px of finger moved the row $moved px (with the rubber band it was about 170)", moved in 270f..300f)
-        // Round 31: a touch cancelled past 40 % is judged like a let-go (the system's edge gesture takes the touch), so go back under the line and let go.
+        // Round 31: a touch cancelled past the line (40 %, a quarter since Round 55) is judged like a let-go (the system's edge gesture takes the touch), so go back under the line and let go.
         setField().performTouchInput { moveBy(Offset(300f, 0f)); up() }
         settle(600)
         assertEquals("a drag let go short of the line springs back", before, fieldLeft(), 1.5f)
@@ -305,18 +307,19 @@ class Round30Test {
         assertEquals("180 of 400 px (45 %) removes the set", 1, items())
     }
 
-    @Test fun letGoShortOfFortyPercentSlowlyTheRowSpringsBack() {
+    // Round 55: the line moved from 40 to 25 percent of the row (the user: "Needs too long a swipe").
+    @Test fun letGoShortOfAQuarterSlowlyTheRowSpringsBack() {
         open(*two)
         val before = fieldLeft()
-        dragLeft(130f, 600)
-        assertEquals("130 px (32 %), slowly: nothing removed", 2, items())
+        dragLeft(70f, 600)
+        assertEquals("70 px (17 %), slowly: nothing removed", 2, items())
         assertEquals(before, fieldLeft(), 1.5f)
     }
 
-    @Test fun aFastLeftFlingRemovesAShortSwipe() {
+    @Test fun letGoPastAQuarterSlowlyTheRowIsRemoved() {
         open(*two)
-        dragLeft(70f, 40)
-        assertEquals("70 px in 40 ms is a fling", 1, items())
+        dragLeft(130f, 600)
+        assertEquals("130 px (32 %), slowly: removed", 1, items())
     }
 
     @Test fun aFastFlingToTheRightDoesNotRemoveAndAShortFlingOfNothingDoesNothing() {
@@ -328,16 +331,16 @@ class Round30Test {
         assertEquals("under the least distance a jitter is not a fling", 2, items())
     }
 
-    @Test fun theThresholdTicksAtFortyPercentAndNotBefore() {
+    @Test fun theThresholdTicksAtAQuarterAndNotBefore() {
         open(*two)
         HapticGate.reset()
         val shadow = org.robolectric.Shadows.shadowOf(window!!)
-        setField().performTouchInput { down(Offset(right - 5f, centerY)); for (i in 1..5) { moveBy(Offset(-20f, 0f)); advanceEventTime(16) } }
+        setField().performTouchInput { down(Offset(right - 5f, centerY)); for (i in 1..3) { moveBy(Offset(-20f, 0f)); advanceEventTime(16) } }
         compose.waitForIdle()
-        assertTrue("100 px (25 %): no tick yet", shadow.lastHapticFeedbackPerformed() != android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
+        assertTrue("60 px (15 %): no tick yet", shadow.lastHapticFeedbackPerformed() != android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
         setField().performTouchInput { for (i in 1..4) { moveBy(Offset(-20f, 0f)); advanceEventTime(16) } }
         compose.waitForIdle(); settle(50)
-        assertEquals("180 px (45 %): the tick", android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK, shadow.lastHapticFeedbackPerformed())
+        assertEquals("140 px (35 %): the tick", android.view.HapticFeedbackConstants.SEGMENT_FREQUENT_TICK, shadow.lastHapticFeedbackPerformed())
         setField().performTouchInput { moveBy(Offset(300f, 0f)); up() }
         settle(600)
     }
@@ -374,7 +377,7 @@ class Round30Test {
         val y = rowY(1)
         val rest = bar(snap(), y)
         assertTrue(rest > 60)
-        setField().performTouchInput { swipe(Offset(right - 5f, centerY), Offset(right - 85f, centerY), 40) }
+        setField().performTouchInput { swipe(Offset(right - 5f, centerY), Offset(right - 405f, centerY), 200) }
         var before = bar(snap(), y)
         var jump = 0.0
         var frames = 0
@@ -596,12 +599,12 @@ class Round30Test {
         settle(800)
         // The current set is the second; a plain set is the third.
         s("03-swipe-current-set") {
-            setField(2).performTouchInput { down(Offset(right - 5f, centerY)); for (i in 1..6) { moveBy(Offset(-26f, 0f)); advanceEventTime(16) } }
+            setField(2).performTouchInput { down(Offset(right - 5f, centerY)); for (i in 1..3) { moveBy(Offset(-26f, 0f)); advanceEventTime(16) } }
             compose.waitForIdle()
         }
         setField(2).performTouchInput { cancel() }; settle(600)
         s("04-swipe-plain-set") {
-            setField(3).performTouchInput { down(Offset(right - 5f, centerY)); for (i in 1..6) { moveBy(Offset(-26f, 0f)); advanceEventTime(16) } }
+            setField(3).performTouchInput { down(Offset(right - 5f, centerY)); for (i in 1..3) { moveBy(Offset(-26f, 0f)); advanceEventTime(16) } }
             compose.waitForIdle()
         }
         setField(3).performTouchInput { cancel() }; settle(600)

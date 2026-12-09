@@ -77,6 +77,8 @@ class BgSpot(val x: Float, val y: Float, val rx: Float, val ry: Float)
 /** [coverage] is the share of the page a pattern's strokes cover (more near a crossing, rounded up): what is left of a line once the glass has blurred it with its surroundings. */
 enum class BgPattern(val coverage: Float) {
     Dots(.03f), Grid(.12f), Plus(.04f), Contours(.06f), Paper(1f),
+    /** Round 42: 45-degree hairlines 12 dp apart, horizontal lines 10 dp apart, and rings 34 dp apart round the top right; each kept to the pattern strength of the Grid at most. */
+    Hatch(.12f), Stripes(.10f), Rings(.03f),
 }
 
 /**
@@ -109,47 +111,52 @@ val BACKGROUNDS: List<Background> = listOf(
     Background("plain", "Plain", "The page and the soft top glow, nothing else.",
         "The Quiet choice and Graphite's own: exactly what Clean shows today, so the default changes for nobody.", plain = true),
     Background("pools", "Pools", "Two soft pools of the accent: the top left and the right edge. No pattern.",
-        "Colour as faint light. The cards pick up a different tint as they scroll past each pool, which is what makes the frost visible. Crimson's and Lagoon's own: red light, and light on water.",
+        "Colour as faint light. The cards pick up a different tint as they scroll past each pool, which is what makes the frost visible. Crimson's own: red light.",
         lights = listOf(BgLight(.08f, .04f, .78f, .38f, .19f), BgLight(1.02f, .56f, .62f, .3f, .11f))),
     Background("corner", "Corner", "One wide glow from the top-right corner, eased over five steps so no ring shows.",
-        "One lamp off to the side, away from where titles start, so the left of every page stays the calmest. Saffron's and Orchid's own.",
+        "One lamp off to the side, away from where titles start, so the left of every page stays the calmest. Saffron's own.",
         lights = listOf(BgLight(1.05f, -.04f, 1.15f, .62f, .2f, eased = true))),
     Background("dots", "Dots", "A dot grid, 18 dp apart, over the whole page, brighter under the top glow.",
-        "Its dots keep the rhythm of the Activity calendar's squares, so it feels part of the app. Teal's and Iris's own.",
+        "Its dots keep the rhythm of the Activity calendar's squares, so it feels part of the app. Teal's own.",
         lights = listOf(TOP), pattern = BgPattern.Dots, mask = BgSpot(.5f, -.05f, .75f, .42f), base = 1f, k = 2.2f),
     Background("grid", "Grid", "A fine square grid of hairlines, 20 dp, over the whole page, brighter under the top light.",
         "The old Blueprint made finer and fainter: its cells are smaller than any row and its lines weaker than a row divider, so it reads as a tone behind a list. Cobalt's own: blue on a blueprint.",
         lights = listOf(TOP), pattern = BgPattern.Grid, mask = BgSpot(.5f, -.1f, 1f, .75f), base = 1f, k = 2.6f),
     Background("plus", "Plus", "Small plus marks every 28 dp, brighter in a light from the top-left corner.",
-        "Registration marks: precise without being a full grid. Slate's own.",
+        "Registration marks: precise without being a full grid.",
         lights = listOf(BgLight(0f, 0f, .9f, .45f, .2f)), pattern = BgPattern.Plus, mask = BgSpot(0f, 0f, .9f, .5f), base = 1f, k = 2.2f),
+    Background("hatch", "Hatch", "Fine 45-degree hairlines 12 dp apart, brighter in a light from the top left.",
+        "Drafted linen: architectural hairlines give frosted cards a warm woven sheen without a shape that competes with the numbers. Sand's own.",
+        lights = listOf(BgLight(.18f, .08f, .72f, .44f, .14f)), pattern = BgPattern.Hatch, mask = BgSpot(.18f, .08f, .7f, .45f), base = .65f, k = 1.9f),
+    Background("stripes", "Scanlines", "Horizontal lines 10 dp apart, brighter in a light from the top right and a faint one low on the left.",
+        "A tight horizontal rhythm, like lanes on a track, that softens under the glass. Chartreuse's own.",
+        lights = listOf(BgLight(.82f, .06f, .68f, .42f, .15f), BgLight(.12f, .88f, .55f, .32f, .09f)), pattern = BgPattern.Stripes, mask = BgSpot(.82f, .06f, .68f, .42f), base = .55f, k = 2f),
+    Background("rings", "Rings", "Rings 34 dp apart round the top right corner, stronger near it and fading down the page.",
+        "Off-centre concentric arcs anchor the header and fade calmly down a long set list. Iris's own.",
+        lights = listOf(BgLight(.85f, .12f, .68f, .44f, .16f)), pattern = BgPattern.Rings, mask = BgSpot(.85f, .12f, .66f, .46f), base = .6f, k = 2.2f),
     Background("topo", "Topo", "Contour lines over the whole page, stronger in a pool of light at the top left.",
-        "The one wave, the better of the old two. Contours are irregular, so they read as land rather than as a repeating ripple, and they are the one organic shape among the patterns. Only Green has it as its own: green land on a map.",
+        "The one wave, the better of the old two. Contours are irregular, so they read as land rather than as a repeating ripple, and they are the one organic shape among the patterns. No theme has it as its own any more; it stays on offer for every theme.",
         lights = listOf(BgLight(.1f, .05f, .78f, .4f, .17f), BgLight(1f, .6f, .55f, .26f, .07f)), pattern = BgPattern.Contours, mask = BgSpot(.1f, .05f, .95f, .55f), base = .8f, k = 1.9f),
     Background("paper", "Paper", "A paper surface that does not repeat, stronger under a light from the top left.",
-        "Two cached tiles of different seeds, one at 1.373 x the other's scale and offset, so the seams and periods never line up across a page. Ember's own: deep orange light on paper reads like a lamp over a page, warmer and calmer than chalk dust, and it keeps the orange as light rather than as a pattern.",
+        "Two cached tiles of different seeds, one at 1.373 x the other's scale and offset, so the seams and periods never line up across a page. Deep orange light on paper reads like a lamp over a page, warmer and calmer than chalk dust, and it keeps the orange as light rather than as a pattern.",
         lights = listOf(BgLight(.2f, 0f, .9f, .5f, .17f)), pattern = BgPattern.Paper, mask = BgSpot(.2f, 0f, 1.05f, .65f), base = 1f, k = 1.8f),
     Background("studio", "Studio", "One light from the top, a fine film grain over the whole page, and slightly darker edges.",
-        "The grain you liked, unchanged. Grain shows frosted glass better than any shape: the blur smooths it away inside the card and leaves it sharp around it. Rose's own: a soft pink under film grain, like a photograph.",
+        "The grain you liked, unchanged. Grain shows frosted glass better than any shape: the blur smooths it away inside the card and leaves it sharp around it. A soft light under film grain, like a photograph.",
         lights = listOf(BgLight(TOP.x, TOP.y, TOP.rx, TOP.ry, .2f)), grain = true),
     Background("photo", "Photo", "A snapshot or progress photo you choose, blurred and darkened.",
         "The personal one, unchanged: blurred until no face or detail is left, under a ground scrim, with no pattern on top.", photo = true),
 )
 
-/** "Theme's own": each theme's background, and why that pair (the proposal's table). */
+/** "Theme's own": each of the eight themes' background, and why that pair. */
 val THEME_BACKGROUND: Map<String, Pair<String, String>> = linkedMapOf(
     "Graphite" to ("plain" to "The default, unchanged; every hue on screen carries a meaning."),
-    "Slate" to ("plus" to "The one neutral besides Graphite: registration marks on a steel blue-grey."),
+    "Sand" to ("hatch" to "Drafted-linen hairlines on a warm limestone: quiet architectural texture."),
     "Crimson" to ("pools" to "Red light as two soft pools that tint the frost as cards pass."),
-    "Ember" to ("paper" to "A deep orange glow on paper reads as a lamp over a page: warm and tactile, and the orange stays as light rather than a pattern."),
     "Saffron" to ("corner" to "One golden lamp off to the side, away from where titles start."),
-    "Green" to ("topo" to "Green with contour lines reads as land on a map: the one wave."),
+    "Chartreuse" to ("stripes" to "Track-lane lines in a sharp yellow-green: a fast, athletic rhythm."),
     "Teal" to ("dots" to "Dots every 18 dp, the calendar's rhythm, in a cool blue-green."),
-    "Lagoon" to ("pools" to "Light on water: two pools of cyan."),
     "Cobalt" to ("grid" to "Blue on a fine grid looks like a blueprint: precise."),
-    "Iris" to ("dots" to "Soft violet dots in the calendar's rhythm."),
-    "Orchid" to ("corner" to "One magenta lamp from the top-right corner."),
-    "Rose" to ("studio" to "A soft pink under film grain, like a photograph."),
+    "Iris" to ("rings" to "Soft violet rings spreading from the top corner."),
 )
 
 val DEFAULT_BACKGROUND: Background = BACKGROUNDS.first()
@@ -182,6 +189,9 @@ private fun buildParts(p: BgPattern, w: Float, h: Float): List<PatternPart> {
             listOf(PatternPart(soft, .09f, 1.1f), PatternPart(strong, .16f, 1.1f))
         }
         BgPattern.Paper -> emptyList()
+        BgPattern.Hatch -> listOf(PatternPart(lines { var x = -h; while (x < w) { line(x, h, x + h, 0f); x += 12f } }, .06f, 1f))
+        BgPattern.Stripes -> listOf(PatternPart(lines { var y = 5f; while (y < h) { line(0f, y + .5f, w, y + .5f); y += 10f } }, .055f, 1f))
+        BgPattern.Rings -> listOf(PatternPart(lines { var r = 34f; val far = sqrt(w * w + h * h); while (r < far) { ring(w * .85f, h * .12f, r); r += 34f } }, .05f, 1f))
     }
 }
 
@@ -425,8 +435,15 @@ fun rememberBackdrop(model: AppModel, ground: Color): Backdrop {
 
 // ---- Frosted cards ----
 
-/** What a frosted card needs: the blur source of the page behind it (the background alone) and how much of its own tone covers that blur. */
-class Frost(val haze: HazeState, val tint: Float)
+/**
+ * What a frosted card needs: the blur source of the page behind it (the background alone) and how much of its own tone covers that blur. Round 58: [still]
+ * is that blur made once (`Frost.kt`), null until it is made; [origin] and [size] are where the background lies, in pixels on the screen.
+ */
+class Frost(val haze: HazeState, val tint: Float) {
+    var still by androidx.compose.runtime.mutableStateOf<ImageBitmap?>(null)
+    var origin = Offset.Zero
+    var size = androidx.compose.ui.unit.IntSize.Zero
+}
 
 /** Set inside the four tabs only (the pages that open over them keep opaque cards). */
 val LocalFrost = staticCompositionLocalOf<Frost?> { null }

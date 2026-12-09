@@ -33,7 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Round 7 in the app: the scheduled backup into a folder, workout tags kept out of the CSV and left out of the stats, and the notification's "Set done". */
+/** Round 7 in the app: the scheduled backup into a folder, workout tags kept out of the CSV and left out of the stats. */
 @Category(Regression::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -114,28 +114,5 @@ class Round7AppTest {
         model.setWorkoutTag(heavy, "")
         until("the tag did not go") { model.workoutTags.value.isEmpty() }
         assertEquals(3, model.workouts.value.size)
-    }
-
-    @Test fun `Set done ticks the next set as its check would and starts the rest`() {
-        seed()
-        val model = model()
-        val bench = "Bench Press (Barbell)"
-        val filled = DraftSet(SetType.NORMAL, "60", "8")
-        val empty = DraftSet(SetType.NORMAL)
-        compose.runOnIdle { model.putDraft(Draft("Push", System.currentTimeMillis(), listOf(DraftBlock(bench, listOf(filled, empty, empty))))) }
-        assertEquals(null, model.restEnd)
-        compose.runOnIdle { model.tickNextSet() }
-        val first = model.draft!!.blocks.single().items.filterIsInstance<DraftSet>()
-        assertTrue(first[0].done)
-        assertEquals("60", first[0].weight)
-        assertFalse(first[1].done)
-        assertNotNull("the rest did not start", model.restEnd)
-        assertTrue(first[0].rest > 0)
-        // The next one has no set of that number last time, so it takes what the set above holds, as its grey hint would.
-        compose.runOnIdle { model.tickNextSet() }
-        val second = model.draft!!.blocks.single().items.filterIsInstance<DraftSet>()
-        assertTrue(second[1].done)
-        assertEquals("8", second[1].reps)
-        assertFalse(second[2].done)
     }
 }

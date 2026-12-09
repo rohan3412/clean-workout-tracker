@@ -139,7 +139,7 @@ class Round37Test {
             "s-autofill" to listOf("Warm-up sets", "Working sets", "Drop sets"),
             "s-during" to listOf(
                 "Suggest what to try", "Celebrate on finishing", "Summary when a workout is finished", "RPE on the number pad", "Show the next set", "Shrink finished exercises",
-                "Workout on the lock screen", "Remind me to train on", "Bar and plates",
+                "Workout on the lock screen", "Remind me to train on", "Bar and plates", "Track gyms", "Gyms",
             ),
         ),
         PAGE_TRAINING to listOf(
@@ -158,8 +158,8 @@ class Round37Test {
         PAGE_PRIVACY to listOf("ap-blur" to listOf("Blur photos", "Lock photos")),
         PAGE_BACKUP to listOf("s-autobackup" to listOf("Automatic backup", "Folder"), "s-backup" to listOf("Back up everything", "Restore a backup"), "s-delete" to listOf("Delete everything…")),
         PAGE_TRANSFER to listOf("s-import" to listOf("Import"), "s-export" to listOf("Workouts", "Measurements", "Write rest timers")),
-        PAGE_LIBRARY to listOf("s-templates" to listOf("Export templates", "Import templates"), "s-tidy" to listOf("Turn notes into variations"), "s-animations" to listOf("Import animations from a zip")),
-        PAGE_ABOUT to listOf("s-changes" to listOf("Open the What's new page"), "s-source" to listOf("Source code"), "s-credits" to listOf("Licences and credits"), "s-tips" to listOf("Tips")),
+        PAGE_LIBRARY to listOf("s-templates" to listOf("Export templates", "Import templates"), "s-tidy" to listOf("Turn notes into variations")),
+        PAGE_ABOUT to listOf("s-changes" to listOf("Open the What's new page"), "s-source" to listOf("Source code"), "s-credits" to listOf("Licences and credits"), "s-tips" to listOf("Tips"), "s-speed" to listOf("Speed check")),
     )
 
     @Test fun everyOldSettingIsOnItsNewPage() {
@@ -195,7 +195,7 @@ class Round37Test {
         assertTrue(row(PAGE_WORKOUT), row(PAGE_WORKOUT).contains("Rest 2:00 · auto-fill 1 warm-up, 2 sets, 1 drop"))
         assertTrue(row(PAGE_TRAINING), row(PAGE_TRAINING).contains(" a week · 1RM by Hybrid, up to 12 reps"))
         assertTrue(row(PAGE_LOOK), row(PAGE_LOOK).contains("Graphite · ") && row(PAGE_LOOK).contains(" · Dark"))
-        assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Deep bell · haptics on · Full"))
+        assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Soft bell · haptics on · Full"))
         assertTrue(row(PAGE_PRIVACY), row(PAGE_PRIVACY).contains("Not blurred · not locked"))
         assertTrue(row(PAGE_BACKUP), row(PAGE_BACKUP).contains("Not set up"))
         assertTrue(row(PAGE_LIBRARY), row(PAGE_LIBRARY).contains("0 templates"))
@@ -212,8 +212,8 @@ class Round37Test {
         assertTrue(row(PAGE_TRAINING), row(PAGE_TRAINING).contains("1RM by Epley, up to 15 reps"))
         assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Bell · haptics off · Light"))
         assertTrue(row(PAGE_PRIVACY), row(PAGE_PRIVACY).contains("Blurred · locked"))
-        optionsSet(clean.core.LOOK_ACCENT_KEY to "Ember", clean.core.LOOK_THEME_KEY to "light")
-        assertTrue(row(PAGE_LOOK), row(PAGE_LOOK).contains("Ember · ") && row(PAGE_LOOK).contains(" · Light"))
+        optionsSet(clean.core.LOOK_ACCENT_KEY to "Saffron", clean.core.LOOK_THEME_KEY to "light")
+        assertTrue(row(PAGE_LOOK), row(PAGE_LOOK).contains("Saffron · ") && row(PAGE_LOOK).contains(" · Light"))
     }
 
     @Test fun theBackupLineSaysHowLongAgoTheFolderAndTheSchedule() {
@@ -272,7 +272,7 @@ class Round37Test {
         val look = settingsPageDef(PAGE_LOOK)!!
         assertEquals(listOf("Theme"), lit(look))
         scrollTo("ap-black"); assertEquals(listOf("Background"), lit(look))
-        scrollTo("ap-sticky"); assertEquals("the end of the page lights the last chip", listOf("Colours"), lit(look))
+        scrollTo("ap-figure"); assertEquals("the end of the page lights the last chip", listOf("Body"), lit(look))
         scrollTo("ap-mode"); assertEquals(listOf("Theme"), lit(look))
     }
 
@@ -421,7 +421,7 @@ class Round37Test {
         compose.onNodeWithContentDescription("Search settings").performClick(); settle(600)
         compose.onNode(hasSetTextAction()).performTextInput("xyzzy")
         settle(500)
-        assertTrue(has("No setting matches"))
+        assertTrue(has("Nothing matches"))
     }
 
     // ---- 5. The two search fields that were left over ----

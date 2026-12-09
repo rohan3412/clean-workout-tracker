@@ -126,7 +126,7 @@ class Round20Test {
     // 10
     @Test fun prMarksAreTheAccentInThreeThemes() {
         val s = launch()
-        for ((name, dark) in listOf("Graphite" to false, "Ember" to true, "Green" to true)) {
+        for ((name, dark) in listOf("Graphite" to false, "Saffron" to true, "Chartreuse" to true)) {
             theme(name); look(dark)
             go { model.stack.clear(); model.tab = Tab.Home }
             settle(500)
@@ -157,7 +157,7 @@ class Round20Test {
         val s = launch()
         go { model.open(Screen.Body) }
         settle()
-        for (name in listOf("Green", "Ember")) for (dark in listOf(true, false)) {
+        for (name in listOf("Chartreuse", "Saffron")) for (dark in listOf(true, false)) {
             theme(name); look(dark)
             settle(800)
             shot("round20-meaning-${name.lowercase()}-${if (dark) "dark" else "light"}")

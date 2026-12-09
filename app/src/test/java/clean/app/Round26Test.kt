@@ -433,7 +433,6 @@ class Round26Test {
         val now = releases.first()
         assertEquals("1.1.0", now.version)
         assertEquals(WHATS_NEW_HIGHLIGHTS, highlightsOf(now).size)
-        assertTrue("the rest are under See everything", now.changes.size > WHATS_NEW_HIGHLIGHTS)
         assertEquals("a picture of its own for each highlight", highlightsOf(now).size, highlightsOf(now).map { highlightIcon(it.title) }.toSet().size)
         val all = releases.flatMap { r -> r.changes.map { it.title + " " + it.text } }.joinToString(" ").lowercase()
         // The notes ship and go public; the words are built here so this file does not carry them.
@@ -444,14 +443,19 @@ class Round26Test {
     @Test fun whatsNewShowsOnceAfterAnUpdateAndContinueClosesIt() {
         val s = launchRich(seenVersion = "1.0.3")
         compose.waitUntil(20_000) { model.whatsNew != null }
-        see("Clean 1.1.0"); see("Continue"); see("See everything")
+        see("Clean 1.1.0"); see("Next"); see("Skip")
         assertEquals(6, highlightsOf(model.whatsNew!!).size)
-        for (headline in highlightsOf(model.whatsNew!!).map { it.title }) see(headline)
-        tap("See everything"); settle(600)
-        see("1.0.3"); see("Back to the highlights")
+        // One change at a time: each headline in turn, Next on all but the last, where it is Continue and Skip is gone.
+        val headlines = highlightsOf(model.whatsNew!!).map { it.title }
+        for ((k, headline) in headlines.withIndex()) {
+            see(headline)
+            if (k < headlines.lastIndex) { tap("Next"); settle(400) }
+        }
+        see("Continue")
+        assertEquals(0, textCount("Skip"))
+        assertEquals("earlier versions are never shown", 0, textCount("1.0.3"))
         tap("Continue"); settle(600)
         assertNull(model.whatsNew)
-        assertEquals(0, textCount("Back to the highlights"))
         compose.waitUntil(5_000) { model.options.value["whatsnew.seen"] == "1.1.0" }
         assertNull("not again for the version seen", clean.core.whatsNewDue(model.allChanges, "1.1.0", model.options.value["whatsnew.seen"], firstRun = false))
         s.close()
@@ -473,7 +477,7 @@ class Round26Test {
         tap("Open the What's new page"); settle(600)
         assertNotNull(model.whatsNew)
         see("Clean 1.1.0")
-        tap("Continue"); settle(600)
+        tap("Skip"); settle(600)
         assertNull(model.whatsNew)
         s.close()
     }
@@ -487,8 +491,8 @@ class Round26Test {
         s("01-settings-performance-full") { go { model.stack.clear() }; settle(); go { model.settingsPage = PAGE_SOUND; model.open(Screen.Settings) }; settle(); showPerformance() }
         s("02-settings-performance-balanced") { tap("Balanced"); settle(600) }
         s("03-settings-performance-light") { options(Performance.KEY to "light") }
-        s("04-whats-new", dialogs = true) { go { model.showWhatsNew() }; settle(800); see("Continue") }
-        s("05-whats-new-everything", dialogs = true) { tap("See everything"); settle(800) }
+        s("04-whats-new", dialogs = true) { go { model.showWhatsNew() }; settle(800); see("Next") }
+        s("05-whats-new-last", dialogs = true) { repeat(5) { tap("Next"); settle(400) }; see("Continue") }
         s("06-settings-about") { tap("Continue"); settle(600); go { model.stack.clear() }; settle(); go { model.settingsPage = PAGE_ABOUT; model.open(Screen.Settings) }; settle(); see("Open the What's new page"); compose.onAllNodes(hasScrollAction()).onFirst().performScrollToKey("s-changes"); settle(400) }
         go { model.setOption(Performance.KEY, null) }
     }

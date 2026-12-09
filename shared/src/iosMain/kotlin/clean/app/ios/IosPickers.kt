@@ -2,6 +2,7 @@
 
 package clean.app.ios
 
+import platform.Foundation.NSSelectorFromString
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.datetime.LocalDateTime
@@ -273,7 +274,8 @@ class IosPickers {
             ),
         )
         nav.modalPresentationStyle = UIModalPresentationPageSheet
-        nav.sheetPresentationController?.detents = listOf(UISheetPresentationControllerDetent.mediumDetent())
+        // The half-height sheet is iOS 15's; before it the picker is a whole sheet.
+        if (nav.respondsToSelector(NSSelectorFromString("sheetPresentationController"))) nav.sheetPresentationController?.detents = listOf(UISheetPresentationControllerDetent.mediumDetent())
         present(nav)
     }
 
