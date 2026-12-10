@@ -44,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.experimental.categories.Category
@@ -61,6 +62,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w400dp-h800dp-mdpi")
 class Round30Test {
+    @Before fun nativeGraphicsFirst() = loadNativeGraphicsFirst()
+
     @get:Rule val compose = createEmptyComposeRule()
     private var window: View? = null
     private lateinit var model: AppModel
