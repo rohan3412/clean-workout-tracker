@@ -97,6 +97,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import clean.app.data.MeasurementImport
+import clean.app.data.cutTo
+import clean.core.ImportFrom
 import clean.app.data.WorkoutImport
 import clean.core.ImportFile
 import clean.core.NamePair
@@ -641,6 +643,7 @@ fun SettingsScreen(model: AppModel) {
                     }
                     SettingsRow("Program", summary = "A weekly plan of templates and rest days", value = if (program.isEmpty()) "None" else "On", onClick = { model.open(Screen.Program) }, chevron = true)
                     Toggle(model, "split.on", "Current split", "Rotate Up next through one folder", default = false)
+                    Toggle(model, "program.prs", "Program PRs", "Extra PRs against the same exercise in the same place of a template of your split or Program. Overall PRs stay as they are")
                 }
             }
             "s-onerm" -> section("s-onerm") {
@@ -1012,22 +1015,14 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
         )
     }
     workoutImport?.let { import ->
-        ImportDialog(
-            title = import.label,
-            lines = listOfNotNull(
-                "${import.workouts} workouts to add (${import.rows.count { it.setOrder != "Note" && it.setOrder != "Rest Timer" }} sets)",
-                if (import.from != null) "From ${prettyDay(import.from)} to ${prettyDay(import.to!!)}" else "Nothing new in this file",
-                if (import.newExercises > 0) "${import.newExercises} exercises new to this profile" else null,
-                if (import.weights.isNotEmpty()) "${import.weights.size} weigh-ins to add" else null,
-                "${import.alreadyThere} workouts already here, left as they are",
-            ) + import.skipped.map { (why, n) -> "$n left out: $why" } + listOfNotNull(impossibleLine(import.impossible)),
-            canImport = import.rows.isNotEmpty() || import.weights.isNotEmpty(),
-            onConfirm = {
+        WorkoutImportDialog(
+            import,
+            onConfirm = { cut ->
                 task {
-                    model.message = "Adding ${plural(import.workouts, "workout")}…"
-                    model.repo.commit(it, import)
+                    model.message = "Adding ${plural(cut.workouts, "workout")}…"
+                    model.repo.commit(it, cut)
                     platform.refreshWidgets()
-                    model.message = "${import.workouts} workouts imported" + if (import.weights.isEmpty()) "" else " and ${import.weights.size} weigh-ins"
+                    model.message = "${cut.workouts} workouts imported" + if (cut.weights.isEmpty()) "" else " and ${cut.weights.size} weigh-ins"
                     onImported()
                 }
             },
@@ -1035,19 +1030,13 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
         )
     }
     measurementImport?.let { import ->
-        ImportDialog(
-            title = "Import measurements",
-            lines = listOf(
-                "${import.files.size} files in the zip",
-                "${import.newEntries.size} entries to add",
-                "${import.alreadyThere} entries already here, left as they are",
-            ),
-            canImport = import.newEntries.isNotEmpty(),
-            onConfirm = {
+        MeasurementImportDialog(
+            import,
+            onConfirm = { cut ->
                 task {
-                    model.repo.commit(it, import)
+                    model.repo.commit(it, cut)
                     platform.refreshWidgets()
-                    model.message = "${import.newEntries.size} entries imported"
+                    model.message = "${cut.newEntries.size} entries imported"
                     onImported()
                 }
             },
@@ -1184,13 +1173,63 @@ fun impossibleLine(dates: List<String>): String? {
 }
 
 @Composable
-private fun ImportDialog(title: String, lines: List<String>, canImport: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun ImportDialog(title: String, lines: List<String>, canImport: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit, choice: (@Composable () -> Unit)? = null) {
     CleanDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(Space.s)) { for (line in lines) Text(line) } },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(Space.s)) { for (line in lines) Text(line); choice?.invoke() } },
         confirmButton = { TextButton(enabled = canImport, onClick = { onConfirm(); onDismiss() }) { Text("Import") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** The summary of a workout file about to be imported, with the earliest date to keep (import from a date); [onConfirm] gets what is left of it. */
+@Composable
+private fun WorkoutImportDialog(import: WorkoutImport, onConfirm: (WorkoutImport) -> Unit, onDismiss: () -> Unit) {
+    var choice by remember(import) { mutableStateOf(ImportFrom.ALL) }
+    var picked by remember(import) { mutableStateOf<LocalDate?>(null) }
+    val today = remember { LocalDate.now() }
+    val cut = remember(import, choice, picked) { import.cutTo(choice, today, picked) }
+    ImportDialog(
+        title = import.label,
+        lines = listOfNotNull(
+            "${cut.workouts} workouts to add (${cut.rows.count { it.setOrder != "Note" && it.setOrder != "Rest Timer" }} sets)",
+            if (cut.from != null) "From ${prettyDay(cut.from)} to ${prettyDay(cut.to!!)}" else if (import.from == null) "Nothing new in this file" else null,
+            if (cut.newExercises > 0) "${cut.newExercises} exercises new to this profile" else null,
+            if (cut.weights.isNotEmpty()) "${cut.weights.size} weigh-ins to add" else null,
+            "${cut.alreadyThere} workouts already here, left as they are",
+        ) + cut.skipped.map { (why, n) -> "$n left out: $why" } + listOfNotNull(impossibleLine(cut.impossible)),
+        canImport = cut.rows.isNotEmpty() || cut.weights.isNotEmpty(),
+        onConfirm = { onConfirm(cut) },
+        onDismiss = onDismiss,
+        choice = if (import.rows.isEmpty() && import.weights.isEmpty()) null else ({
+            FromChoiceRow(choice, picked, import.newestStored != null, "Since my last workout here") { c, d -> choice = c; picked = d }
+            workoutsFromSentence(import, cut)?.let { Text(it, Modifier.testTag("import from sentence"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }),
+    )
+}
+
+/** The summary of a measurements zip about to be imported, with the earliest date to keep. */
+@Composable
+private fun MeasurementImportDialog(import: MeasurementImport, onConfirm: (MeasurementImport) -> Unit, onDismiss: () -> Unit) {
+    var choice by remember(import) { mutableStateOf(ImportFrom.ALL) }
+    var picked by remember(import) { mutableStateOf<LocalDate?>(null) }
+    val today = remember { LocalDate.now() }
+    val cut = remember(import, choice, picked) { import.cutTo(choice, today, picked) }
+    ImportDialog(
+        title = "Import measurements",
+        lines = listOf(
+            "${import.files.size} files in the zip",
+            "${cut.newEntries.size} entries to add",
+            "${cut.alreadyThere} entries already here, left as they are",
+        ),
+        canImport = cut.newEntries.isNotEmpty(),
+        onConfirm = { onConfirm(cut) },
+        onDismiss = onDismiss,
+        choice = if (import.newEntries.isEmpty()) null else ({
+            FromChoiceRow(choice, picked, import.newestStored.isNotEmpty(), "Since my last entry here") { c, d -> choice = c; picked = d }
+            measurementsFromSentence(import, cut)?.let { Text(it, Modifier.testTag("import from sentence"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }),
     )
 }
 

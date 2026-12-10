@@ -401,6 +401,26 @@ fun Badge(text: String, modifier: Modifier = Modifier, color: Color? = null, rol
     )
 }
 
+/**
+ * A program PR's badge (2026-12-10; Rohan: "a modified PR badge"): the kind's word and a small list mark. On its own ([combined] false) it is quiet and
+ * outlined in the theme's own outline and grey; a set that is also an overall PR ([combined]) takes the gold plaque with the mark.
+ */
+@Composable
+fun ProgramBadge(text: String, combined: Boolean, modifier: Modifier = Modifier, tight: Boolean = false) {
+    val ink = if (combined) LocalLook.current.prInk else MaterialTheme.colorScheme.onSurfaceVariant
+    val frame = if (combined) Modifier.prPlaque(true) else Modifier.border(1.dp, MaterialTheme.colorScheme.outline, SmallShape)
+    Row(
+        modifier.then(frame).padding(horizontal = if (tight) Space.xs else Space.xs + Space.xxs, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xxs),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp), fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+        Icon(CleanIcons.ProgramMark, null, Modifier.size(PROGRAM_MARK), tint = ink)
+    }
+}
+
+/** The size of the list mark on a [ProgramBadge]. */
+val PROGRAM_MARK = 9.dp
+
 /** The small spaced capitals over a column or a group; always muted, so the numbers under it lead. */
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier, align: TextAlign? = null, role: String? = null) {

@@ -396,6 +396,11 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
                 )
                 // Going to its workout's page, the PR count travels to the page's PR figure.
                 if (records > 0) RowOrCard(Modifier, row = { Badge(prsText(records), Modifier.morphs("row:prs", workout.date)) }, card = { Badge(prsText(records), role = "prs") })
+                // Program PRs (2026-12-10): the count above stays overall-only; a workout of the running era with program PRs that are no overall ones says so, quietly, outlined.
+                val overallPrs by model.prs.collectAsState()
+                val programPrs by model.programPrs.collectAsState()
+                val programOnly = remember(workout, overallPrs, programPrs) { programPrs.kinds[workout.date]?.let { clean.core.programOnlyCount(workout, overallPrs[workout.date].orEmpty(), it) } ?: 0.0 }
+                if (programOnly > 0) ProgramBadge("${shortNumber(programOnly)} program PR${if (programOnly == 1.0) "" else "s"}", combined = false, Modifier.semantics { contentDescription = "${shortNumber(programOnly)} program ${if (programOnly == 1.0) "PR" else "PRs"}" })
             }
             val day = parseDate(workout.date)?.format(SHORT) ?: workout.date
             // The date, the duration and the volume are each a text that travels (to the page's date line and its bar of totals): the date to its
@@ -556,11 +561,12 @@ fun RoundHeads(oneRm: Boolean = false) {
  * set's 1RM does. The workout's page and the summary both draw rounds with it.
  */
 @Composable
-fun RoundRow(model: AppModel, block: Block, round: Round, label: String, kinds: List<Set<PrKind>>, estimate: ((SetItem) -> Double?)? = null, onOpen: () -> Unit) {
+fun RoundRow(model: AppModel, block: Block, round: Round, label: String, kinds: List<Set<PrKind>>, estimate: ((SetItem) -> Double?)? = null, program: List<Set<PrKind>> = emptyList(), onOpen: () -> Unit) {
     val unit = model.unitOf(block.exercise)
     val plus = if (model.loadTypeOf(block.exercise) == LoadType.BODYWEIGHT) "+" else ""
     val weightWord = if (unit == "lb") "pounds" else "kilograms"
     fun kindsOf(set: SetItem?): Set<PrKind> = set?.let { s -> kinds.getOrNull(block.sets.indexOfFirst { it === s }) }.orEmpty()
+    fun programOf(set: SetItem?): Set<PrKind> = set?.let { s -> program.getOrNull(block.sets.indexOfFirst { it === s }) }.orEmpty()
     fun shown(set: SetItem): String = (if (set.weight != null && set.reps != null) plus else "") + setValues(set, unit)
     fun said(side: String, set: SetItem?): String {
         val w = set?.weight
@@ -612,16 +618,17 @@ fun RoundRow(model: AppModel, block: Block, round: Round, label: String, kinds: 
         }
     }
     val earned = sidesOf(kindsOf(round.left), kindsOf(round.right))
-    if (earned.isNotEmpty()) PrBadges(earned.mapTo(HashSet()) { it.first }, Modifier.padding(start = 36.dp).clickable(onClick = onOpen), sides = earned.toMap())
+    val programKinds = programOf(round.left) + programOf(round.right)
+    if (earned.isNotEmpty() || programKinds.isNotEmpty()) PrBadges(earned.mapTo(HashSet()) { it.first }, Modifier.padding(start = 36.dp).clickable(onClick = onOpen), sides = earned.toMap(), program = programKinds)
 }
 
 /** All the rounds of a paired [block] under their L and R heads. */
 @Composable
-fun RoundRows(model: AppModel, block: Block, kinds: List<Set<PrKind>>, estimate: ((SetItem) -> Double?)? = null, onOpen: () -> Unit) {
+fun RoundRows(model: AppModel, block: Block, kinds: List<Set<PrKind>>, estimate: ((SetItem) -> Double?)? = null, program: List<Set<PrKind>> = emptyList(), onOpen: () -> Unit) {
     val labels = roundLabels(block.rounds)
     Column {
         RoundHeads(oneRm = estimate != null && block.sets.any { estimate(it) != null })
-        for ((i, round) in block.rounds.withIndex()) RoundRow(model, block, round, labels[i], kinds, estimate, onOpen)
+        for ((i, round) in block.rounds.withIndex()) RoundRow(model, block, round, labels[i], kinds, estimate, program, onOpen)
     }
 }
 
@@ -632,20 +639,25 @@ fun RoundRows(model: AppModel, block: Block, kinds: List<Set<PrKind>>, estimate:
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PrBadges(kinds: Set<PrKind>, modifier: Modifier = Modifier, sides: Map<PrKind, Set<Side>> = emptyMap(), landing: Set<PrKind> = emptySet()) {
-    if (kinds.isEmpty()) return
+fun PrBadges(kinds: Set<PrKind>, modifier: Modifier = Modifier, sides: Map<PrKind, Set<Side>> = emptyMap(), landing: Set<PrKind> = emptySet(), program: Set<PrKind> = emptySet()) {
+    // 2026-12-10, program PRs: a kind that is also in [program] is one combined badge (the gold plaque with the program mark); a program kind that is no
+    // overall PR is a quiet outlined badge of its own. Neither lands or chimes; the overall badges are drawn as before.
+    val programKinds = program.filter { !it.matched && !it.first }.toSet()
+    val shownKinds = kinds + programKinds
+    if (shownKinds.isEmpty()) return
     val gap = Space.xs + Space.xxs
     @Composable
     fun badges(short: Boolean) {
         // A PR is the plaque (`Look.prFill`); a best that was only equalled, or a seasoned lifter's first go at an exercise, is quiet grey; the word is only which kind.
-        for (kind in PrKind.entries) if (kind in kinds) {
+        for (kind in PrKind.entries) if (kind in shownKinds) {
             // Left and right: the side or sides that earned it follow the kind ("1RM L", "Weight L R").
             val earned = sides[kind].orEmpty().sorted()
             val label = (if (short) kind.short else kind.label) + earned.joinToString("") { if (it == Side.LEFT) " L" else " R" }
             val spoken = kind.label + if (earned.isEmpty()) "" else " " + earned.joinToString(" and ") { if (it == Side.LEFT) "left" else "right" }
             // Colour alone says matched or new, so the spoken name says it too.
             // Round 55: a seasoned lifter's first session of an exercise is grey too, and says so.
-            if (kind.matched) Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = if (kind.first) "$spoken, first time" else "$spoken, matched" }, MaterialTheme.colorScheme.onSurfaceVariant, compact = true, tight = short)
+            if (kind in programKinds) ProgramBadge(label, kind in kinds, Modifier.then(if (kind in kinds) Modifier.landing(kind in landing) else Modifier).semantics { contentDescription = if (kind in kinds) "$spoken, new PR, also a program PR" else "$spoken, program PR" }, tight = short)
+            else if (kind.matched) Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = if (kind.first) "$spoken, first time" else "$spoken, matched" }, MaterialTheme.colorScheme.onSurfaceVariant, compact = true, tight = short)
             else Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = "$spoken, new PR" }, compact = true, tight = short)
         }
     }
@@ -654,10 +666,10 @@ fun PrBadges(kinds: Set<PrKind>, modifier: Modifier = Modifier, sides: Map<PrKin
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val fullWidth: Int = remember(kinds, sides, style, density) {
-        val shown = PrKind.entries.filter { it in kinds }
+    val fullWidth: Int = remember(shownKinds, programKinds, sides, style, density) {
+        val shown = PrKind.entries.filter { it in shownKinds }
         var words = 0
-        for (k in shown) words += measurer.measure(k.label + sides[k].orEmpty().joinToString("") { " L" }, style).size.width
+        for (k in shown) words += measurer.measure(k.label + sides[k].orEmpty().joinToString("") { " L" }, style).size.width + if (k in programKinds) with(density) { (PROGRAM_MARK + Space.xxs).roundToPx() } else 0
         // Each badge's padding on both sides and a pixel or two of slack, and the gaps between them.
         val perBadge = with(density) { (Space.xs + Space.xxs + Space.xs + Space.xxs + 2.dp).roundToPx() }
         val between = with(density) { gap.roundToPx() }
@@ -705,7 +717,7 @@ fun workoutCards(model: AppModel, workout: Workout): List<List<Int>> {
  * and right. Shared by the workout's page and the summary; [onOptions], when given, puts the exercise's options button beside its name.
  */
 @Composable
-fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: List<Set<PrKind>>, bodyweights: clean.core.Bodyweights, rule: OneRm, modifier: Modifier = Modifier, onOptions: ((Int) -> Unit)? = null) {
+fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: List<Set<PrKind>>, bodyweights: clean.core.Bodyweights, rule: OneRm, modifier: Modifier = Modifier, program: List<Set<PrKind>> = emptyList(), onOptions: ((Int) -> Unit)? = null) {
     // The position of each block's first set among all the workout's sets, to find its PRs.
     val firstSet = remember(workout) { workout.blocks.runningFold(0) { n, b -> n + b.sets.size } }
     Column(modifier.fillMaxWidth()) {
@@ -739,6 +751,7 @@ fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: Lis
             // A paired block is drawn as its rounds: a round is written when its last set comes, and a rest that
             // fell between its halves is held back until after it.
             val kinds = prs.drop(firstSet[blockIndex]).take(block.sets.size)
+            val programHere = program.drop(firstSet[blockIndex]).take(block.sets.size)
             val labels = roundLabels(block.rounds)
             var round = 0
             var taken = 0
@@ -754,7 +767,7 @@ fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: Lis
                         if (current != null && taken == listOfNotNull(current.left, current.right).size) {
                             val estimate = { set: SetItem -> estimateOf(set, loadType, bodyweight, rule) }
                             if (!headed) { RoundHeads(oneRm = block.sets.any { estimate(it) != null }); headed = true }
-                            RoundRow(model, block, current, labels[round], kinds, estimate) { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }
+                            RoundRow(model, block, current, labels[round], kinds, estimate, program = programHere) { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }
                             for (rest in held) Text("Rest ${clock((rest.seconds ?: 0.0).toLong())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             held.clear()
                             round++
@@ -775,7 +788,7 @@ fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: Lis
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, id = blockIndex.toString(), alignment = Alignment.CenterEnd,
                             )
                         }
-                        PrBadges(mine, Modifier.padding(start = 36.dp).clickable { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) })
+                        PrBadges(mine, Modifier.padding(start = 36.dp).clickable { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }, program = program.getOrNull(setIndex - 1).orEmpty())
                     }
                 }
             }
@@ -791,6 +804,9 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
     val rule by model.oneRm.collectAsState()
     val workout = workouts.firstOrNull { it.date == date }
     val prs = allPrs[date].orEmpty()
+    // Program PRs (2026-12-10): the same shape as [prs], only while the workout is in the running era and followed its template, and the switch is on.
+    val programPrs by model.programPrs.collectAsState()
+    val programKinds = programPrs.kinds[date].orEmpty()
     var confirmDelete by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
@@ -847,7 +863,7 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
             }
             items(workoutCards(model, workout), key = { it.first() }, contentType = { "card" }) { card ->
                 // A workout is many exercises, so they are set down plainly, with no card around each: small text, the sets one under another.
-                WorkoutCardSets(model, workout, card, prs, bodyweights, rule, Modifier.padding(horizontal = Space.l, vertical = Space.s)) { optionsFor = it }
+                WorkoutCardSets(model, workout, card, prs, bodyweights, rule, Modifier.padding(horizontal = Space.l, vertical = Space.s), program = programKinds) { optionsFor = it }
             }
             item { CompareLastSection(model, workout, workouts) }
         }

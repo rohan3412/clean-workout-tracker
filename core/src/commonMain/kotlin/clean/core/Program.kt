@@ -326,7 +326,7 @@ fun approxMonths(weeks: Int): Int = spanOf(weeks).let { it.years * 12 + it.month
 
 // --- Storing it ---
 
-private fun escape(s: String) = buildString {
+internal fun escape(s: String) = buildString {
     for (c in s) when (c) {
         '\\' -> append("\\\\")
         '|' -> append("\\p")
@@ -338,7 +338,7 @@ private fun escape(s: String) = buildString {
     }
 }
 
-private fun unescape(s: String) = buildString {
+internal fun unescape(s: String) = buildString {
     var i = 0
     while (i < s.length) {
         if (s[i] == '\\' && i + 1 < s.length) {

@@ -83,6 +83,15 @@ import clean.core.NO_GROUP
 import clean.core.overallName
 import clean.core.ProgramStanding
 import clean.core.ProgramVersion
+import clean.core.EraEntry
+import clean.core.ERA_BEGINNING
+import clean.core.ProgramPrs
+import clean.core.SlotTemplate
+import clean.core.decodeEras
+import clean.core.encodeEras
+import clean.core.matchSlots
+import clean.core.programPrsNow
+import clean.core.withEra
 import clean.core.ProgramDay
 import clean.core.TodayPlan
 import clean.core.decodeProgram
@@ -2220,6 +2229,93 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Where the "workout in progress" bar shows: `Everywhere`, `Main tabs` or `Off`. */
     /** Whether the Current split switch is on (kv `split.on`, absent = off): Up next then rotates through the Current split folder. */
     val splitOn: StateFlow<Boolean> = kv.map { it["split.on"] == "on" }.distinctUntilChanged().state(false)
+
+    // --- Program PRs (stage A, 2026-12-10; docs/domain.md "Program PRs"). Nothing computed is stored: only the era starts (kv `program.eras:<profileId>`). ---
+
+    /** Settings, Workout, Training, "Program PRs" (kv `program.prs`, on unless "off"): off, nothing of program PRs is worked out or shown. */
+    val programPrsOn: StateFlow<Boolean> = kv.map { it["program.prs"] != "off" }.distinctUntilChanged().state(true)
+
+    /** The program as it stands: the templates of the Current split folder (its switch on) and of the weekly Program's latest version, by name; null when none is followed. */
+    val programLive: StateFlow<EraEntry?> = combine(splitOn, templates, program) { split, all, versions ->
+        val names = LinkedHashSet<String>()
+        if (split) all.filter { it.folder.equals(CURRENT_SPLIT, ignoreCase = true) }.mapTo(names) { it.name }
+        val fromSplit = names.isNotEmpty()
+        val before = names.size
+        versions.lastOrNull()?.days?.filterNotNull()?.forEach { day -> (all.firstOrNull { it.id == day.templateId } ?: all.firstOrNull { it.name == day.label })?.let { names += it.name } }
+        val fromProgram = versions.isNotEmpty() && names.isNotEmpty() && (names.size > before || !fromSplit)
+        if (names.isEmpty()) null else EraEntry("", listOfNotNull(CURRENT_SPLIT.takeIf { fromSplit }, "Program".takeIf { fromProgram }).joinToString(" and "), names.toList())
+    }.distinctUntilChanged().state(null)
+
+    /** The stored era starts of the active profile. */
+    val eraEntries: StateFlow<List<EraEntry>> = combine(kv, activeId) { options, id -> decodeEras(options["program.eras:$id"]) }.distinctUntilChanged().state(emptyList())
+
+    private class ProgramInputs(val workouts: List<Workout>, val eras: List<EraEntry>, val live: EraEntry?, val templates: List<Template>, val on: Boolean)
+
+    /**
+     * The program PRs of the running era, worked out off the main thread whenever the workouts, a template, the program, the era list, the switch, the 1RM rule or
+     * the weigh-ins change (the same way [prs] is); empty with the switch off or no program. Per workout it holds the kinds per set, the template each was done
+     * from and whether it followed it, and each slot's bests for the sets being logged.
+     */
+    val programPrs: StateFlow<ProgramPrs> = combine(
+        combine(workouts, eraEntries, programLive, templates, programPrsOn) { w, e, l, t, on -> ProgramInputs(w, e, l, t, on) }, loadTypes, bodyweights, oneRm, todayFlow,
+    ) { input, _, weights, rule, day ->
+        if (!input.on || input.live == null) ProgramPrs.NONE
+        else programPrsNow(true, input.workouts, input.eras, input.live, input.templates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, day.toString(), rule, ::loadTypeOf, weights::at)
+    }.flowOn(Dispatchers.Default).state(ProgramPrs.NONE)
+
+    /** The card order of a running workout against its template, when it counts toward program PRs: the template and each card's slot (null for a card the template does not have). */
+    class ProgramDraft(val template: String, val slots: List<Int?>)
+
+    /** [d]'s template and card slots when it was started from a template of the program followed now, the switch is on and the cards still follow its order; else null. */
+    fun programDraft(d: Draft?): ProgramDraft? {
+        val template = programTemplateOf(d) ?: return null
+        val match = matchSlots(d!!.blocks.map { it.exercise }, template.blocks.map { it.exercise })
+        return if (match.follows) ProgramDraft(template.name, match.slots) else null
+    }
+
+    private fun programTemplateOf(d: Draft?): Template? {
+        if (d == null || d.templateId == null || !programPrsOn.value) return null
+        val live = programLive.value ?: return null
+        return templates.value.firstOrNull { it.id == d.templateId }?.takeIf { it.name in live.templates }
+    }
+
+    init {
+        // Eras are written when the program changes (the Current split switched or its folder edited, the Program saved or stopped): the first time a program is seen
+        // it is written as "since the beginning" so older workouts of its templates still count; a change is dated today. Waits until the profile is read and the
+        // templates are stable, so a start-up that has not loaded them yet is never taken for a stop.
+        viewModelScope.launch {
+            combine(snapshotFlow { loaded }, programLive, eraEntries, activeId) { ready, live, stored, id -> if (ready && id != null) Triple(live, stored, id) else null }
+                .collectLatest { state ->
+                    if (state == null) return@collectLatest
+                    delay(2000)
+                    val (live, stored, id) = state
+                    val last = stored.lastOrNull()
+                    val entry = when {
+                        live != null && last == null -> EraEntry(ERA_BEGINNING, live.label, live.templates)
+                        live != null -> EraEntry(LocalDate.now().toString(), live.label, live.templates)
+                        last != null && !last.stopped -> EraEntry(LocalDate.now().toString(), "", emptyList())
+                        else -> return@collectLatest
+                    }
+                    val written = withEra(stored, entry)
+                    if (written !== stored) dao.put(Kv("program.eras:$id", encodeEras(written)))
+                }
+        }
+        // The quiet notice (Rohan, 2026-12-10): a workout started from a template of the program that no longer follows its order says so once, with Undo.
+        viewModelScope.launch {
+            var before: Draft? = null
+            var told: Long? = null
+            snapshotFlow { draft }.collect { d ->
+                val was = before
+                before = d
+                if (d == null || was == null || d.startMillis != was.startMillis || told == d.startMillis || d.templateId == null || d.blocks.isEmpty()) return@collect
+                val template = programTemplateOf(d) ?: return@collect
+                val names = template.blocks.map { it.exercise }
+                if (!matchSlots(was.blocks.map { it.exercise }, names).follows || matchSlots(d.blocks.map { it.exercise }, names).follows) return@collect
+                told = d.startMillis
+                notice = Notice("Off program: this workout won't count toward ${template.name}'s program PRs.", "Undo") { told = null; putDraft(was) }
+            }
+        }
+    }
 
     fun restFor(exercise: String, type: SetType = SetType.NORMAL, rpe: String = ""): Int = clock.restFor(exercise, type, rpe)
     fun restBetweenSides(exercise: String): Int = clock.restBetweenSides(exercise)
