@@ -30,6 +30,9 @@ const val PAGE_SOUND = "Sound and feel"
 const val PAGE_PRIVACY = "Photos and privacy"
 const val PAGE_BACKUP = "Backup and sync"
 const val PAGE_TRANSFER = "Import, export, Health Connect"
+
+/** The page's name as shown: [PAGE_TRANSFER] stays its key, but a phone with no Health section (the iPhone) calls it "Import and export" (audit round 10, P-9). */
+fun pageTitle(page: String, hasHealth: Boolean): String = if (page == PAGE_TRANSFER && !hasHealth) "Import and export" else page
 const val PAGE_LIBRARY = "Library upkeep"
 const val PAGE_ABOUT = "About and help"
 
@@ -49,18 +52,16 @@ val SETTINGS_PAGE_DEFS: List<SettingsPageDef> = listOf(
         listOf(SettingsChip("Weekly target", listOf("s-consistency")), SettingsChip("Estimated 1RM", listOf("s-onerm")), SettingsChip("Weekly sets", listOf("s-weeksets"))),
     ),
     SettingsPageDef(
-        PAGE_LOOK, CleanIcons.LookLine, listOf("ap-mode", "ap-theme", "ap-black", "ap-dock", "ap-text", "ap-cbsafe", "ap-sticky", "ap-figure"),
+        PAGE_LOOK, CleanIcons.LookLine, listOf("ap-mode", "ap-theme", "ap-black", "ap-dock", "ap-text", "ap-cbsafe", "ap-sticky", "ap-figure", "ap-motion", "ap-glass", "ap-performance"),
         listOf(
             SettingsChip("Theme", listOf("ap-mode", "ap-theme")), SettingsChip("Background", listOf("ap-black")), SettingsChip("Dock", listOf("ap-dock")),
             SettingsChip("Text", listOf("ap-text")), SettingsChip("Colours", listOf("ap-cbsafe", "ap-sticky")), SettingsChip("Body", listOf("ap-figure")),
+            SettingsChip("Motion and performance", listOf("ap-motion", "ap-glass", "ap-performance")),
         ),
     ),
     SettingsPageDef(
-        PAGE_SOUND, CleanIcons.SoundLine, listOf("s-rest-end", "s-rest-sound", "ap-haptic", "ap-motion", "ap-glass", "ap-performance"),
-        listOf(
-            SettingsChip("Sounds", listOf("s-rest-end", "s-rest-sound")), SettingsChip("Haptics", listOf("ap-haptic")),
-            SettingsChip("Motion", listOf("ap-motion", "ap-glass")), SettingsChip("Performance", listOf("ap-performance")),
-        ),
+        PAGE_SOUND, CleanIcons.SoundLine, listOf("s-rest-end", "s-rest-sound", "ap-haptic"),
+        listOf(SettingsChip("Sounds", listOf("s-rest-end", "s-rest-sound")), SettingsChip("Haptics", listOf("ap-haptic"))),
     ),
     SettingsPageDef(PAGE_PRIVACY, CleanIcons.LockLine, listOf("ap-blur"), emptyList()),
     SettingsPageDef(
@@ -126,8 +127,8 @@ class SettingsNow(
     fun page(id: String): String = when (id) {
         PAGE_WORKOUT -> joined(rest, "auto-fill $warm warm-up, $working sets, $drops drop")
         PAGE_TRAINING -> "$goal a week · 1RM by $formula, up to ${oneRm.maxReps} reps"
-        PAGE_LOOK -> joined("${look.themeName} · $background · $mode", (o["textSize"] ?: "Medium").takeIf { it != "Medium" }?.let { "text ${it.lowercase()}" })
-        PAGE_SOUND -> joined(tone, haptics, model.performance.value.label)
+        PAGE_LOOK -> joined("${look.themeName} · $background · $mode", (o["textSize"] ?: "Medium").takeIf { it != "Medium" }?.let { "text ${it.lowercase()}" }, model.performance.value.takeIf { it != Performance.Full }?.label)
+        PAGE_SOUND -> joined(tone, haptics)
         PAGE_PRIVACY -> "$blurred · $locked"
         PAGE_BACKUP -> joined(last, folder, schedule).ifEmpty { "Not set up" }
         PAGE_TRANSFER -> joined(healthText, o["health.last"]?.takeIf { hasHealth && on("health", false) && it.isNotEmpty() }?.let { "last sync $it" }).ifEmpty { "Import and export workouts" }

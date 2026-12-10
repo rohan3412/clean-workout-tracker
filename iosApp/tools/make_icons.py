@@ -1,4 +1,6 @@
-"""Writes the iPhone app's icons: one 1024 x 1024 opaque PNG for the app and one for each of the eight themes.
+"""Writes the iPhone app's icons: for the app and for each of the eight themes, a 1024 x 1024 opaque PNG, a dark variant (the same mark on the
+near-black the artwork already has) and a tinted one (a grey mark on transparent, which iOS tints), the last two named by `appearances` entries
+in the icon set's Contents.json (audit round 10, P-15).
 
 Run from the code folder:  python iosApp/tools/make_icons.py
 
@@ -37,11 +39,20 @@ def background():
     return colour(re.search(r'fillColor="(#[0-9A-Fa-f]{6})"', xml).group(1))
 
 
-def render(theme):
+TINTED_RING = (235, 235, 235)
+TINTED_INK = (170, 170, 170)
+
+
+def render(theme, variant="light"):
     ring, ink = strokes(theme)
     side = SIZE * SUPER
     k = side / 108.0
-    image = Image.new("RGB", (side, side), background())
+    if variant == "tinted":
+        ring, ink = TINTED_RING, TINTED_INK
+        # Transparent, but grey underneath, so the shrunk edges have no dark fringe.
+        image = Image.new("RGBA", (side, side), TINTED_INK + (0,))
+    else:
+        image = Image.new("RGB", (side, side), background())
     draw = ImageDraw.Draw(image)
 
     def line(x1, y1, x2, y2, width, rgb):
@@ -72,8 +83,15 @@ def main():
         name = "AppIcon" if theme == "Graphite" else f"AppIcon-{theme}"
         folder = CATALOG / f"{name}.appiconset"
         folder.mkdir(parents=True, exist_ok=True)
-        render(theme).save(folder / f"{name}.png", "PNG")
-        contents = {"images": [{"filename": f"{name}.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}], "info": {"author": "xcode", "version": 1}}
+        images = []
+        for variant, appearance in (("light", None), ("dark", "dark"), ("tinted", "tinted")):
+            file = f"{name}.png" if variant == "light" else f"{name}-{variant}.png"
+            render(theme, variant).save(folder / file, "PNG")
+            entry = {"filename": file, "idiom": "universal", "platform": "ios", "size": "1024x1024"}
+            if appearance:
+                entry = {"appearances": [{"appearance": "luminosity", "value": appearance}], **entry}
+            images.append(entry)
+        contents = {"images": images, "info": {"author": "xcode", "version": 1}}
         (folder / "Contents.json").write_text(json.dumps(contents, indent=2) + "\n", encoding="utf-8")
     (CATALOG / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n", encoding="utf-8")
 

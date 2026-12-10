@@ -147,6 +147,7 @@ import clean.app.data.MeasurementEntity
 import clean.app.data.MeasurementFileEntity
 import clean.app.data.Profile
 import clean.app.data.Repo
+import clean.app.data.RowEntity
 import clean.app.data.TemplateEntity
 import clean.core.Bodyweights
 import clean.core.MuscleUse
@@ -372,6 +373,28 @@ data class Draft(
     }
 }
 
+/**
+ * 2026-12-09 (audit E-1, the user: "not 10 seconds but like 10 minutes"): how long a finished workout can be reopened. Finish still saves at once; for
+ * this long the summary and Home's last-workout card offer "Undo finish", which takes the saved workout back out and puts the draft back as it was.
+ */
+const val FINISH_UNDO_MILLIS = 10 * 60_000L
+
+/**
+ * A workout just finished that can still be reopened: the [draft] exactly as it was at Finish (so its clock runs from the same start), the [date] it was
+ * saved under, [until] when the chance ends, and a [fingerprint] of the saved rows, so a workout corrected or edited since is never replaced by the old
+ * draft. Kept under kv `draft:finished:<profile>`, so an app killed within the ten minutes still offers it.
+ */
+data class FinishedWorkout(val date: String, val until: Long, val draft: Draft, val fingerprint: Int) {
+    fun toJson(): String = JSONObject().put("date", date).put("until", until).put("fingerprint", fingerprint).put("draft", draft.toJson()).toString()
+
+    companion object {
+        fun fromJson(json: String): FinishedWorkout {
+            val o = JSONObject(json)
+            return FinishedWorkout(o.getString("date"), o.getLong("until"), Draft.fromJson(o.getString("draft")), o.getInt("fingerprint"))
+        }
+    }
+}
+
 /** A workout opened for correcting: no set ticked, as the Correct page has no ticks (every set that holds its values counts on Save). */
 fun Draft.asCorrection(): Draft = copy(blocks = blocks.map { b -> b.copy(items = b.items.map { if (it is DraftSet) it.copy(done = false, rest = 0) else it }) })
 
@@ -531,13 +554,36 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // Declared first: flows below start working on Dispatchers.Default while the model is still being built, and [sessionsIn] (which they
     // call) must find its lock and cache already made (declared further down, they were still null then: a crash at start).
     private val indexLock = SynchronizedObject()
-    private var indexed: List<Workout>? = null
-    private var index: Map<String, List<Session>> = emptyMap()
-    private var blockIndex: Map<String, List<Pair<String, Block>>> = emptyMap()
+    /** One index per history list, found by identity: the stats list and [allWorkouts] are different lists once a tag or gym is left out, and each keeps its own (G-7), the newest two. */
+    private class HistoryIndex(val of: List<Workout>, val sessions: Map<String, List<Session>>, val blocks: Map<String, List<Pair<String, Block>>>)
+    private var indexes: List<HistoryIndex> = emptyList()
     val repo = platform.createRepo()
     private val dao = repo.dao
 
     private fun <T> Flow<T>.state(initial: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.Eagerly, initial)
+    /** The rest timer and stopwatch (round 7). Declared early: start-up code below restores a running rest through it. Its host reads the members declared further down only when called. */
+    private val clock = RestClock(viewModelScope, object : RestHost {
+        override val options: Map<String, String> get() = kv.value
+        override val activeId: Long? get() = this@AppModel.activeId.value
+        override val draft: Draft? get() = this@AppModel.draft
+        override fun exerciseRest(exercise: String): Int? = settings.value[exercise]?.rest
+        override fun accent(): Int = look.value.let { if (it.dark) it.accent.first else it.accent.second }.toArgb()
+        override fun buzz(kind: Haptic) = this@AppModel.buzz(kind)
+        override fun pulse(millis: Long) = platform.pulse(millis)
+        override fun bell(tone: RestTone) = platform.bell(tone)
+        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent)
+        override fun cancelRestAlert() = platform.cancelRestAlert()
+        override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest?, afterRest: Boolean) = platform.postWorkoutNotice(name, since, text, rest, afterRest)
+        override fun cancelWorkoutNotice() = platform.cancelWorkoutNotice()
+        override suspend fun read(key: String): String? = dao.get(key)
+        override fun write(key: String, value: String?) { viewModelScope.launch { if (value == null) dao.remove(key) else dao.put(Kv(key, value)) } }
+        override fun returnToWorkout() {
+            if (draft != null && stack.lastOrNull() != Screen.Active) {
+                stack.removeAll { it == Screen.Active }
+                open(Screen.Active)
+            }
+        }
+    })
     /** Set with [loaded]: the first page's figures are worked out, and the rest may start. */
     private val firstPageDone = MutableStateFlow(false)
     /**
@@ -618,17 +664,19 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         dao.rows(id).map { rows -> builder.build(rows.map { it.toRow() }) }.flowOn(Dispatchers.Default)
     }.state(emptyList())
 
+    // G-10 (audit round 7): the flows that scan every option for a prefix, and the stats list built from them, run on Dispatchers.Default, so an option
+    // written on Main (a tick, a typed digit, a remembered scroll) does not rescan the whole map there.
     /** Each workout's tag by its start (kv `tag:<profileId>:<start>`); only workouts that have one. Clean's own, never in the CSV. */
     val workoutTags: StateFlow<Map<String, String>> = combine(kv, activeId) { options, id ->
         val prefix = "tag:$id:"
         options.entries.filter { it.key.startsWith(prefix) && it.value.isNotEmpty() }.associate { it.key.removePrefix(prefix) to it.value }
-    }.distinctUntilChanged().state(emptyMap())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptyMap())
 
     /** The tags switched to "Leave out of stats" (kv `tag.out:<profileId>:<tag>` = `on`). */
     val leftOutTags: StateFlow<Set<String>> = combine(kv, activeId) { options, id ->
         val prefix = "tag.out:$id:"
         options.entries.filter { it.key.startsWith(prefix) && it.value == "on" }.mapTo(HashSet()) { it.key.removePrefix(prefix) }
-    }.distinctUntilChanged().state(emptySet())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptySet())
 
     /**
      * Round 55 (the user's ask): each workout's gym by its start (kv `gym:<profileId>:<start>`), Clean's own like a tag and never in the CSV, so an
@@ -637,7 +685,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     val workoutGyms: StateFlow<Map<String, String>> = combine(kv, activeId) { options, id ->
         val prefix = "gym:$id:"
         options.entries.filter { it.key.startsWith(prefix) && it.value.isNotEmpty() }.associate { it.key.removePrefix(prefix) to it.value }
-    }.distinctUntilChanged().state(emptyMap())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptyMap())
 
     /** The gym a new workout is at unless changed (kv `gym.main:<profileId>`); null until one is chosen. */
     val mainGym: StateFlow<String?> = combine(kv, activeId) { options, id -> options["gym.main:$id"]?.takeIf { it.isNotEmpty() } }.distinctUntilChanged().state(null)
@@ -646,7 +694,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     val leftOutGyms: StateFlow<Set<String>> = combine(kv, activeId) { options, id ->
         val prefix = "gym.out:$id:"
         options.entries.filter { it.key.startsWith(prefix) && it.value == "on" }.mapTo(HashSet()) { it.key.removePrefix(prefix) }
-    }.distinctUntilChanged().state(emptySet())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptySet())
 
     /**
      * Round 57 (the user: "this should be an option, like an ask me everytime or use default"): kv `gym.ask:<profileId>` = `on` starts each new
@@ -760,7 +808,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         // Round 55: a gym left out of the stats takes its workouts out the same way a tag does; Round 56: all but their free weights.
         // Round 57: a workout with no gym is at none, so the main gym is not passed for it.
         clean.core.statWorkoutsByGym(clean.core.statWorkouts(all, tags, out), gyms, null, gymsOut, ::gymFree)
-    }.state(emptyList())
+    }.flowOn(Dispatchers.Default).state(emptyList())
 
     /** Whether the gym makes no difference to an exercise: free weights and body weight (`clean.core.gymFree`, Round 56). */
     fun gymFree(exercise: String): Boolean = clean.core.gymFree(exercise, loadTypeOf(exercise))
@@ -920,13 +968,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     val progressions: StateFlow<Map<String, Progression>> = combine(kv, activeId) { options, id ->
         val prefix = "prog:$id:"
         options.entries.filter { it.key.startsWith(prefix) }.mapNotNull { (key, value) -> Progression.decode(value)?.let { key.removePrefix(prefix) to it } }.toMap()
-    }.distinctUntilChanged().state(emptyMap())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptyMap())
 
     /** The exercises of the active profile done left and right (kv `sides:<profileId>:<exercise name as stored>` = `on`). */
     val sideExercises: StateFlow<Set<String>> = combine(kv, activeId) { options, id ->
         val prefix = "sides:$id:"
         options.entries.filter { it.key.startsWith(prefix) && it.value == "on" }.mapTo(HashSet()) { it.key.removePrefix(prefix) }
-    }.distinctUntilChanged().state(emptySet())
+    }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptySet())
 
     /** Whether the exercise, as stored, is done left and right. */
     fun sidesOf(exercise: String): Boolean = exercise in sideExercises.value
@@ -1057,6 +1105,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun breathDay(): String? = profileKey("breath.day")?.let { options.value[it] }
 
     fun markBreath(day: String) { profileKey("breath.day")?.let { setOption(it, day) } }
+
+    /** The workout that can still be reopened (see [FinishedWorkout]); null once its ten minutes are over, and after it was reopened or another was finished. */
+    var finished by mutableStateOf<FinishedWorkout?>(null)
+        private set
+    private var finishedJob: Job? = null
 
     var draft by mutableStateOf<Draft?>(null)
         private set
@@ -1608,9 +1661,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             val stored = dao.get("draft:rest:$id")?.split('|')
             val end = stored?.getOrNull(0)?.toLongOrNull()
             if (end != null && end > currentMillis() && restEnd == null) {
-                restEnd = end
-                restTotal = stored?.getOrNull(1)?.toIntOrNull() ?: ((end - currentMillis()) / 1000).toInt()
-                countDown()
+                clock.restore(end, stored?.getOrNull(1)?.toIntOrNull() ?: ((end - currentMillis()) / 1000).toInt())
             } else if (stored != null) dao.remove("draft:rest:$id")
         }
         viewModelScope.launch {
@@ -1628,6 +1679,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                         putCorrection(moved)
                     }
                 } else draft = stored
+                // 2026-12-09 (E-1): a workout finished less than ten minutes ago, before the app was closed or the profile changed, can still be reopened.
+                val kept = id?.let { dao.get(finishedKey(it)) }?.let { runCatching { FinishedWorkout.fromJson(it) }.getOrNull() }
+                if (kept != null && kept.until > currentMillis()) holdFinished(kept)
+                else { holdFinished(null); if (id != null && kept != null) dao.remove(finishedKey(id)) }
             }
         }
         // The Iso-Lateral Row history fix, once per profile, after the start-up work.
@@ -1735,6 +1790,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         job.invokeOnCompletion { if (warming[key] === job) warming.remove(key) }
     }
     fun back() { stack.removeLastOrNull() }
+
+    /**
+     * G-16: lets go of what was kept for pages that are no longer in the stack (the card each grew out of, the page that card was on, whether its rows settle in).
+     * Called once their closing change has run, so a page still shrinking into its card finds it.
+     */
+    fun forgetPagesOutside(open: Collection<String>) {
+        cardOf.keys.retainAll(open.toSet())
+        cardPage.keys.retainAll(open.toSet())
+        settles.keys.retainAll(open.toSet())
+    }
 
     /** Round 57: puts [screen] where the page on top is, so Back still goes where it went (a variation chip moves along, not deeper). */
     fun swapTo(screen: Screen) {
@@ -1917,8 +1982,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
      * exercises does not go through the history once for each.
      */
     fun sessionsIn(workouts: List<Workout>, exercise: String): List<Session> = synchronized(indexLock) {
-        reindex(workouts)
-        index[exercise].orEmpty()
+        indexOf(workouts).sessions[exercise].orEmpty()
     }
 
     /**
@@ -1926,17 +1990,14 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
      * are worked out from (Round 48). While these are the same blocks, a figure made from them is still right after another workout changed.
      */
     fun blocksIn(workouts: List<Workout>, exercise: String): List<Pair<String, Block>> = synchronized(indexLock) {
-        reindex(workouts)
-        blockIndex[exercise].orEmpty()
+        indexOf(workouts).blocks[exercise].orEmpty()
     }
 
-    private fun reindex(workouts: List<Workout>) {
-        if (indexed === workouts) return
-        index = sessionsByExercise(workouts)
+    private fun indexOf(workouts: List<Workout>): HistoryIndex {
+        indexes.firstOrNull { it.of === workouts }?.let { return it }
         val blocks = HashMap<String, MutableList<Pair<String, Block>>>()
         for (w in workouts) for (b in w.blocks) blocks.getOrPut(b.exercise) { ArrayList() } += w.date to b
-        blockIndex = blocks
-        indexed = workouts
+        return HistoryIndex(workouts, sessionsByExercise(workouts), blocks).also { indexes = (listOf(it) + indexes).take(2) }
     }
 
     /** What an exercise's page works out from its sessions: the records per side and the chart figures. See [exerciseStats]. */
@@ -2147,155 +2208,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         return runs
     }
 
-    // --- Rest timer ---
+    // --- Rest timer (the clock itself is [RestClock], declared with the other early members) ---
 
-    /** When the rest in progress ends, in clock milliseconds; null when none is running. */
-    var restEnd by mutableStateOf<Long?>(null)
-        private set
-    /** How many rests have run out by themselves (not skipped) since the app started; the next set's row glows once on each (Active.kt). */
-    var restRanOut by androidx.compose.runtime.mutableIntStateOf(0)
-        private set
-    /** The whole length of the rest in progress, in seconds, for showing how much of it is left. */
-    var restTotal by mutableStateOf(0)
-        private set
-    private var restJob: Job? = null
+    val restEnd: Long? get() = clock.restEnd
+    val restRanOut: Int get() = clock.restRanOut
+    val restTotal: Int get() = clock.restTotal
     val restDefault: StateFlow<Int> = kv.map { it["rest.seconds"]?.toIntOrNull() ?: 120 }.state(120)
     /** Where the "workout in progress" bar shows: `Everywhere`, `Main tabs` or `Off`. */
     /** Whether the Current split switch is on (kv `split.on`, absent = off): Up next then rotates through the Current split folder. */
     val splitOn: StateFlow<Boolean> = kv.map { it["split.on"] == "on" }.distinctUntilChanged().state(false)
 
-    /**
-     * The rest after a set of [exercise]: the exercise's own length if it has one (off means off for
-     * every set), else the length set for that [type] of set, else the one for all; a warm-up with no length
-     * of its own has no rest (Settings, Rest by set type, brings one back; before 2026-12-01 it rested half as long as the others). After a hard set
-     * (RPE 9 or more, or to failure) the extra time from Settings is added, to any rest that is not off.
-     */
-    fun restFor(exercise: String, type: SetType = SetType.NORMAL, rpe: String = ""): Int {
-        val own = settings.value[exercise]?.rest?.takeIf { it >= 0 }
-        if (own == 0) return 0
-        val byType = when (type) {
-            SetType.WARMUP -> "rest.warmup"
-            SetType.FAILURE -> "rest.failure"
-            SetType.DROP -> "rest.drop"
-            SetType.NORMAL -> null
-        }?.let { options.value[it]?.toIntOrNull() }
-        val usual = own ?: restDefault.value
-        val base = byType ?: if (type == SetType.WARMUP) 0 else usual
-        val hard = type == SetType.FAILURE || (parseNumber(rpe) ?: 0.0) >= 9.0
-        return if (hard && base > 0) base + (options.value["rest.hard"]?.toIntOrNull() ?: 0) else base
-    }
-
-    /**
-     * The rest after the first of a left and right pair is ticked, before the other side (kv `rest.sides`, seconds,
-     * 60 unless set; 0 is none). An exercise whose own rest is off has none, as for any set.
-     */
-    fun restBetweenSides(exercise: String): Int {
-        if (settings.value[exercise]?.rest == 0) return 0
-        return options.value["rest.sides"]?.toIntOrNull() ?: 60
-    }
-
-    /** Whether the activity is on screen; set from its onStart and onStop. */
-    private var started = true
-    private fun restKey() = activeId.value?.let { "draft:rest:$it" }
-    /** Where the last rest ended is kept (ms, kv `draft:restover:<profile>`, left out of the options like the rest's own key); the workout notification's clock counts from it. */
-    private fun restOverKey() = activeId.value?.let { "draft:restover:$it" }
-    /** The same in memory, so the notice posted at once sees it before the write is done. */
-    private var restOverAt = 0L
-    private fun storeRestOver(at: Long) {
-        restOverAt = at
-        val key = restOverKey() ?: return
-        viewModelScope.launch { dao.put(Kv(key, at.toString())) }
-    }
-    /** The in-app buzzes and bell sound only while the app is in front, or when no background alert is wanted, so nothing sounds twice. */
-    private fun alertsHere() = started || options.value["rest.background"] != "on"
-
-    /** How a rest ends (kv `feedback.restEnd`; before it was chosen, what the two older switches `rest.sound` and `rest.alert` said). */
-    private fun restEndFeedback() = clean.core.restEndFeedback(options.value["feedback.restEnd"], options.value["rest.sound"], options.value["rest.alert"])
-
-    /** [from] is when the rest began: now, or the tick it follows when a later change to the card brings it on, so only what is left of it runs. */
-    fun startRest(seconds: Int, changing: Boolean = false, from: Long = currentMillis()) {
-        restJob?.cancel()
-        if (seconds <= 0 || from + seconds * 1000L <= currentMillis()) {
-            // A rest stopped early (skipped) is over now.
-            if (restEnd != null && seconds <= 0) storeRestOver(currentMillis())
-            restEnd = null
-        } else {
-            restEnd = from + seconds * 1000L
-            // Adding time to a rest makes it longer in all; taking time off leaves the bar where it was.
-            if (!changing || seconds > restTotal) restTotal = seconds
-            countDown()
-        }
-        storeRest()
-        syncAlerts()
-    }
-
-    private fun countDown() {
-        val end = restEnd ?: return
-        restJob = viewModelScope.launch {
-            // The last five seconds are counted down, a pulse on each and a longer one on the last, and a bell as the rest ends.
-            val seconds = ((end - currentMillis() + 999) / 1000).toInt().coerceAtLeast(0)
-            val lead = minOf(5, seconds)
-            delay((seconds - lead) * 1000L)
-            for (left in lead downTo 1) {
-                if (alertsHere() && restEndFeedback().vibrate) platform.pulse(if (left == 1) 600 else 150)
-                // E2: three soft ticks, one a second, for the last 3 s (Buzz already pulses through them; off with Haptic ticks).
-                else if (left <= 3 && alertsHere()) buzz(Haptic.Tick)
-                delay(1000)
-            }
-            if (alertsHere() && restEndFeedback().sound) platform.bell(RestTone.of(options.value["rest.tone"]))
-            // Rest over: a confirm unless the rest is set to Buzz, which pulses by itself.
-            if (alertsHere() && !restEndFeedback().vibrate) buzz(Haptic.Confirm)
-            restRanOut++
-            // Any alarm set for a rest that ends while the app is behind is left to ring; it is cancelled when the app returns.
-            storeRestOver(end)
-            restEnd = null
-            storeRest()
-            syncWorkoutNotice()
-            // Back to the workout, wherever in the app the rest was spent.
-            if (options.value["rest.return"] != "off" && draft != null && stack.lastOrNull() != Screen.Active) {
-                stack.removeAll { it == Screen.Active }
-                open(Screen.Active)
-            }
-        }
-    }
-
-    /** The running rest is kept (under a `draft:` key, which the options flow leaves out) so a restarted app carries on with it. */
-    private fun storeRest() {
-        val key = restKey() ?: return
-        val end = restEnd
-        val total = restTotal
-        viewModelScope.launch { if (end == null) dao.remove(key) else dao.put(Kv(key, "$end|$total")) }
-    }
-
-    /** Whether the workout notification is shown now: behind the app, with a workout of today in progress, unless Settings says no. */
-    private fun noticeShown(d: Draft?) = !started && d != null && d.pastDate == null && workoutNotifOn(options.value["workout.notif"])
-
-    /** Whether a rest running behind the app is shown inside the workout notification (its countdown and buttons) and not as a notification of its own. */
-    private fun restInNotice() = noticeShown(draft) && restEnd != null && options.value["rest.background"] == "on"
-
-    /** Behind the app a rest is carried by an alarm (if Settings asks for one); in front, or with no rest, there is none. */
-    private fun syncAlerts() {
-        val end = restEnd
-        if (!started && end != null && options.value["rest.background"] == "on") platform.scheduleRestAlert(end, restKey(), restTotal, draft?.let { nextSetOf(it) }?.words(), restInNotice()) else platform.cancelRestAlert()
-        syncWorkoutNotice()
-    }
-
-    /** Behind the app the workout in progress is a notification (unless Settings says no); in front, or with none or one entered after the fact, there is none. A rest carried by an alarm is shown in it, so there is one notification. */
-    private fun syncWorkoutNotice() {
-        if (!noticeShown(draft)) { platform.cancelWorkoutNotice(); return }
-        // The notice's clock counts from the last rest's end (read from the store, as the background receiver may have written it), else the workout's start; all of it is looked at again once that is read.
-        val key = restOverKey()
-        viewModelScope.launch {
-            val stored = key?.let { dao.get(it)?.toLongOrNull() } ?: 0L
-            val d = draft
-            if (!noticeShown(d) || d == null) { platform.cancelWorkoutNotice(); return@launch }
-            val since = maxOf(stored, restOverAt, d.startMillis)
-            val next = nextSetOf(d)?.words()
-            val end = restEnd
-            if (restInNotice() && end != null) platform.postWorkoutNotice(d.name, since, workoutNotifText(next, null), rest = NoticeRest(end, restKey(), restTotal, next))
-            else platform.postWorkoutNotice(d.name, since, workoutNotifText(next, end?.let { localTimeOf(it) }), afterRest = since > d.startMillis)
-        }
-    }
+    fun restFor(exercise: String, type: SetType = SetType.NORMAL, rpe: String = ""): Int = clock.restFor(exercise, type, rpe)
+    fun restBetweenSides(exercise: String): Int = clock.restBetweenSides(exercise)
+    fun startRest(seconds: Int, changing: Boolean = false, from: Long = currentMillis()) = clock.startRest(seconds, changing, from)
+    private fun syncAlerts() = clock.syncAlerts()
+    private fun syncWorkoutNotice() = clock.syncWorkoutNotice()
 
     /** Today's steps from Health Connect for Home's quiet line; null when the switch is off, the reading is not allowed or there is none. Refreshed whenever the app comes to the front. */
     var steps by mutableStateOf<Long?>(null)
@@ -2333,14 +2260,14 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
 
     fun onStarted() {
-        started = true
+        clock.started = true
         refreshToday()
         refreshSteps()
         syncAlerts()
     }
 
     fun onStopped() {
-        started = false
+        clock.started = false
         syncAlerts()
     }
 
@@ -2381,36 +2308,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
 
     /** Lengthens or shortens the rest in progress; shortened to nothing it just stops. */
-    fun changeRest(bySeconds: Int) {
-        val end = restEnd ?: return
-        startRest(((end - currentMillis()) / 1000).toInt() + bySeconds, changing = true)
-    }
+    fun changeRest(bySeconds: Int) = clock.changeRest(bySeconds)
 
-    // --- Stopwatch for timed sets ---
+    // --- Stopwatch for timed sets (in [RestClock]) ---
 
-    /** When the stopwatch of a timed set was started, in clock milliseconds; null when none runs. Not stored: it is gone with the app. */
-    var stopwatchStart by mutableStateOf<Long?>(null)
-        private set
-    private var stopwatchBell: Job? = null
-
-    /** Starts the clock if it is not running. [target] (seconds) is what it counts down to, with a bell on reaching it; null just counts up. */
-    fun startStopwatch(target: Int? = null) {
-        val begun = stopwatchStart ?: currentMillis().also { stopwatchStart = it }
-        stopwatchBell?.cancel()
-        val left = if (target == null) 0L else begun + target * 1000L - currentMillis()
-        stopwatchBell = if (left <= 0) null else viewModelScope.launch {
-            delay(left)
-            platform.bell(RestTone.of(options.value["rest.tone"]))
-        }
-    }
-
-    /** Stops the clock and gives the whole seconds it counted. */
-    fun stopStopwatch(): Int {
-        val begun = stopwatchStart ?: return 0
-        stopwatchBell?.cancel()
-        stopwatchStart = null
-        return ((currentMillis() - begun) / 1000).toInt()
-    }
+    val stopwatchStart: Long? get() = clock.stopwatchStart
+    fun startStopwatch(target: Int? = null) = clock.startStopwatch(target)
+    fun stopStopwatch(): Int = clock.stopStopwatch()
 
     // --- Notes that are really variations ---
 
@@ -2664,13 +2568,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (undoable && was != null) say("Workout cancelled") {
             if (draft != null) return@say
             putDraft(was)
-            if (end != null && end > currentMillis()) {
-                restEnd = end
-                restTotal = total
-                countDown()
-                storeRest()
-                syncAlerts()
-            }
+            if (end != null && end > currentMillis()) clock.resume(end, total)
         }
     }
 
@@ -2792,16 +2690,24 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /**
      * Adds [exercise] to the workout in [slot]: at the end (the queue, the default) or, with [afterCurrent], where `doNextIndex` says (round 33; round 28
      * put it after the current one): after the exercise being done when it is started (and after its whole superset), before it when it has no
-     * set done, at the end when nothing is left to do.
+     * set done, at the end when nothing is left to do. With [after], the id of a card (its ⋮ sheet's "Add exercise after this", 2026-12-09, audit E-3): the
+     * new one goes right after that card, or after its whole superset, so a superset is never split.
      */
-    fun addExercise(exercise: String, slot: DraftSlot = liveSlot, afterCurrent: Boolean = false) {
+    fun addExercise(exercise: String, slot: DraftSlot = liveSlot, afterCurrent: Boolean = false, after: Long? = null) {
         val d = slot.draft ?: return
         val last = workouts.value.lastOrNull { w -> w.blocks.any { it.exercise == exercise } }
             ?.blocks?.filter { it.exercise == exercise }?.flatMap { it.sets }.orEmpty()
         val sets = if (last.isEmpty()) List(3) { DraftSet() } else last.map { DraftSet(it.type) }
         val paired = sidesOf(exercise)
         val block = DraftBlock(exercise, sets, paired = paired).let { if (paired) it.withPairsCompleted() else it }
-        if (!afterCurrent) slot.put(d.copy(blocks = d.blocks + block))
+        val at = after?.let { id -> d.blocks.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+        if (at != null) {
+            var end = at
+            val tag = d.blocks[at].superset
+            if (tag != null) while (end + 1 < d.blocks.size && d.blocks[end + 1].superset == tag) end++
+            slot.put(d.copy(blocks = d.blocks.toMutableList().also { it.add(end + 1, block) }))
+        }
+        else if (!afterCurrent) slot.put(d.copy(blocks = d.blocks + block))
         else slot.put(d.copy(blocks = d.blocks.toMutableList().also { it.add(doNextIndex(d), block) }))
     }
 
@@ -2829,7 +2735,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         addExercise(exercise)
         val id = draft?.blocks?.firstOrNull { it.id !in before }?.id ?: return
         // The toast (not the Undo bar, whose steps stack under one word): a second add replaces it, and its Undo takes out its own card.
-        notice = Notice("$exercise added to ${d.name}", "Undo") { draft?.let { putDraft(it.withoutCard(id)) } }
+        notice = Notice("${isolated(exercise)} added to ${isolated(d.name)}", "Undo") { draft?.let { putDraft(it.withoutCard(id)) } }
     }
 
     /**
@@ -2937,6 +2843,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 if (d.tag.isNotEmpty()) dao.put(Kv("tag:$id:$date", d.tag))
                 // Round 55: the gym chosen for it, or the main gym; nothing while no gym was ever named. Round 57: asked each time, only one chosen.
                 (if (gymAsk.value) d.gym else d.gym.ifEmpty { mainGym.value.orEmpty() }).takeIf { it.isNotEmpty() }?.let { dao.put(Kv("gym:$id:$date", it)) }
+                // 2026-12-09 (E-1): kept for ten minutes so Finish can be taken back, even if the app is killed meanwhile.
+                val record = FinishedWorkout(date, now + FINISH_UNDO_MILLIS, d, fingerprintOf(dao.rowsOn(id, date)))
+                dao.put(Kv(finishedKey(id), record.toJson()))
+                holdFinished(record)
                 draft = null
             }
             // Home fills in today's calendar square once when it is next shown (kept in memory only).
@@ -2945,6 +2855,69 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         }
         return date
     }
+
+    private fun finishedKey(profileId: Long) = "draft:finished:$profileId"
+
+    /** What a saved workout's rows are, apart from the numbering a later save changes: equal before and after means nobody has touched the workout. */
+    private fun fingerprintOf(rows: List<RowEntity>) = rows.map { it.copy(id = 0, workoutNumber = "") }.hashCode()
+
+    /** Holds [f] in memory until its time is up (it is already stored); a newer finished workout takes the place of an older one. */
+    private fun holdFinished(f: FinishedWorkout?) {
+        finishedJob?.cancel()
+        finished = f
+        if (f != null) finishedJob = viewModelScope.launch {
+            delay((f.until - currentMillis()).coerceAtLeast(0))
+            expireFinished()
+        }
+    }
+
+    /** Lets the chance to reopen the finished workout go when its time is up at [now] (the timer calls this; a test hands it a later clock). */
+    fun expireFinished(now: Long = currentMillis()) {
+        val f = finished ?: return
+        if (now < f.until) return
+        holdFinished(null)
+        val id = activeId.value ?: return
+        viewModelScope.launch { draftLock.withLock { if (dao.get(finishedKey(id))?.let { runCatching { FinishedWorkout.fromJson(it) }.getOrNull() }?.date == f.date) dao.remove(finishedKey(id)) } }
+    }
+
+    /** Whether "Undo finish" is on offer for [date]: it is the workout just finished, its ten minutes are not over and no other workout is running. */
+    fun canReopen(date: String): Boolean = finished?.let { it.date == date && currentMillis() < it.until } == true && draft == null
+
+    /**
+     * 2026-12-09 (E-1): takes a finished workout back out of the history and puts the draft back exactly as it was at Finish, its clock running from the original
+     * start. Nothing is done after the ten minutes ([now] is the clock, for a test), while another workout runs, or when the saved workout has been changed
+     * since (a correction, a note), because the old draft would then overwrite that. A rest is not brought back (Finish ended it). Health Connect needs
+     * nothing here: removing the rows is a change, and its next catch-up removes the record it was sent. Returns whether the workout was reopened.
+     */
+    suspend fun reopenFinished(now: Long = currentMillis()): Boolean {
+        val f = finished ?: return false
+        val id = activeId.value ?: return false
+        if (now >= f.until) { expireFinished(now); return false }
+        if (draft != null) { message = "Finish or cancel the workout in progress first"; return false }
+        var reopened = false
+        draftLock.withLock {
+            val rows = dao.rowsOn(id, f.date)
+            if (rows.isEmpty() || fingerprintOf(rows) != f.fingerprint) return@withLock
+            repo.deleteWorkout(id, f.date)
+            dao.remove("tag:$id:${f.date}")
+            dao.remove("gym:$id:${f.date}")
+            dao.remove(finishedKey(id))
+            reopened = true
+        }
+        if (!reopened) { message = "This workout was changed since, so it cannot be reopened"; holdFinished(null); return false }
+        holdFinished(null)
+        // The offer to update the template belonged to that Finish.
+        templateOffer = null
+        if (freshDay == f.date.take(10)) freshDay = null
+        putDraft(f.draft)
+        platform.refreshWidgets()
+        syncWorkoutNotice()
+        stack.removeAll { it == Screen.Summary(f.date) || it == Screen.WorkoutDetail(f.date) }
+        return true
+    }
+
+    /** The "Undo finish" buttons: reopens the workout and goes to it. */
+    fun undoFinish() { viewModelScope.launch { if (reopenFinished()) resumeWorkout() } }
 
     /** The blocks a workout's cards are saved as: the ticked sets and the notes, a left and right run as rounds (see [pairedBlocks]). */
     private fun newBlocksOf(runs: List<DraftBlock>): List<NewBlock> {
@@ -3092,6 +3065,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun deleteWorkout(date: String) = viewModelScope.launch {
         val id = activeId.value ?: return@launch
         val rows = repo.deleteWorkout(id, date)
+        // 2026-12-09 (E-1): a workout deleted on purpose is not reopened by an old Undo finish.
+        if (finished?.date == date) { holdFinished(null); dao.remove(finishedKey(id)) }
         platform.refreshWidgets()
         // The rows are kept in memory, as they were stored, for the few seconds the delete can be taken back.
         if (rows.isNotEmpty()) say("Workout deleted") {

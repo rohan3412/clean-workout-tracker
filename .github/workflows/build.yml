@@ -146,43 +146,50 @@ jobs:
         run: |
           xcodebuild -project Clean.xcodeproj -scheme Clean -configuration Debug -sdk iphonesimulator             -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build
 
-      # Opens the app, then each tab through the clean:// links, and photographs the screen each time.
+      # Photographs the app on an iPhone and an iPad. The debug build reads launch arguments: -cleanTour 1 seeds an invented sample profile
+      # (no welcome questions), -cleanTab <tab> and -cleanAction <action> say what to open. Each picture is a fresh launch, so no
+      # "Open in Clean?" alert from a clean:// link covers it.
       - name: Simulator screenshots
         working-directory: iosApp
         run: |
           set -x
+          APP=build-sim/Build/Products/Debug-iphonesimulator/Clean.app
+          BUNDLE=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" $APP/Info.plist)
+          mkdir -p screens
+          shoot() {  # device, file, then the launch arguments
+            local device="$1" file="$2"; shift 2
+            xcrun simctl terminate "$device" "$BUNDLE" || true
+            xcrun simctl launch "$device" "$BUNDLE" -cleanTour 1 "$@"
+            sleep 8
+            xcrun simctl io "$device" screenshot "screens/$file.png"
+          }
           DEVICE=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[5-9]( Pro)? \(" | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE" -b
-          xcrun simctl install "$DEVICE" build-sim/Build/Products/Debug-iphonesimulator/Clean.app
-          BUNDLE=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" build-sim/Build/Products/Debug-iphonesimulator/Clean.app/Info.plist)
-          mkdir -p screens
-          xcrun simctl launch "$DEVICE" "$BUNDLE"
-          sleep 15
-          xcrun simctl io "$DEVICE" screenshot screens/01-launch.png
-          n=2
-          for tab in home workout progress history profile; do
-            xcrun simctl openurl "$DEVICE" "clean://open?tab=$tab" || true
-            sleep 4
-            xcrun simctl io "$DEVICE" screenshot "screens/0$n-$tab.png"
-            n=$((n+1))
-          done
-          xcrun simctl openurl "$DEVICE" "clean://weight" || true
-          sleep 4
-          xcrun simctl io "$DEVICE" screenshot screens/08-weight.png
+          xcrun simctl install "$DEVICE" $APP
+          # The first launch seeds the sample data; it is kept for the launches after it.
+          shoot "$DEVICE" 01-launch
+          shoot "$DEVICE" 02-home -cleanTab home
+          shoot "$DEVICE" 03-workout-sheet -cleanTab workout
+          shoot "$DEVICE" 04-progress -cleanTab progress
+          shoot "$DEVICE" 05-library -cleanTab library
+          shoot "$DEVICE" 06-profile -cleanTab profile
+          # A page with the back bar, a sheet (the weigh-in ruler on the body-weight page) and the workout page.
+          shoot "$DEVICE" 07-page-history -cleanTab history
+          shoot "$DEVICE" 08-page-body -cleanTab body
+          shoot "$DEVICE" 09-sheet-weigh-in -cleanAction weight
+          shoot "$DEVICE" 10-workout -cleanAction start
           xcrun simctl spawn "$DEVICE" log show --last 3m --predicate 'process == "Clean"' --style compact > screens/app-log.txt || true
           # The same on an iPad, where the app keeps a phone's width in the middle of the screen.
           IPAD=$(xcrun simctl list devices available | grep -m1 -E "iPad (Air|Pro|mini|\()" | grep -oE "[0-9A-F-]{36}" || true)
           if [ -n "$IPAD" ]; then
             xcrun simctl boot "$IPAD"
             xcrun simctl bootstatus "$IPAD" -b
-            xcrun simctl install "$IPAD" build-sim/Build/Products/Debug-iphonesimulator/Clean.app
-            xcrun simctl launch "$IPAD" "$BUNDLE"
-            sleep 15
-            xcrun simctl io "$IPAD" screenshot screens/20-ipad-launch.png
-            xcrun simctl openurl "$IPAD" "clean://open?tab=home" || true
-            sleep 4
-            xcrun simctl io "$IPAD" screenshot screens/21-ipad-home.png
+            xcrun simctl install "$IPAD" $APP
+            shoot "$IPAD" 20-ipad-launch
+            shoot "$IPAD" 21-ipad-home -cleanTab home
+            shoot "$IPAD" 22-ipad-progress -cleanTab progress
+            shoot "$IPAD" 23-ipad-page-history -cleanTab history
           fi
 
       - uses: actions/upload-artifact@v7

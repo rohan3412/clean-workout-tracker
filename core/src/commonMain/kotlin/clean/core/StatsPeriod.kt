@@ -74,7 +74,7 @@ fun countChange(now: Double, before: Double): String {
 fun percentChange(now: Double, before: Double): String {
     if (before <= 0.0) return if (now > 0.0) "new" else "same"
     val percent = jRound((now - before) / before * 100)
-    return if (percent == 0L) "same" else (if (percent > 0) "+" else "−") + abs(percent) + " %"
+    return if (percent == 0L) "same" else (if (percent > 0) "+" else "−") + percentText(abs(percent))
 }
 
 /** One bar of the volume chart: the days [start] to [end], the volume lifted in them, whether it is still to come or holds today. */
@@ -144,8 +144,8 @@ fun comparisonSentence(now: PeriodTotals, before: PeriodTotals, name: String): S
     if (before.volume <= 0.0 || now.volume <= 0.0) return count
     val percent = jRound((now.volume - before.volume) / before.volume * 100)
     val volume = when {
-        percent > 0 -> "volume up $percent %"
-        percent < 0 -> "volume down ${-percent} %"
+        percent > 0 -> "volume up ${percentText(percent)}"
+        percent < 0 -> "volume down ${percentText(-percent)}"
         else -> "volume the same"
     }
     return "$count, $volume"
@@ -176,4 +176,25 @@ fun allTimeHigh(buckets: List<VolumeBucket>, perDay: Map<LocalDate, Double>): Ba
     for ((day, v) in perDay) totals[key(day)] = (totals[key(day)] ?: 0.0) + v
     val best = totals.filterKeys { it != own }.values.maxOrNull() ?: return null
     return if (best > 0.0 && bucket.volume > best) BarHigh(index, size, bucket.volume) else null
+}
+
+/** What a row of the Statistics card says after its figure for [period] (2026-12-10, audit D-7): "this week", "this month", "this year", "in all". */
+fun periodWords(period: StatsPeriod): String = when (period) {
+    StatsPeriod.WEEK -> "this week"
+    StatsPeriod.MONTH -> "this month"
+    StatsPeriod.YEAR -> "this year"
+    StatsPeriod.ALL -> "in all"
+}
+
+/** How many different days had a workout in [range] (a day with two workouts counts once). */
+fun trainingDays(workouts: List<Workout>, range: DayRange): Int = workouts.mapTo(HashSet()) { it.day }.count { LocalDate.parse(it) in range }
+
+/**
+ * The headline of the Trends row (2026-12-10, audit D-7): how the workouts a week are moving, as [trendLine] words it under a chart but short: `level`, or
+ * `+0.2 a week per month` ([slope] is the rise per day of the weekly count). The minus is U+2212.
+ */
+fun trendHeadline(slope: Double): String {
+    val month = jRound(slope * 30 * 100) / 100.0
+    if (month == 0.0) return "level"
+    return (if (month > 0) "+" else "−") + shortNumber(abs(month)) + " a week per month"
 }

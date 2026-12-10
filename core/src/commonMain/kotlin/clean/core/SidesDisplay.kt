@@ -78,12 +78,12 @@ fun imbalanceNote(imbalance: Imbalance): ImbalanceNote? {
 
 /** The short caption over a block: `Right −2 reps`, `Left −7 %`. */
 fun ImbalanceNote.caption(): String =
-    (if (lagging == Side.LEFT) "Left" else "Right") + " −" + (if (byReps && reps != null) (if (reps == 1) "1 rep" else "$reps reps") else "$percent %")
+    (if (lagging == Side.LEFT) "Left" else "Right") + " −" + (if (byReps && reps != null) (if (reps == 1) "1 rep" else "$reps reps") else percentText(percent))
 
 /** The summary's sentence for [exercise]: `Bicep Curl: right lagged by 2 reps (−17 %)`. */
 fun ImbalanceNote.sentence(exercise: String): String =
     "$exercise: ${if (lagging == Side.LEFT) "left" else "right"} lagged by " +
-        (if (byReps && reps != null) (if (reps == 1) "1 rep" else "$reps reps") + " (−$percent %)" else "$percent %")
+        (if (byReps && reps != null) (if (reps == 1) "1 rep" else "$reps reps") + " (−${percentText(percent)})" else percentText(percent))
 
 /** The imbalance of one finished [block], read like an exercise's session ([imbalance]); null unless it is paired and its sides differ. */
 fun imbalanceOf(
@@ -103,7 +103,7 @@ fun sidesSpoken(left: String?, right: String?): String? =
     if (left == null && right == null) null else "Left ${left ?: "not done"}, right ${right ?: "not done"}"
 
 /** The gap in full: `Right −2 reps · −17 %` where reps decided it (the percentage follows), else [caption] (`Left −7 %`). */
-fun ImbalanceNote.detail(): String = if (byReps && reps != null) caption() + " · −$percent %" else caption()
+fun ImbalanceNote.detail(): String = if (byReps && reps != null) caption() + " · −${percentText(percent)}" else caption()
 
 /**
  * The latest session of [sessions] with a left and right block whose sides can be compared: its date and the gap, the
@@ -139,7 +139,7 @@ fun SideCredit.shortfall(): SideShortfall? {
 }
 
 /** The shortfall as one short phrase: `R −25 %`, `L −8 %`, or `even`. */
-fun SideShortfall?.phrase(): String = if (this == null) "even" else (if (lagging == Side.LEFT) "L" else "R") + " −" + percent + " %"
+fun SideShortfall?.phrase(): String = if (this == null) "even" else (if (lagging == Side.LEFT) "L" else "R") + " −" + percentText(percent)
 
 /** The shortfall in words for a screen reader: `right 25 percent less`, or `even`. */
 fun SideShortfall?.spoken(): String = if (this == null) "even" else (if (lagging == Side.LEFT) "left" else "right") + " " + percent + " percent less"

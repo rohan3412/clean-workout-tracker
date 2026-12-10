@@ -125,23 +125,23 @@ class Round40Test {
 
     @Test fun aTapLightsTheHeadingOfItsSectionOnceAndNothingAtFirst() {
         launch(motion = true)
-        open(PAGE_SOUND)
+        open(PAGE_LOOK)
         assertEquals("nothing is lit when the page opens", 0, HeadingShine.started)
         assertTrue(lit().isEmpty())
-        chip("Motion").performClick(); settle(1_800); pause()
+        chip("Dock").performClick(); settle(1_800); pause()
         assertEquals("one heading lit for the tap", 1, HeadingShine.started)
         assertEquals("with the sweep in Full", 1, HeadingShine.swept)
         assertEquals("one heading carries it, in the section the chip leads to", 1, lit().size)
         settle(1_500)
         assertEquals("and it does not run again by itself", 1, HeadingShine.started)
-        chip("Haptics").performClick(); settle(1_800); pause()
+        chip("Colours").performClick(); settle(1_800); pause()
         assertEquals(2, HeadingShine.started)
     }
 
     @Test fun theLastChipLightsItsHeadingWhereThePageCannotScrollToIt() {
         launch(motion = true)
-        open(PAGE_SOUND)
-        chip("Performance").performClick(); settle(1_800); pause()
+        open(PAGE_BACKUP)
+        chip("Delete").performClick(); settle(1_800); pause()
         assertEquals(1, HeadingShine.started)
         val heading = lit().single().boundsInRoot
         assertTrue("the lit heading is on the screen ($heading)", heading.top >= 0f && heading.bottom <= 800f)
@@ -150,8 +150,8 @@ class Round40Test {
 
     @Test fun withAnimationsOffThePillIsHeldWithNoSweep() {
         launch(motion = false)
-        open(PAGE_SOUND)
-        chip("Motion").performClick(); settle(200); pause(2)
+        open(PAGE_LOOK)
+        chip("Dock").performClick(); settle(200); pause(2)
         assertEquals(1, HeadingShine.started)
         assertEquals("no sweep", 0, HeadingShine.swept)
         val r = lit().single().boundsInRoot
@@ -168,17 +168,17 @@ class Round40Test {
 
     @Test fun theLightTierFadesWithNoSweep() {
         launch(motion = true, tier = "light")
-        open(PAGE_SOUND)
-        chip("Motion").performClick(); settle(1_800); pause()
+        open(PAGE_LOOK)
+        chip("Dock").performClick(); settle(1_800); pause()
         assertEquals(1, HeadingShine.started)
         assertEquals("no sweep in Light", 0, HeadingShine.swept)
     }
 
     @Test fun pictureOfTheHighlightMidway() {
         launch(motion = true)
-        open(PAGE_SOUND)
+        open(PAGE_LOOK)
         compose.mainClock.autoAdvance = false
-        chip("Performance").performClick()
+        chip("Dock").performClick()
         compose.mainClock.advanceTimeBy(900)
         save(shot(), "round40-heading-mid")
         compose.mainClock.autoAdvance = true

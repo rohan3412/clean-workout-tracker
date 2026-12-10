@@ -66,9 +66,12 @@ private fun <T : Any> AppModel.kept(key: String, inputs: List<Any?>, fresh: (T) 
 }
 
 private fun AppModel.keep(key: String, inputs: List<Any?>, value: Any) {
-    // What was made from an older history is dropped, so the old lists are not held on to (the first input is always the workouts).
+    // What was made from an older history is dropped, so the old lists are not held on to (the first input is always the workouts). The stats list and
+    // [AppModel.allWorkouts] are different lists once a tag or gym is left out; what was made from the current one of either stays (G-7).
     val history = inputs.firstOrNull()
-    pageCache.entries.removeAll { it.value.inputs.firstOrNull() !== history }
+    val current = workouts.value
+    val all = allWorkouts.value
+    pageCache.entries.removeAll { val h = it.value.inputs.firstOrNull(); h !== history && h !== current && h !== all }
     pageCache[key] = KeptPage(inputs, value)
 }
 

@@ -192,7 +192,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     // ---- Notifications and alarms
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean) = RestAlert.schedule(app, end, key, total, next, inWorkoutNotice)
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = RestAlert.schedule(app, end, key, total, next, inWorkoutNotice, accent)
     override fun cancelRestAlert() = RestAlert.cancel(app)
     override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: clean.app.platform.NoticeRest?, afterRest: Boolean) = WorkoutNotice.post(app, name, since, text, rest, afterRest)
     override fun cancelWorkoutNotice() = WorkoutNotice.cancel(app)
@@ -330,7 +330,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     override fun shareFile(name: String, bytes: ByteArray, mimeType: String) {
         val folder = File(app.cacheDir, "shared").apply { mkdirs() }
-        val file = File(folder, name.replace(Regex("[^A-Za-z0-9._-]+"), "_")).apply { writeBytes(bytes) }
+        val file = File(folder, clean.app.shareFileName(name)).apply { writeBytes(bytes) }
         val address = FileProvider.getUriForFile(app, app.packageName + ".files", file)
         val send = Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, address).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, null))
@@ -480,6 +480,7 @@ class AndroidPlatform(private val app: Application) : Platform {
                 get() = paint.alpha
                 set(value) { paint.alpha = value }
             override fun draw(canvas: Canvas, text: String, x: Float, y: Float) { canvas.nativeCanvas.drawText(text, x, y, paint) }
+            override fun width(text: String): Float = paint.measureText(text)
         }
     }
 

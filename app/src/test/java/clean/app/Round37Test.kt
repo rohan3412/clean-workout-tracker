@@ -150,10 +150,11 @@ class Round37Test {
         PAGE_LOOK to listOf(
             "ap-mode" to listOf("Mode"), "ap-theme" to listOf("Theme"), "ap-black" to listOf("Pure black background"), "ap-dock" to listOf("Plus on the left"),
             "ap-text" to listOf("Text size", "Smallest"), "ap-cbsafe" to listOf("Colour-blind safe colours"), "ap-sticky" to listOf("Sticky notes"),
+            // Audit round 9: the motion and performance settings moved here from Sound and feel.
+            "ap-motion" to listOf("Animations"), "ap-glass" to listOf("Reduce transparency"), "ap-performance" to listOf("Performance", "Balanced"),
         ),
         PAGE_SOUND to listOf(
             "s-rest-end" to listOf("When a rest ends", "Buzz"), "s-rest-sound" to listOf("Rest sound", "Finish chime"), "ap-haptic" to listOf("Haptic ticks"),
-            "ap-motion" to listOf("Animations"), "ap-glass" to listOf("Reduce transparency"), "ap-performance" to listOf("Performance", "Balanced"),
         ),
         PAGE_PRIVACY to listOf("ap-blur" to listOf("Blur photos", "Lock photos")),
         PAGE_BACKUP to listOf("s-autobackup" to listOf("Automatic backup", "Folder"), "s-backup" to listOf("Back up everything", "Restore a backup"), "s-delete" to listOf("Delete everything…")),
@@ -195,7 +196,7 @@ class Round37Test {
         assertTrue(row(PAGE_WORKOUT), row(PAGE_WORKOUT).contains("Rest 2:00 · auto-fill 1 warm-up, 2 sets, 1 drop"))
         assertTrue(row(PAGE_TRAINING), row(PAGE_TRAINING).contains(" a week · 1RM by Hybrid, up to 12 reps"))
         assertTrue(row(PAGE_LOOK), row(PAGE_LOOK).contains("Graphite · ") && row(PAGE_LOOK).contains(" · Dark"))
-        assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Soft bell · haptics on · Full"))
+        assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Soft bell · haptics on"))
         assertTrue(row(PAGE_PRIVACY), row(PAGE_PRIVACY).contains("Not blurred · not locked"))
         assertTrue(row(PAGE_BACKUP), row(PAGE_BACKUP).contains("Not set up"))
         assertTrue(row(PAGE_LIBRARY), row(PAGE_LIBRARY).contains("0 templates"))
@@ -210,7 +211,8 @@ class Round37Test {
         assertTrue(row(PAGE_WORKOUT), row(PAGE_WORKOUT).contains("Rest 3:00 · auto-fill 2 warm-up, 2 sets, 1 drop"))
         optionsSet("onerm.formula" to "EPLEY", "onerm.maxReps" to "15", "rest.tone" to "bright", "haptic.ticks" to "off", "performance" to "light", "photos.blur" to "on", "photos.lock" to "on")
         assertTrue(row(PAGE_TRAINING), row(PAGE_TRAINING).contains("1RM by Epley, up to 15 reps"))
-        assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Bell · haptics off · Light"))
+        assertTrue(row(PAGE_SOUND), row(PAGE_SOUND).contains("Bell · haptics off"))
+        assertTrue(row(PAGE_LOOK), row(PAGE_LOOK).endsWith("Light"))
         assertTrue(row(PAGE_PRIVACY), row(PAGE_PRIVACY).contains("Blurred · locked"))
         optionsSet(clean.core.LOOK_ACCENT_KEY to "Saffron", clean.core.LOOK_THEME_KEY to "light")
         assertTrue(row(PAGE_LOOK), row(PAGE_LOOK).contains("Saffron · ") && row(PAGE_LOOK).contains(" · Light"))
@@ -272,7 +274,7 @@ class Round37Test {
         val look = settingsPageDef(PAGE_LOOK)!!
         assertEquals(listOf("Theme"), lit(look))
         scrollTo("ap-black"); assertEquals(listOf("Background"), lit(look))
-        scrollTo("ap-figure"); assertEquals("the end of the page lights the last chip", listOf("Body"), lit(look))
+        scrollTo("ap-performance"); assertEquals("the end of the page lights the last chip", listOf("Motion and performance"), lit(look))
         scrollTo("ap-mode"); assertEquals(listOf("Theme"), lit(look))
     }
 
@@ -290,9 +292,10 @@ class Round37Test {
     }
 
     private fun pitch(def: SettingsPageDef): Float {
-        val first = chip(def.chips.first().label).fetchSemanticsNode().boundsInRoot
-        val last = chip(def.chips.last().label).fetchSemanticsNode().boundsInRoot
-        return (last.right - first.left) / def.chips.size
+        val first = chip(def.chips.first().label).fetchSemanticsNode()
+        val last = chip(def.chips.last().label).fetchSemanticsNode()
+        // Look's last chip ("Motion and performance") is long and runs past the screen's edge, where boundsInRoot is clipped: position plus size is its true end.
+        return (last.positionInRoot.x + last.size.width - first.positionInRoot.x) / def.chips.size
     }
 
     private fun slide(over: String, dx: Float, steps: Int = 12) {
@@ -460,7 +463,7 @@ class Round37Test {
         open(null); shot("round37-main")
         for ((n, def) in SETTINGS_PAGE_DEFS.withIndex()) { open(def.id); shot("round37-page-${n + 1}-${def.id.lowercase().replace(Regex("[^a-z]+"), "-").trim('-')}") }
         open(PAGE_LOOK); scrollTo("ap-dock"); shot("round37-chips-stuck-look")
-        open(PAGE_SOUND); scrollTo("ap-motion"); shot("round37-chips-stuck-sound")
+        open(PAGE_LOOK); scrollTo("ap-motion"); shot("round37-chips-stuck-motion")
         open(PAGE_LOOK)
         val c = chip("Dock").fetchSemanticsNode().boundsInRoot.center
         root().performTouchInput { down(c) }

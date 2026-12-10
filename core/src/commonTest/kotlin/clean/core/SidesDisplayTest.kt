@@ -58,12 +58,12 @@ class SidesDisplayTest {
         val byWeightAndReps = imbalanceOf(block(set(20.0, 12), set(20.0, 10)), "2025-03-01 10:00:00", rule)!!
         assertEquals(Side.RIGHT, byWeightAndReps.lagging)
         assertEquals(false, byWeightAndReps.byReps)
-        assertEquals("Right −${byWeightAndReps.percent} %", byWeightAndReps.caption())
+        assertEquals("Right −${byWeightAndReps.percent}${NARROW_NBSP}%", byWeightAndReps.caption())
         // Bodyweight reps with no weight have no 1RM or volume: reps decide, and the caption says reps.
         val plain = imbalanceOf(block(NewSet(SetType.NORMAL, null, 12), NewSet(SetType.NORMAL, null, 10)), "2025-03-01 10:00:00", rule)!!
         assertEquals(true, plain.byReps)
         assertEquals("Right −2 reps", plain.caption())
-        assertEquals("Curl: right lagged by 2 reps (−17 %)", plain.sentence("Curl"))
+        assertEquals("Curl: right lagged by 2 reps (−17${NARROW_NBSP}%)", plain.sentence("Curl"))
     }
 
     @Test
@@ -99,7 +99,7 @@ class SidesDisplayTest {
     fun `the gap is written in reps and percent where reps decided it`() {
         val rule = EPLEY_RULE
         val reps = imbalanceOf(block(NewSet(SetType.NORMAL, null, 12), NewSet(SetType.NORMAL, null, 10)), "2025-03-01 10:00:00", rule)!!
-        assertEquals("Right −2 reps · −17 %", reps.detail())
+        assertEquals("Right −2 reps · −17${NARROW_NBSP}%", reps.detail())
         val weight = imbalanceOf(block(set(20.0, 12), set(20.0, 10)), "2025-03-01 10:00:00", rule)!!
         assertEquals(weight.caption(), weight.detail())
     }

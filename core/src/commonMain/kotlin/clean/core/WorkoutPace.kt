@@ -36,13 +36,7 @@ fun secondsPerSet(workouts: List<Workout>, name: String): Double? {
 fun timeLeftWords(setsLeft: Int, perSet: Double?): String? {
     if (setsLeft <= 0 || perSet == null) return null
     val minutes = ceil(setsLeft * perSet / 60).toInt()
-    if (minutes < 5) return "under 5 min left"
+    if (minutes < 5) return "under ${durationLong(5)} left"
     val rounded = if (minutes < 10) minutes else ((minutes / 5.0).roundToInt() * 5)
-    val hours = rounded / 60
-    val rest = rounded % 60
-    return "about " + when {
-        hours == 0 -> "$rest min"
-        rest == 0 -> "$hours h"
-        else -> "$hours h $rest min"
-    } + " left"
+    return "about ${durationLong(rounded.toLong())} left"
 }

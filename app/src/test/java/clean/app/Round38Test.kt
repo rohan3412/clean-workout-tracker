@@ -176,12 +176,12 @@ class Round38Test {
 
     @Test fun pinnedChipsFloatOnTheBackdropWithNoBand() {
         launch()
-        open(PAGE_SOUND); scrollTo("ap-performance")
+        open(PAGE_LOOK); scrollTo("ap-performance")
         val b = shot()
         save(b, "round38-sound-scrolled")
         val ref = reference(b)
         val bar = compose.onNode(hasTestTag("jump chips")).fetchSemanticsNode().boundsInRoot
-        val chips = settingsPageDef(PAGE_SOUND)!!.chips.map { bounds(it.label) }
+        val chips = settingsPageDef(PAGE_LOOK)!!.chips.filter { hasTag("chip ${it.label}") }.map { bounds(it.label) }
         var same = 0; var all = 0
         for (y in bar.top.toInt() until bar.bottom.toInt()) for (x in 0 until b.width) {
             if (chips.any { x >= it.left - 4 && x <= it.right + 4 }) continue
@@ -232,10 +232,10 @@ class Round38Test {
 
     @Test fun theLitChipIsFilledWithTheAccentAndTheOthersAreNot() {
         launch()
-        open(PAGE_SOUND)
+        open(PAGE_LOOK)
         val b = shot()
-        val lit = litOf(PAGE_SOUND).single()
-        val other = settingsPageDef(PAGE_SOUND)!!.chips.map { it.label }.first { it != lit }
+        val lit = litOf(PAGE_LOOK).single()
+        val other = settingsPageDef(PAGE_LOOK)!!.chips.map { it.label }.first { it != lit }
         val fill = fillOf(b, lit)
         val look = resolveLook("dark", accent = "Cobalt")
         assertTrue("lit fill is the accent (${fill.toString(16)} vs ${look.orange.toArgb().toString(16)})", diff(fill, look.orange.toArgb()) <= 40)
@@ -293,12 +293,12 @@ class Round38Test {
 
     @Category(Tour::class) @Test fun tourOfTheNewChips() {
         launch(motion = true)
-        open(PAGE_SOUND); save(shot(), "round38-sound-rest")
-        scrollTo("ap-performance"); save(shot(), "round38-sound-scrolled-tour")
-        open(PAGE_LOOK); scrollTo("ap-dock"); save(shot(), "round38-look-scrolled-tour")
-        open(PAGE_SOUND)
+        open(PAGE_LOOK); save(shot(), "round38-look-rest")
+        scrollTo("ap-performance"); save(shot(), "round38-look-motion-scrolled-tour")
+        scrollTo("ap-dock"); save(shot(), "round38-look-scrolled-tour")
+        open(PAGE_LOOK)
         compose.mainClock.autoAdvance = false
-        chip("Motion").performClick()
+        chip("Motion and performance").performClick()
         compose.mainClock.advanceTimeBy(220)
         save(shot(), "round38-shimmer-mid")
         compose.mainClock.autoAdvance = true

@@ -42,6 +42,7 @@ import clean.core.recordsBySide
 import clean.core.sidesLine
 import clean.core.sidesSpoken
 import clean.core.sessionsByExercise
+import clean.core.stalled
 import clean.core.shortNumber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,6 +58,8 @@ class BestsFigures internal constructor(
     val byDate: Map<String, clean.core.Workout> = emptyMap(),
 ) {
     val liftNames: List<String> get() = lifts.map { it.name }
+    /** 2026-12-10 (audit D-12), for the tests: the lifts that carry the "no new best" word. */
+    val stalledNames: Set<String> get() = lifts.filter { it.stalled }.map { it.name }.toSet()
 }
 
 /** How many best lifts (or PR rows) the page's first frame draws; the rest come a frame later (Round 52). */
@@ -84,17 +87,21 @@ internal fun AppModel.makeBests(workouts: List<clean.core.Workout>, bodyweights:
         val records = recordsBySide(sessions, rule, type, bodyweights::at)
         records.comparable.estimated1Rm?.let {
             // The estimated 1RM of each session, for the line beside the lift.
-            val history = progressOf(sessions, rule, type, bodyweights::at).mapNotNull { p -> p.estimated1Rm }
-            BestLift(name, unitOf(name), sign, it, records.left.estimated1Rm, records.right.estimated1Rm, sessions.any { s -> s.paired }, history)
+            val progress = progressOf(sessions, rule, type, bodyweights::at)
+            val history = progress.mapNotNull { p -> p.estimated1Rm }
+            // 2026-12-10 (audit D-12): the exercise page's own five-session rule, so a stall shows on the row too.
+            BestLift(name, unitOf(name), sign, it, records.left.estimated1Rm, records.right.estimated1Rm, sessions.any { s -> s.paired }, history, stalled(progress))
         }
-    }.sortedByDescending { it.record.value }
+        // 2026-12-10 (audit D-11): newest record first ("what moved lately"), the larger estimated 1RM first on one day. Not by 1RM: a cable stack,
+        // a per-dumbbell weight and a barbell are not on one scale, so a ranking by it only said "heaviest kind of lift".
+    }.sortedWith(compareByDescending<BestLift> { it.record.date }.thenByDescending { it.record.value })
     val months = prRows(workouts, allPrs).groupBy { it.date.take(7) }.entries.sortedByDescending { it.key }.map { (month, rows) -> month to rows.reversed() }
     val byDate = HashMap<String, clean.core.Workout>()
     for (w in workouts) if (w.date !in byDate) byDate[w.date] = w
     return BestsFigures(lifts, months, top, byDate)
 }
 
-internal class BestLift(val name: String, val unit: String, val sign: String, val record: Record, val left: Record? = null, val right: Record? = null, val sided: Boolean = false, val history: List<Double> = emptyList()) {
+internal class BestLift(val name: String, val unit: String, val sign: String, val record: Record, val left: Record? = null, val right: Record? = null, val sided: Boolean = false, val history: List<Double> = emptyList(), val stalled: Boolean = false) {
     /** The history cut to a line the row's small chart can draw (worked out with the list, off the main thread). */
     val sparkHistory: List<Double> = clean.core.sparkPoints(history)
 }
@@ -160,16 +167,16 @@ fun PersonalBestsScreen(model: AppModel) {
                     // Round 19: holding the line peeks at the workout the record was set in.
                     val setIn = byDate[r.date]
                     HoldPeekBox("workout peek", setIn?.let { w -> { WorkoutPeek(model, w) } }, Modifier.settleIn(index + 1).fillMaxWidth()) {
-                    // Round 24: the top three stand out: their place in the accent and their figure larger; the rest are as they were.
-                    val podium = index < 3
+                    // Round 24 gave the top three a place number and a larger figure; 2026-12-10 (audit D-11) took that away: the list is by date, not a ranking.
                     Row(
-                        Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(lift.name, tab = 3)) }.clickable { model.open(Screen.ExerciseDetail(lift.name, tab = 3)) }.padding(horizontal = Space.l, vertical = if (podium) Space.m else Space.s),
+                        Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(lift.name, tab = 3)) }.clickable { model.open(Screen.ExerciseDetail(lift.name, tab = 3)) }.padding(horizontal = Space.l, vertical = Space.s),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
                     ) {
-                        if (podium) Text("${index + 1}", Modifier.width(20.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
                             MorphText(androidx.compose.ui.text.AnnotatedString(lift.name), "pr:name", onPage = true, id = lift.name)
                             Text(set, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // 2026-12-10 (audit D-12): a lift that has stalled says so, quietly, in grey (no colour; the exercise page's "Stalled" section has the advice).
+                            if (lift.stalled) Text("No new best in 5 sessions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             // Done left and right: each side's own best under the weaker side's.
                             if (lift.sided) {
                                 fun side(r: Record?) = r?.let { showWeight(roundHalfUp(it.value * 10) / 10.0, lift.unit) }
@@ -184,7 +191,7 @@ fun PersonalBestsScreen(model: AppModel) {
                         if (lift.history.size >= 2) Sparkline(lift.sparkHistory, Modifier.width(64.dp), height = 28.dp, minSpan = clean.core.liftSparkSpan(lift.sparkHistory))
                         Text(
                             "${countUpOnce(seen, "lift:${lift.name}", 0, lift.record.value) { v -> showWeight(roundHalfUp(v * 10) / 10.0, lift.unit) }} ${lift.unit}", fontWeight = FontWeight.Bold,
-                            style = if (podium) MaterialTheme.typography.titleLarge else LocalTextStyle.current,
+                            style = LocalTextStyle.current,
                         )
                     }
                     }

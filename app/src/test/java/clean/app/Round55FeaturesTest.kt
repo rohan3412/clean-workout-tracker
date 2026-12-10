@@ -128,8 +128,9 @@ class Round55FeaturesTest {
         waitReal("main gym") { model.mainGym.value == "Northside Gym" }
         go { model.setWorkoutGym(away, "Hotel Gym") }
         waitReal("the away gym") { model.workoutGyms.value[away] == "Hotel Gym" }
+        // gymsInUse follows workoutGyms (which runs on Default since audit round 7), so it is waited for too.
+        waitReal("in use") { "Hotel Gym" in model.gymsInUse.value }
         assertEquals("Northside Gym", model.gymsInUse.value.first())
-        assertTrue("Hotel Gym" in model.gymsInUse.value)
         go { model.setGymLeftOut("Hotel Gym", true) }
         waitReal("left out") { model.workouts.value.size == 5 }
         assertTrue(model.workouts.value.none { it.date == away })

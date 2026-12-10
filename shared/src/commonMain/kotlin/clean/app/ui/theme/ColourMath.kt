@@ -55,6 +55,14 @@ fun contrastRatio(a: Color, b: Color): Float {
     return (hi + 0.05f) / (lo + 0.05f)
 }
 
+/** The least alpha of [muted] laid over [box] that keeps [ratio] : 1 against it (1 when even the whole colour does not). */
+fun hintAlphaFor(muted: Color, box: Color, ratio: Float): Float {
+    var lo = 0f; var hi = 1f
+    if (contrastRatio(over(muted, 1f, box), box) < ratio) return 1f
+    repeat(24) { val mid = (lo + hi) / 2; if (contrastRatio(over(muted, mid, box), box) >= ratio) hi = mid else lo = mid }
+    return hi
+}
+
 /** The perceptual distance of two colours (100 times the Oklab distance; about 2 is the least a person sees, 10 is plainly different). */
 fun colourDistance(a: Color, b: Color): Float {
     fun lab(c: Color): DoubleArray {

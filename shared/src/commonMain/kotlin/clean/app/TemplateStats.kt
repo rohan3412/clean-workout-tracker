@@ -168,7 +168,7 @@ fun TemplateScreen(model: AppModel, id: Long) {
                 item {
                     Section("History", Modifier.settleIn(4)) {
                         val days = times.mapNotNull { it?.toLocalDate() }
-                        LabelValue("Done", if (list.size == 1) "once" else "${list.size} times") { model.open(Screen.Routine(template.name)) }
+                        LabelValue("Done", if (list.size == 1) "once" else "${thousands(list.size.toLong())} times") { model.open(Screen.Routine(template.name)) }
                         LabelValue("First", prettyDay(list.first().date)) { model.open(Screen.WorkoutDetail(list.first().date)) }
                         LabelValue("Latest", prettyDay(list.last().date)) { model.open(Screen.WorkoutDetail(list.last().date)) }
                         if (days.size >= 2) {
@@ -206,17 +206,19 @@ fun TemplateScreen(model: AppModel, id: Long) {
                         val volume = volumes.last() - volumes[volumes.size - 2]
                         val seconds = b.durationSeconds - a.durationSeconds
                         val sets = { w: clean.core.Workout -> shortNumber(w.workingCount) }
-                        LabelValue("Volume", (if (volume >= 0) "+" else "−") + kg(kotlin.math.abs(volume)))
-                        LabelValue("Time", (if (seconds >= 0) "+" else "−") + duration(kotlin.math.abs(seconds)))
+                        LabelValue("Volume", if (kotlin.math.abs(volume) < 0.5) "same" else (if (volume > 0) "+" else "−") + kg(kotlin.math.abs(volume)))
+                        LabelValue("Time", if (seconds == 0L) "same" else (if (seconds > 0) "+" else "−") + duration(kotlin.math.abs(seconds)))
                         LabelValue("Working sets", "${sets(a)} → ${sets(b)}")
                         LabelValue("PRs", "${shortNumber(recordCount(a, allPrs[a.date].orEmpty()))} → ${shortNumber(recordCount(b, allPrs[b.date].orEmpty()))}")
                     }
                 }
                 item {
                     Section("Volume") {
-                        val points = times.zip(volumes).mapNotNull { (t, v) -> t?.let { it.toLocalDate() to v } }
+                        // 2026-12-09 (audit D-1): a pound profile's chart is in pounds, labelled so (the figures above it already are).
+                        val volumeUnit = model.profile.value?.unit ?: "kg"
+                        val points = times.zip(volumes).mapNotNull { (t, v) -> t?.let { it.toLocalDate() to volumeIn(v, volumeUnit) } }
                         if (points.size < 2) Text("Not enough workouts to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else LineChart(points, "kg", onTap = openOn)
+                        else LineChart(points, volumeUnit, onTap = openOn)
                     }
                 }
                 item {
@@ -231,7 +233,7 @@ fun TemplateScreen(model: AppModel, id: Long) {
                         for ((i, w) in list.withIndex().reversed().take(12)) {
                             LinkRow(prettyDate(w.date), duration(w.durationSeconds), kg(volumes[i])) { model.open(Screen.WorkoutDetail(w.date)) }
                         }
-                        if (list.size > 12) TextButton(onClick = { model.open(Screen.Routine(template.name)) }) { Text("All ${list.size} workouts") }
+                        if (list.size > 12) TextButton(onClick = { model.open(Screen.Routine(template.name)) }) { Text("All ${thousands(list.size.toLong())} workouts") }
                     }
                 }
             }

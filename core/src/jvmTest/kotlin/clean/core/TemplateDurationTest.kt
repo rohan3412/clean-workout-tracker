@@ -23,9 +23,9 @@ class TemplateDurationTest {
 
     @Test
     fun estimatesAreRoundedToFiveMinutes() {
-        assertEquals("~55 min", estimateText(53 * 60L))
-        assertEquals("~5 min", estimateText(60L))
-        assertEquals("~1 h", estimateText(61 * 60L))
-        assertEquals("~1 h 20 min", estimateText(78 * 60L))
+        assertEquals("~55${NBSP}min", estimateText(53 * 60L))
+        assertEquals("~5${NBSP}min", estimateText(60L))
+        assertEquals("~1${NBSP}h", estimateText(61 * 60L))
+        assertEquals("~1${NBSP}h${NBSP}20${NBSP}min", estimateText(78 * 60L))
     }
 }

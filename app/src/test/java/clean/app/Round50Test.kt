@@ -111,7 +111,7 @@ class Round50Test {
         compose.waitForIdle()
         assertSame(f, compose.runOnIdle { model.muscleNow(Muscle.CHEST, days, model.workouts.value, model.settings.value) })
         // The time frame chips are the page's first section, there only once its figures are.
-        assertTrue(compose.onAllNodesWithText("90d").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText("3M").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun aWeekAndAMonthAreWhatTheyWereAndFollowAChange() {

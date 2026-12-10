@@ -383,7 +383,7 @@ class Round23Test {
         val s = launch()
         open(Screen.MeasurementDetail("waist.csv"))
         for (word in listOf("Lowest", "Highest", "Average")) see(word)
-        val day = prettyDay(LocalDate.now().minusWeeks(3))
+        val day = dayMonth(LocalDate.now().minusWeeks(3))
         see(day)
         assertEquals("no long weekday date any more", 0, textCount(prettyDate(LocalDate.now().minusWeeks(3).atTime(8, 0).format(STRONG_DATE_FORMAT))))
         s.close()
@@ -490,8 +490,8 @@ class Round23Test {
         assertEquals("−2", signed(-2.0))
         assertEquals("0", signed(0.04))
         assertEquals("+0.5", signed(0.5, 1))
-        assertEquals("+12%", percentDelta(112.0, 100.0))
-        assertEquals("−8%", percentDelta(92.0, 100.0))
+        assertEquals("+12${clean.core.NARROW_NBSP}%", percentDelta(112.0, 100.0))
+        assertEquals("−8${clean.core.NARROW_NBSP}%", percentDelta(92.0, 100.0))
         assertNull(percentDelta(5.0, 0.0))
     }
 

@@ -37,7 +37,7 @@ class YearAgoTest {
         assertEquals(anchor.plusDays(2), r.thenDate)
         assertEquals(80.0, r.then, 1e-9)
         assertEquals(92.5, r.now, 1e-9)
-        assertEquals("+16 %", changePercent(r.change))
+        assertEquals("+16${NARROW_NBSP}%", changePercent(r.change))
         assertEquals(listOf(80.0, 85.0, 92.5), r.series)
     }
 
@@ -62,7 +62,7 @@ class YearAgoTest {
         assertNull(lift(listOf(one("Bench", anchor, 100.0, 1), one("Bench", today, 104.0, 2))))
         assertNotNull(lift(listOf(one("Bench", anchor, 100.0, 1), one("Bench", today, 105.0, 2))))
         val down = assertNotNull(lift(listOf(one("Bench", anchor, 100.0, 1), one("Bench", today, 90.0, 2))))
-        assertEquals("−10 %", changePercent(down.change))
+        assertEquals("−10${NARROW_NBSP}%", changePercent(down.change))
     }
 
     @Test

@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import clean.core.LoadType
 import clean.core.WeightGoal
@@ -40,7 +41,7 @@ import kotlinx.datetime.LocalDate
 
 /** One goal as the Goals card lists it: [fraction] of the way, a line of [detail] under the name and the page it opens. */
 class GoalRow(val name: String, val fraction: Double, val detail: String, val open: () -> Unit) {
-    val percent: String get() = "${roundHalfUp(fraction * 100)} %"
+    val percent: String get() = clean.core.percentText(roundHalfUp(fraction * 100))
 }
 
 /** The body-weight goal of the active profile, null when there is none. */
@@ -112,7 +113,7 @@ fun GoalLine(row: GoalRow) {
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(row.name, Modifier.weight(1f), maxLines = 1)
+            Text(row.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(row.percent, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         LinearProgressIndicator(
@@ -212,7 +213,7 @@ fun WeightGoalSection(model: AppModel, unit: String) {
             style = MaterialTheme.typography.bodyMedium, color = grey,
         )
         // How far along, at the line's right; taking the goal away is in its own sheet.
-        Text(if (p?.reached == true) "Reached" else "${roundHalfUp((p?.fraction ?: 0.0) * 100)} %", style = MaterialTheme.typography.bodyMedium, color = grey)
+        Text(if (p?.reached == true) "Reached" else clean.core.percentText(roundHalfUp((p?.fraction ?: 0.0) * 100)), style = MaterialTheme.typography.bodyMedium, color = grey)
     }
     LinearProgressIndicator(
         progress = { (p?.fraction ?: 0.0).toFloat() }, modifier = Modifier.fillMaxWidth().height(3.dp),

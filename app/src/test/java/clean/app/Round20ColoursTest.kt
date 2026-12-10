@@ -111,7 +111,8 @@ class Round20ColoursTest {
         for (dark in listOf(true, false)) {
             val plain = resolveLook(if (dark) "dark" else "light", accent = "Graphite").colorScheme().tertiary
             assertNotEquals(plain, resolveLook(if (dark) "dark" else "light", accent = "Saffron").colorScheme().tertiary)
-            for (theme in listOf("Crimson", "Chartreuse", "Cobalt", "Iris", "Teal")) assertEquals("$theme dark=$dark", plain, resolveLook(if (dark) "dark" else "light", accent = theme).colorScheme().tertiary)
+            // Audit round 5: Dark's amber is an orange (hue 55) now, within the gap of Crimson's red (hue 22), so Crimson Dark's moves like Saffron's.
+            for (theme in listOf("Crimson", "Chartreuse", "Cobalt", "Iris", "Teal")) if (!(dark && theme == "Crimson")) assertEquals("$theme dark=$dark", plain, resolveLook(if (dark) "dark" else "light", accent = theme).colorScheme().tertiary)
         }
     }
 }

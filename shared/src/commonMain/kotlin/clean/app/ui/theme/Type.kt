@@ -18,13 +18,15 @@ fun typography(scale: Float, family: FontFamily?): Typography {
     }
     // B1: titles sit a little tighter: letter spacing about -2 %, line height about 110 %.
     fun TextStyle.tight(): TextStyle = copy(letterSpacing = (-0.02).em, lineHeight = fontSize * 1.1f)
+    // L-17 (Rohan, 2026-12-10): Inter's own spacing. Material's +0.25 to +0.5 sp tracking is Roboto's at 16 sp; the body roles take none, the smallest label 2 %.
+    fun TextStyle.own(): TextStyle = copy(letterSpacing = 0.em)
     return Typography().run {
         copy(
             displayLarge = displayLarge.fit(), displayMedium = displayMedium.fit(), displaySmall = displaySmall.fit(),
             headlineLarge = headlineLarge.fit().tight(), headlineMedium = headlineMedium.fit().tight(), headlineSmall = headlineSmall.fit().tight(),
             titleLarge = titleLarge.fit().tight(), titleMedium = titleMedium.fit(), titleSmall = titleSmall.fit(),
-            bodyLarge = bodyLarge.fit(), bodyMedium = bodyMedium.fit(), bodySmall = bodySmall.fit(floor = true),
-            labelLarge = labelLarge.fit(), labelMedium = labelMedium.fit(floor = true), labelSmall = labelSmall.fit(floor = true),
+            bodyLarge = bodyLarge.fit().own(), bodyMedium = bodyMedium.fit().own(), bodySmall = bodySmall.fit(floor = true).own(),
+            labelLarge = labelLarge.fit(), labelMedium = labelMedium.fit(floor = true), labelSmall = labelSmall.fit(floor = true).copy(letterSpacing = 0.02.em),
         )
     }
 }

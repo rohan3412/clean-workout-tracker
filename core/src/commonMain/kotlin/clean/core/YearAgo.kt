@@ -65,8 +65,8 @@ fun yearAgoTotals(today: LocalDate, workouts: List<Workout>, volume: (Workout) -
 fun changePercent(change: Double): String {
     val n = jRound(change * 100).toInt()
     return when {
-        n > 0 -> "+$n %"
-        n < 0 -> "−${-n} %"
-        else -> "0 %"
+        n > 0 -> "+${percentText(n)}"
+        n < 0 -> "−${percentText(-n)}"
+        else -> percentText(0)
     }
 }

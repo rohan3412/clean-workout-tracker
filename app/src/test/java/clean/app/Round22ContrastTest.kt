@@ -46,10 +46,14 @@ class Round22ContrastTest {
         for ((s, bg) in listOf("page" to look.page, "card" to look.card)) check(look, "PR colour on the $s", look.prColour, bg, 3f)
         check(look, "PR text on its chip", look.prColour, over(look.prColour, prTint(look.dark), look.card), 4.5f)
         check(look, "text on a selected chip", scheme.onSecondaryContainer, scheme.secondaryContainer, 4.5f)
+        // Audit round 5b (L-16): a filter chip is the frosted pill, the chosen one filled with the accent: its words on-accent, and the page's own text on the unselected tile.
+        check(look, "text on a chosen filter chip", scheme.onPrimary, scheme.primary, 4.5f)
+        check(look, "text on an unselected filter chip", scheme.onSurface, look.tile, 4.5f)
         check(look, "amber (tertiary) on the card", scheme.tertiary, look.card, if (look.dark) 3f else 4f)
         // The ghost value in an empty set box and the aimed value after "Previous" carry information: 3 : 1 at the least.
-        val ghost = if (look.dark) 0.5f else 0.9f
-        check(look, "ghost value in a set box", over(look.muted, ghost, skin.boxFill), skin.boxFill, if (look.dark) 2f else 3f)
+        // Audit round 5 (L-6): Dark's raised from 0.5 (2.4 : 1); round 5b holds it at 3.5 : 1 per look, so it still reads as a hint (Rohan: "in between").
+        val ghost = if (look.dark) clean.app.ui.theme.hintAlphaFor(look.muted, skin.boxFill, HINT_RATIO_DARK) else HINT_ALPHA_LIGHT
+        check(look, "ghost value in a set box", over(look.muted, ghost, skin.boxFill), skin.boxFill, if (look.dark) 3.45f else 3f)
         // The four steps (calendar, body figure, bars): the lowest must show against page and card, and every step from the next.
         for (b in listOf("page" to look.page, "card" to look.card)) check(look, "lowest scale step on the ${b.first}", look.scale[0], b.second, if (look.dark) 1.5f else 3f)
         for (i in 0 until 3) check(look, "scale step $i against step ${i + 1}", look.scale[i], look.scale[i + 1], 1.5f)

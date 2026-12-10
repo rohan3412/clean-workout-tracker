@@ -17,6 +17,7 @@ import clean.app.BackupContents
 import clean.app.BackupInspected
 import clean.app.RestTone
 import clean.app.data.CleanDb
+import clean.app.shareFileName
 import clean.app.data.DB_FILE
 import clean.app.data.Repo
 import clean.app.data.open
@@ -129,7 +130,7 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Notifications
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean) {
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) {
         scope.launch {
             IosFeedback.prepare()
             notifications.scheduleRest(end, key, total, next, notifications.restTone())
@@ -153,6 +154,7 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Health: HealthKit needs a paid developer account, so the iPhone app has none of it (Settings hides the section)
 
+    override val apple: Boolean get() = true
     override val hasHealth: Boolean get() = false
     override fun healthAvailable(): Boolean = false
     override suspend fun healthAllowed(): Boolean = false
@@ -235,7 +237,7 @@ class IosPlatform(private val host: IosHost) : Platform {
     // ---- Sharing
 
     override fun shareFile(name: String, bytes: ByteArray, mimeType: String) {
-        val path = Fs.join(Fs.tmp, "shared", name.replace(Regex("[^A-Za-z0-9._-]+"), "_"))
+        val path = Fs.join(Fs.tmp, "shared", shareFileName(name))
         Fs.write(path, bytes)
         pickers.shareItems(listOf(fileUrl(path)))
     }
@@ -306,6 +308,7 @@ class IosPlatform(private val host: IosHost) : Platform {
                 get() = (paint.color ushr 24)
                 set(value) { paint.color = (paint.color and 0x00FFFFFF) or (value.coerceIn(0, 255) shl 24) }
             override fun draw(canvas: Canvas, text: String, x: Float, y: Float) { canvas.nativeCanvas.drawString(text, x, y, font, paint) }
+            override fun width(text: String): Float = font.measureTextWidth(text, paint)
         }
     }
 

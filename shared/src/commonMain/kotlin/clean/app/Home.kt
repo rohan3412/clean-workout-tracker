@@ -4,11 +4,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.semantics.contentDescription
 import clean.core.time.*
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,11 +78,8 @@ fun shortDay(day: LocalDate): String {
     return bestDayFormat("EEEdMMM", day)
 }
 
-/** `1 h 04`, `38 min`: a workout's length as a grey line says it. */
-fun hoursMinutes(seconds: Long): String {
-    val minutes = (seconds + 30) / 60
-    return if (minutes >= 60) "${minutes / 60} h ${clean.core.zeroPad((minutes % 60).toLong(), 2)}" else "$minutes min"
-}
+/** `1 h 4 min`, `38 min`: a workout's length as a grey line says it (2026-12-10, audit L-9: the long form every sentence uses, not "1 h 04"). */
+fun hoursMinutes(seconds: Long): String = clean.core.durationLong((seconds + 30) / 60)
 
 /**
  * Home, fixed: the date, the Up next card, Activity on the page (the calendar back to the first workout), then a two-column grid of tiles,
@@ -151,22 +144,26 @@ fun HomeTab(model: AppModel) {
 fun HomeHeader(date: LocalDate, steps: Long?, modifier: Modifier = Modifier, anniversary: String? = null, onDate: (() -> Unit)? = null) {
     val weekday = remember(date) { date.dayOfWeek.localName(true) }
     val title = remember(date) { bestDayFormat("dMMMM", date) }
+    // R-16: the date never breaks at its space. When it does not fit beside the steps (large text), the steps move up onto the weekday line.
+    var stepsUp by remember(date) { mutableStateOf(false) }
+    val stepsText = steps?.let { "${thousands(it)} steps" }
     Row(modifier.fillMaxWidth().padding(start = Space.l, end = Space.l, top = Space.xl, bottom = Space.m), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f).then(if (onDate == null) Modifier else Modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Open the calendar", role = Role.Button, onClick = onDate))) {
             Text(
-                if (anniversary == null) weekday else "$weekday · $anniversary", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                listOfNotNull(weekday, anniversary, stepsText.takeIf { stepsUp }).joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             // B1: one line, letter spacing pulled in about 2 %, line height 110 %.
             val big = MaterialTheme.typography.headlineLarge
             Text(
-                title, Modifier.semantics { heading() }, maxLines = 1, fontWeight = FontWeight.Bold,
+                title, Modifier.semantics { heading() }, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold,
                 style = big.copy(letterSpacing = (-0.02).em, lineHeight = big.fontSize * 1.1f),
+                onTextLayout = { if (it.didOverflowWidth && stepsText != null) stepsUp = true },
             )
         }
         // Today's steps from Health Connect, one quiet line at the end of the header; nothing at all when switched off or there is no figure.
-        if (steps != null) Text(
-            "${thousands(steps)} steps", Modifier.padding(bottom = Space.xs), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (stepsText != null && !stepsUp) Text(
+            stepsText, Modifier.padding(bottom = Space.xs), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.labelLarge, maxLines = 1,
         )
     }
@@ -367,7 +364,7 @@ private fun VolumeTile(model: AppModel, modifier: Modifier) {
     }
     val text = model.volume(now)
     Tile("Volume this week", modifier, "home:volume", onClick = { model.open(Screen.Trends) }) {
-        TileNumber(text.substringBeforeLast(' '), text.substringAfterLast(' '), "tile:home:volume")
+        TileNumber(text.substringBeforeLast(clean.core.NBSP), text.substringAfterLast(clean.core.NBSP), "tile:home:volume")
         TileLine(
             when {
                 // Before the week's first workout a "−100 %" reads as a failure; say what last week had by now instead.
@@ -388,11 +385,13 @@ private fun LastTile(model: AppModel, workout: Workout, modifier: Modifier) {
     val day = parseDate(workout.date)?.toLocalDate()
     val line = listOfNotNull(day?.let { shortDay(it) }, hoursMinutes(workout.durationSeconds).takeIf { workout.durationSeconds > 0 }).joinToString(" · ")
     Tile("Last workout", modifier.onPressStart { model.warm(Screen.WorkoutDetail(workout.date)) }, "home:last", workoutHold(model, workout), onClick = { model.open(Screen.WorkoutDetail(workout.date)) }) {
-        Text(workout.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(shownName(workout.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (line.isNotEmpty()) TileLine(line)
         if (count > 0) {
             PrChip("${shortNumber(count)} PR${if (count == 1.0) "" else "s"}")
         }
+        // 2026-12-09 (audit E-1): for ten minutes after Finish the workout can be reopened from here, as from its summary.
+        if (model.canReopen(workout.date)) QuietButton("Undo finish", model::undoFinish, Modifier.fillMaxWidth().padding(top = Space.s), summary = "Reopens the workout as it was")
     }
 }
 
@@ -408,7 +407,7 @@ fun Modifier.coldIn(index: Int): Modifier {
     LaunchedEffect(Unit) {
         if (a.value < 1f) {
             delay(index * 40L)
-            a.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+            a.animateTo(1f, Motion.coldRise())
         }
     }
     val rise = with(LocalDensity.current) { 8.dp.toPx() }
@@ -458,10 +457,10 @@ class PullDown(private val limit: Float) {
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
             if (raw != 0f) {
                 val from = raw
-                animate(from, 0f, animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> raw = if (from > 0f) v.coerceAtLeast(0f) else v.coerceAtMost(0f) }
+                animate(from, 0f, initialVelocity = available.y * 0.5f, animationSpec = Motion.follow()) { v, _ -> raw = v }
             } else if (motion && abs(available.y) > 1f) {
                 // A fling that met an end: out with what is left of its speed (halved, like a pull), back on a spring.
-                animate(0f, 0f, initialVelocity = available.y * 0.5f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> raw = v }
+                animate(0f, 0f, initialVelocity = available.y * 0.5f, animationSpec = Motion.flingEnd()) { v, _ -> raw = v }
             }
             raw = 0f; ticked = false
             return if (motion) available.copy(x = 0f) else Velocity.Zero

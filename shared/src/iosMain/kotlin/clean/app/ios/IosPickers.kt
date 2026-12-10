@@ -275,7 +275,11 @@ class IosPickers {
         )
         nav.modalPresentationStyle = UIModalPresentationPageSheet
         // The half-height sheet is iOS 15's; before it the picker is a whole sheet.
-        if (nav.respondsToSelector(NSSelectorFromString("sheetPresentationController"))) nav.sheetPresentationController?.detents = listOf(UISheetPresentationControllerDetent.mediumDetent())
+        if (nav.respondsToSelector(NSSelectorFromString("sheetPresentationController"))) nav.sheetPresentationController?.let {
+            it.detents = listOf(UISheetPresentationControllerDetent.mediumDetent())
+            // A resizable sheet shows its grabber (audit round 10, P-14).
+            it.prefersGrabberVisible = true
+        }
         present(nav)
     }
 

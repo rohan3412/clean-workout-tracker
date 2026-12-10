@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -117,16 +118,17 @@ fun JumpChips(labels: List<String>, lit: Int, onLive: (Int?) -> Unit, onJump: (I
 
 /**
  * Round 40: a pill of the page's glass material for choosing a section: a soft tile with a lit edge and no outline; the chosen one is filled with the accent, its
- * words on-accent. The feedback for a tap is on the heading it leads to ([ShineHeading]), not on the chip.
+ * words on-accent ([CleanChip] is this pill too, with an [edge] in Light). The feedback for a tap is on the heading it leads to ([ShineHeading]), not on the chip.
  */
 @Composable
-fun GlassChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier) {
+fun GlassChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier, role: Role = Role.Tab, edge: Color? = null) {
     val accent = MaterialTheme.colorScheme.primary
     val on = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier.heightIn(min = 36.dp)
             .then(if (selected) Modifier.clip(PillShape).background(accent) else Modifier.tile(PillShape, frosted = true))
-            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .then(if (edge != null) Modifier.border(1.dp, edge, PillShape) else Modifier)
+            .selectable(selected, role = role, onClick = onClick)
             .padding(horizontal = Space.m),
         contentAlignment = Alignment.Center,
     ) {
@@ -165,9 +167,9 @@ fun ShineHeading(modifier: Modifier = Modifier, content: @Composable () -> Unit)
         if (!motion) { wash.snapTo(1f); kotlinx.coroutines.delay(1_000); wash.snapTo(0f); return@LaunchedEffect }
         kotlinx.coroutines.coroutineScope {
             launch {
-                wash.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+                wash.animateTo(1f, Motion.washIn())
                 kotlinx.coroutines.delay(520)
-                wash.animateTo(0f, tween(700, easing = FastOutSlowInEasing))
+                wash.animateTo(0f, Motion.washOut())
             }
             if (flourish) launch {
                 HeadingShine.swept++
@@ -224,7 +226,7 @@ fun SettingsFlash(on: Boolean, done: () -> Unit, content: @Composable () -> Unit
         if (!on) { wash.snapTo(0f); return@LaunchedEffect }
         wash.snapTo(1f)
         kotlinx.coroutines.delay(700)
-        if (motion) wash.animateTo(0f, tween(900)) else { kotlinx.coroutines.delay(500); wash.snapTo(0f) }
+        if (motion) wash.animateTo(0f, Motion.washFade()) else { kotlinx.coroutines.delay(500); wash.snapTo(0f) }
         done()
     }
     val accent = clean.app.ui.theme.LocalLook.current.orange

@@ -94,14 +94,26 @@ object IosFeedback {
         else UIImpactFeedbackGenerator(style).impactOccurred()
     }
 
-    /** The Taptic Engine's effect for each buzz of the app's vocabulary: selection and light impact for the ticks, success, heavy impact and error for the rest. */
+    // One generator per style, kept for the process: a new one for every buzz can lag the first tap after a quiet moment (audit round 10, P-8).
+    private val selection by lazy { UISelectionFeedbackGenerator() }
+    private val light by lazy { UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleLight) }
+    private val rigid by lazy { UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleRigid) }
+    private val heavy by lazy { UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleHeavy) }
+    private val notification by lazy { UINotificationFeedbackGenerator() }
+
+    /** The Taptic Engine's effect for each buzz of the app's vocabulary: selection and light impact for the ticks, a rigid impact for a set ticked, success, heavy impact and error for the rest. */
     fun haptic(kind: clean.app.Haptic) = onMain {
         when (kind) {
-            clean.app.Haptic.Tick -> UISelectionFeedbackGenerator().selectionChanged()
-            clean.app.Haptic.Detent -> UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleLight).impactOccurred()
-            clean.app.Haptic.Confirm -> UINotificationFeedbackGenerator().notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeSuccess)
-            clean.app.Haptic.Heavy -> UIImpactFeedbackGenerator(UIImpactFeedbackStyle.UIImpactFeedbackStyleHeavy).impactOccurred()
-            clean.app.Haptic.Reject -> UINotificationFeedbackGenerator().notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeError)
+            clean.app.Haptic.Tick -> {
+                selection.selectionChanged()
+                // A tick comes at the press of a key; the set's buzz at its release is then on time.
+                rigid.prepare()
+            }
+            clean.app.Haptic.Detent -> light.impactOccurred()
+            clean.app.Haptic.Set -> { rigid.impactOccurred(); rigid.prepare() }
+            clean.app.Haptic.Confirm -> notification.notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeSuccess)
+            clean.app.Haptic.Heavy -> heavy.impactOccurred()
+            clean.app.Haptic.Reject -> notification.notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeError)
         }
     }
 }

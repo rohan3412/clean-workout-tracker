@@ -1,12 +1,13 @@
 package clean.app
 
+import clean.core.flatPadded
+import clean.core.timeTicks
 import clean.core.time.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.exponentialDecay
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
@@ -82,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -165,6 +167,8 @@ import kotlin.math.ceil
 
 /** The weeks the activity chart shows at least, and the weeks its colour scale is taken from. */
 private const val WEEKS = 26
+/** How much of the data line's colour the dotted "latest" line keeps (audit D-10): 3 : 1 against the card in every look. */
+const val LATEST_LINE_ALPHA = 0.8f
 private val SINCE = LocalePattern("MMM yyyy")
 
 /** The weigh-ins, oldest first: (day, kg). */
@@ -220,7 +224,7 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
         if (!onHome) return@LaunchedEffect
         if (motion) {
             delay(250)
-            fresh.animateTo(1f, tween(500))
+            fresh.animateTo(1f, Motion.freshDay())
         }
         model.freshDay = null
     }
@@ -327,16 +331,19 @@ val DAY_CARD_WIDTH = 248.dp
  * One workout of a day card, the same everywhere so the cards never drift apart: its name, "HH:mm · length · volume · N PRs", and its
  * exercises on one line.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DayWorkoutLines(model: AppModel, w: Workout, modifier: Modifier = Modifier) {
     val prs by model.prs.collectAsState()
     val count = recordCount(w, prs[w.date].orEmpty())
     Column(modifier) {
-        Text(w.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            "${w.date.drop(11).take(5)} · ${duration(w.durationSeconds)} · ${model.volume(volumeOf(w, model::loadOf))} · ${prsText(count)}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Text(shownName(w.name), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // 2026-12-09 (audit R-6): the line is pieces, each whole with the dot before it, so a long volume or the PR count moves to a second line
+        // at a large text size instead of being cut off by an ellipsis.
+        androidx.compose.foundation.layout.FlowRow {
+            val pieces = listOf(w.date.drop(11).take(5), " · ${duration(w.durationSeconds)}", " · ${model.volume(volumeOf(w, model::loadOf))}", " · ${prsText(count)}")
+            for (piece in pieces) Text(piece, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+        }
         Text(
             w.blocks.filter { it.sets.isNotEmpty() }.map { it.exercise }.distinct().joinToString(", "),
             style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -583,7 +590,7 @@ fun rememberNewPoint(model: AppModel, card: String, count: Int): () -> Float {
         if (seen != null && count > seen && motion) {
             grow.snapTo(0f)
             delay(150)
-            grow.animateTo(1f, tween(500, easing = Motion.Standard))
+            grow.animateTo(1f, Motion.pointGrow())
         }
     }
     return { grow.value }
@@ -643,7 +650,7 @@ private fun Calendar(
             if (now) moving = true else { delay(600); moving = false }
         }
     }
-    val pill = animateFloatAsState(if (moving) 1f else 0f, tween(300), label = "months pill")
+    val pill = animateFloatAsState(if (moving) 1f else 0f, Motion.monthsPill(), label = "months pill")
     val pillShown by remember { derivedStateOf { pill.value > 0f } }
     // The day held and where the finger is, in the chart's own view (x from its left edge, not from the start of the weeks).
     var peek by remember { mutableStateOf<Pair<LocalDate, Offset>?>(null) }
@@ -699,7 +706,8 @@ private fun Calendar(
                         val shown = if (x >= seen) 1f else (1f - (seen - x) / (c * 1.5f)).coerceIn(0f, 1f)
                         if (shown > 0f) {
                             paint.alpha = (labelAlpha * shown).toInt()
-                            paint.draw(drawContext.canvas, it, x, c * 0.7f)
+                            // 2026-12-09 (audit L-10): a month that begins in the last columns is drawn against the right edge of the grid, whole, not cut off ("De").
+                            paint.draw(drawContext.canvas, it, minOf(x, size.width - paint.width(it)), c * 0.7f)
                             paint.alpha = labelAlpha
                         }
                     }
@@ -843,24 +851,34 @@ fun SplitLineChart(
     val points = if (showRecent) recentPoints else allPoints
     val line = MaterialTheme.colorScheme.primary
     val grid = MaterialTheme.colorScheme.outlineVariant
-    val latestColor = MaterialTheme.colorScheme.tertiary
+    // 2026-12-10 (audit D-10, L-2): the latest value is not an event, so it takes no meaning colour (the amber was the PR gold's neighbour): its number is the text colour, bold, and its dotted line the data line's own colour at [LATEST_LINE_ALPHA].
+    val latestColor = MaterialTheme.colorScheme.onSurface
+    val latestLine = MaterialTheme.colorScheme.primary.copy(alpha = LATEST_LINE_ALPHA)
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val goalColor = goalColor()
     val pageColor = MaterialTheme.colorScheme.background
     // The tint of a band: stronger on a dark page.
     val fillAlpha = if (LocalLook.current.dark) 0.22f else 0.07f
     // The axis takes in both ends of every stem, and the zero of an imbalance chart.
-    val dataLow = minOf(points.minOf { it.low }, range?.start ?: Double.MAX_VALUE, goal ?: Double.MAX_VALUE, if (imbalance) 0.0 else Double.MAX_VALUE)
-    val high = maxOf(points.maxOf { it.high }, range?.endInclusive ?: -Double.MAX_VALUE, goal ?: -Double.MAX_VALUE, if (imbalance) 0.0 else -Double.MAX_VALUE)
-    val low = dataLow
+    // 2026-12-10 (audit D-14): a series that never moves gets a scale of its own around it ([flatPadded]), so its line runs mid-height, not along the top edge.
+    val (low, high) = flatPadded(
+        minOf(points.minOf { it.low }, range?.start ?: Double.MAX_VALUE, goal ?: Double.MAX_VALUE, if (imbalance) 0.0 else Double.MAX_VALUE),
+        maxOf(points.maxOf { it.high }, range?.endInclusive ?: -Double.MAX_VALUE, goal ?: -Double.MAX_VALUE, if (imbalance) 0.0 else -Double.MAX_VALUE),
+    )
+    // 2026-12-09 (audit D-3): [low] and [high] are the scale (padded air, the goal, a target band); the two numbers on the axis are the real data's
+    // lowest and highest, each at its own height, so a label is never a value that no entry has.
+    val dataLow = points.minOf { it.low }
+    val dataHigh = points.maxOf { it.high }
     // A period still running is not "the latest value": the dotted line and the axis label stay on the last whole one.
     val partial = partialLast && points.size >= 2
     val latest = (if (partial) points[points.size - 2] else points.last()).value
     val first = points.first().date
     val days = ChronoUnit.DAYS.between(first, points.last().date).coerceAtLeast(1)
     val hasSplit = remember(points) { points.any { it.split } }
+    // 2026-12-10 (audit D-9): a volume is written whole with its thousands grouped wherever it shows on the chart, as [volumeText] writes it elsewhere.
+    val volume = isVolumeSeries(title, unit)
     // Another range stretches the line along its dates from the old frame to the new (ChartStretch.kt): the axes, the values on them and the dates ease together.
-    val target = Frame(first.toEpochDay().toDouble(), days.toDouble(), listOf(low, high, dataLow, latest))
+    val target = Frame(first.toEpochDay().toDouble(), days.toDouble(), listOf(low, high, dataLow, latest, dataHigh))
     val stretch = rememberStretch(target, listOf(points), listOf(title, unit, imbalance))
     val frame = stretch.at(target)
     val moving = stretch.moving
@@ -892,7 +910,7 @@ fun SplitLineChart(
                 Surface(
                     shape = SmallShape, color = Color.Transparent,
                     modifier = Modifier.glass(SmallShape, haze = null, lift = 8.dp).clickable { picked = null; tap?.invoke(day) },
-                ) { PointTip(point, unit, imbalance, null, onTap != null) }
+                ) { PointTip(point, unit, imbalance, null, onTap != null, volume) }
             }
         }
         scrub?.let { index ->
@@ -901,7 +919,7 @@ fun SplitLineChart(
             val point = points[index]
             Popup(offset = IntOffset(at.x.toInt(), at.y.toInt()), properties = PopupProperties(focusable = false)) {
                 Surface(Modifier.glass(SmallShape, haze = null, lift = 8.dp), shape = SmallShape, color = Color.Transparent) {
-                    PointTip(point, unit, imbalance, namesOf?.invoke(point.date), false)
+                    PointTip(point, unit, imbalance, namesOf?.invoke(point.date), false, volume)
                 }
             }
         }
@@ -985,24 +1003,23 @@ fun SplitLineChart(
                 val to = y(maxOf(band.start, frame.ys[0]))
                 if (to > from) drawRect(color.copy(alpha = fillAlpha), Offset(left, from), Size(size.width - left, to - from))
             }
-            fun label(value: Double, paint: LabelPaint) = paint.draw(drawContext.canvas, shortNumber(value), 0f, y(value) + text.textSize / 3)
+            fun label(value: Double, paint: LabelPaint) = paint.draw(drawContext.canvas, chartNumber(value, volume), 0f, y(value) + text.textSize / 3)
             drawLine(grid, Offset(left, top), Offset(size.width, top))
             drawLine(grid, Offset(left, bottom), Offset(size.width, bottom))
             // The latest value: a dotted line across the chart and its number on the axis.
-            drawLine(latestColor, Offset(left, latestY), Offset(size.width, latestY), 1.5.dp.toPx(), pathEffect = dashes)
+            drawLine(latestLine, Offset(left, latestY), Offset(size.width, latestY), 1.5.dp.toPx(), pathEffect = dashes)
             // The values on the axis: while the range changes the old ones fade out where they are on the moving scale and the new fade in.
+            // 2026-12-09 (audit D-4, L-8): see [axisValues]: the latest value is always labelled, the goal's own label is placed below.
             fun axis(top2: Double, low2: Double, now2: Double, alpha: Float) {
                 text.alpha = (255 * alpha).toInt(); bold.alpha = (255 * alpha).toInt()
-                val atY = y(now2)
-                if (atY - top > near) label(top2, text)
-                if (bottom - atY > near) label(low2, text)
+                for (value in axisValues(top2, low2, now2, goal, near, ::y)) label(value, text)
                 label(now2, bold)
             }
             val before = stretch.from
             if (before != null) {
-                axis(before.ys[1], before.ys[2], before.ys[3], 1f - stretch.t)
-                axis(high, dataLow, latest, stretch.t)
-            } else axis(high, dataLow, latest, 1f)
+                axis(before.ys[4], before.ys[2], before.ys[3], 1f - stretch.t)
+                axis(dataHigh, dataLow, latest, stretch.t)
+            } else axis(dataHigh, dataLow, latest, 1f)
             if (imbalance) {
                 // Right minus left: the zero line is the axis, drawn solid and labelled unless another label is there.
                 drawLine(trendColor, Offset(left, zeroY), Offset(size.width, zeroY), 1.5.dp.toPx())
@@ -1040,13 +1057,15 @@ fun SplitLineChart(
             }
         }
     })
+    // 2026-12-10 (audit D-5): month (or, on a month, week) marks between the two end dates.
+    TimeTicks(first, points.last().date, frame.x0, frame.xSpan, 46.dp)
     // The dates under the chart cross over when the range changes.
     Crossfade(first, Modifier.fillMaxWidth(), animationSpec = if (LocalMotion.current) Motion.stretch() else snap(), label = "range dates") { shownFirst ->
         Row(Modifier.fillMaxWidth().padding(start = 46.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(prettyDay(shownFirst), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (showRecent) Text("Last 3 months", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            val now = if (lastPoint.split) "L ${shortNumber(lastPoint.left!!)} · R ${shortNumber(lastPoint.right!!)}" else shortNumber(if (partial) lastPoint.value else latest)
-            Text(if (partial) "$now $unit so far, week of ${prettyDay(lastPoint.date)}".replace("  ", " ") else "$now $unit · ${prettyDay(lastPoint.date)}".trim(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val now = if (lastPoint.split) "L ${shortNumber(lastPoint.left!!)} · R ${shortNumber(lastPoint.right!!)}" else chartNumber(if (partial) lastPoint.value else latest, volume)
+            Text(if (partial) "${withUnit(now, unit)} so far, week of ${prettyDay(lastPoint.date)}".replace("  ", " ") else "${withUnit(now, unit)} · ${prettyDay(lastPoint.date)}".trim(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (hasSplit) SidesKey(line, Modifier.padding(start = 46.dp))
@@ -1055,9 +1074,86 @@ fun SplitLineChart(
     FullScreenLink(FullChart(title, listOf(ChartSeries(title, unit, null, allPoints, imbalance, names)))) {
         Column {
             fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (partial) Text("Dashed: this week so far, left out of the trend.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 2026-12-10 (audit D-13): the "Dashed: this week so far" line is gone from here; Trends says it once at the top, and the chart's own "so far" label above names the week.
         }
     }
+}
+
+/** A figure with its unit joined by a no-break space, so the unit never wraps off it (a "%" takes the narrow one, as [percentText] writes it). */
+fun withUnit(figure: String, unit: String): String = when (unit) {
+    "" -> figure
+    "%" -> figure + clean.core.NARROW_NBSP + "%"
+    else -> figure + clean.core.NBSP + unit
+}
+
+private val TICK_WEEK = LocalePattern("d MMM")
+private val TICK_MONTH = LocalePattern("MMM")
+private val TICK_MONTH_YEAR = LocalePattern("MMM yy")
+
+/**
+ * 2026-12-10 (audit D-5): the quiet marks between a time chart's two end dates ([timeTicks]): a month's short name, or on a chart of a month or so the date
+ * of each Monday, in the same small grey as the dates under them. [x0] and [xSpan] are the chart's own (moving, while the range changes) day scale and
+ * [left] where its plot begins, so a mark is under the day it names. One that would touch the last is left out.
+ */
+@Composable
+private fun TimeTicks(first: LocalDate, last: LocalDate, x0: Double, xSpan: Double, left: androidx.compose.ui.unit.Dp) {
+    val ticks = remember(first, last) { timeTicks(first, last) }
+    if (ticks.isEmpty()) return
+    val long = ChronoUnit.DAYS.between(first, last) > 400
+    val weeks = ChronoUnit.DAYS.between(first, last) <= 45
+    val labels = ticks.map { it.format(if (weeks) TICK_WEEK else if (long) TICK_MONTH_YEAR else TICK_MONTH) }
+    val color = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val platform = LocalPlatform.current
+    val textScale = LocalTextScale.current
+    val density = LocalDensity.current
+    val height = with(density) { (15.sp * textScale).toDp() }
+    // Read out as part of the chart's own description, so a screen reader is not read a row of month names.
+    Spacer(Modifier.fillMaxWidth().height(height).clearAndSetSemantics { }.drawWithCache {
+        val paint = platform.labelPaint(color, 11.sp.toPx() * textScale, false)
+        val from = left.toPx()
+        onDrawBehind {
+            var end = from
+            for ((i, day) in ticks.withIndex()) {
+                val width = paint.width(labels[i])
+                val at = from + ((day.toEpochDay() - x0) / xSpan).toFloat() * (size.width - from)
+                val start = (at - width / 2).coerceIn(from, (size.width - width).coerceAtLeast(from))
+                if (at < from || at > size.width || start < end) continue
+                paint.draw(drawContext.canvas, labels[i], start, paint.textSize)
+                end = start + width + 6.dp.toPx()
+            }
+        }
+    })
+}
+
+/**
+ * 2026-12-10 (audit D-15): a period with exactly one point has no line to draw, but it has a value and a day: shown large with the day, and, when
+ * [showAll] is given, a chip that widens the range ("All"). [noun] says what the point is ("session", "week", "entry").
+ */
+@Composable
+fun OnePoint(value: String, unit: String, day: LocalDate, noun: String, showAll: (() -> Unit)? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            if (unit.isNotEmpty()) Text(unit, Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("One $noun in this period · ${prettyDay(day)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (showAll != null) CleanChip(selected = false, onClick = showAll, label = { Text(rangeLabel(0L)) })
+    }
+}
+
+/**
+ * 2026-12-09 (audit D-3, D-4, L-8): which of a chart's data [high] and [low] get a number on its axis, besides the [latest] value, which always has
+ * one. They are placed in order of importance: the latest, then the [goal] the reader set (its own label is drawn with its line), then the
+ * highest, then the lowest; one that would land within [near] pixels of a label already placed ([y] gives a value's height) is left out.
+ */
+fun axisValues(high: Double, low: Double, latest: Double, goal: Double?, near: Float, y: (Double) -> Float): List<Double> {
+    val latestY = y(latest)
+    val goalY = goal?.let(y)?.takeIf { kotlin.math.abs(it - latestY) > near }
+    fun free(value: Double) = kotlin.math.abs(y(value) - latestY) > near && (goalY == null || kotlin.math.abs(y(value) - goalY) > near)
+    val shown = mutableListOf<Double>()
+    if (free(high)) shown += high
+    if (free(low) && (high !in shown || kotlin.math.abs(y(low) - y(high)) > near)) shown += low
+    return shown
 }
 
 /**
@@ -1089,13 +1185,13 @@ fun trendLine(slope: Double, unit: String, unitWords: String? = null): String {
 
 /** What a chart's small card says about one point: its figure, the workout's name when it has one, the day, and "Open" when a tap opens the day. */
 @Composable
-private fun PointTip(point: ChartPoint, unit: String, imbalance: Boolean, name: String?, open: Boolean) {
+private fun PointTip(point: ChartPoint, unit: String, imbalance: Boolean, name: String?, open: Boolean, volume: Boolean = false) {
     Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
         Text(
             when {
                 imbalance -> leadWords(point.value)
                 point.split -> sidesLine("${roundedNumber(point.left!!)} $unit".trim(), "${roundedNumber(point.right!!)} $unit".trim())!!
-                else -> "${roundedNumber(point.value)} $unit".trim()
+                else -> withUnit(if (volume) chartNumber(point.value, true) else roundedNumber(point.value), unit)
             },
             fontWeight = FontWeight.Bold,
         )
@@ -1106,12 +1202,23 @@ private fun PointTip(point: ChartPoint, unit: String, imbalance: Boolean, name: 
 }
 
 /** One line of a chart. A null [color] is the app's accent; [imbalance] marks right-minus-left percentages. */
-class ChartSeries(val label: String, val unit: String, val color: Color?, val points: List<ChartPoint>, val imbalance: Boolean = false, val names: ((LocalDate) -> String?)? = null)
+class ChartSeries(val label: String, val unit: String, val color: Color?, val points: List<ChartPoint>, val imbalance: Boolean = false, val names: ((LocalDate) -> String?)? = null) {
+    /** 2026-12-10 (audit D-9): a series of volume, written whole and grouped ([chartNumber]). */
+    val volume: Boolean get() = isVolumeSeries(label, unit)
+    fun say(value: Double): String = chartNumber(value, volume)
+}
+
+/** Whether a chart titled [label] (an exercise's "Bench Press · Volume", Trends' "Volume a week", a series called "Volume") in [unit] is a weight lifted. */
+fun isVolumeSeries(label: String, unit: String): Boolean =
+    (unit == "kg" || unit == "lb") && (label == "Volume" || label.endsWith(" · Volume") || label == "Volume a week")
+
+/** A chart's number: a volume whole with its thousands grouped, anything else as [shortNumber] writes it. */
+fun chartNumber(value: Double, volume: Boolean): String = if (volume) thousands(roundHalfUp(value)) else shortNumber(value)
 
 /** `right leads by 8 %`, `left leads by 3 %`, `even`, for an imbalance chart's value. */
 private fun leadWords(percent: Double): String {
     val whole = roundHalfUp(kotlin.math.abs(percent)).toInt()
-    return if (whole == 0) "even" else "${if (percent > 0) "right" else "left"} leads by $whole %"
+    return if (whole == 0) "even" else "${if (percent > 0) "right" else "left"} leads by ${clean.core.percentText(whole)}"
 }
 
 private fun roundedNumber(value: Double) = shortNumber(roundHalfUp(value * 100) / 100.0)
@@ -1267,7 +1374,7 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
     val days = ChronoUnit.DAYS.between(first, last).coerceAtLeast(1)
     val drawn by drawnIn()
     // Another range stretches every line along its dates, each on its own scale (ChartStretch.kt).
-    val target = Frame(first.toEpochDay().toDouble(), days.toDouble(), series.flatMap { line -> val scale = if (shared) series else listOf(line); listOf(scale.minOf { s -> s.points.minOf { it.low } }, scale.maxOf { s -> s.points.maxOf { it.high } }) })
+    val target = Frame(first.toEpochDay().toDouble(), days.toDouble(), series.flatMap { line -> val scale = if (shared) series else listOf(line); flatPadded(scale.minOf { s -> s.points.minOf { it.low } }, scale.maxOf { s -> s.points.maxOf { it.high } }).toList() })
     val stretch = rememberStretch(target, series.map { it.points }, listOf(title, series.map { it.label }))
     val frame = stretch.at(target)
     val moving = stretch.moving
@@ -1282,8 +1389,8 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
         val scale = if (shared) series else listOf(line)
         val top = with(density) { 10.dp.toPx() }
         val bottom = size.height - top
-        val low = scale.minOf { s -> s.points.minOf { it.low } }
-        val span = (scale.maxOf { s -> s.points.maxOf { it.high } } - low).takeIf { it > 0 } ?: 1.0
+        val (low, scaleHigh) = flatPadded(scale.minOf { s -> s.points.minOf { it.low } }, scale.maxOf { s -> s.points.maxOf { it.high } })
+        val span = (scaleHigh - low).takeIf { it > 0 } ?: 1.0
         val shown = line.points
         FloatArray(shown.size) { ChronoUnit.DAYS.between(first, shown[it].date).toFloat() / days * size.width } to
             FloatArray(shown.size) { bottom - ((shown[it].value - low) / span).toFloat() * (bottom - top) }
@@ -1307,7 +1414,7 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         Box(Modifier.size(8.dp).background(line.color ?: accent, CircleShape))
                         Text(line.label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${latestShown(p)} ${line.unit}".trim(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(withUnit(if (line.volume) line.say(p.value) else latestShown(p), line.unit), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -1360,6 +1467,7 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
             }
         }
     })
+    TimeTicks(first, last, frame.x0, frame.xSpan, 0.dp)
     // The dates under the chart cross over when the range changes.
     Crossfade(first to last, Modifier.fillMaxWidth(), animationSpec = if (LocalMotion.current) Motion.stretch() else snap(), label = "range dates") { (shownFirst, shownLast) ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1373,8 +1481,8 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             Box(Modifier.size(12.dp).background(line.color ?: accent, clean.app.ui.theme.LegendShape))
             Text(line.label, Modifier.weight(1f))
-            Text("${shortNumber(line.points.minOf { it.low })} to ${shortNumber(line.points.maxOf { it.high })}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("now ${latestShown(line.points.last())} ${line.unit}".trim(), fontWeight = FontWeight.Bold)
+            Text("${line.say(line.points.minOf { it.low })} to ${line.say(line.points.maxOf { it.high })}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("now " + withUnit(if (line.volume) line.say(line.points.last().value) else latestShown(line.points.last()), line.unit), fontWeight = FontWeight.Bold)
         }
     }
     Text(
@@ -1397,7 +1505,8 @@ fun FullChartScreen(model: AppModel) {
         LaunchedEffect(Unit) { model.back() }
         return
     }
-    Scaffold(containerColor = pageContainer(), topBar = {
+    // 2026-12-09: in landscape the window reaches into the display cutout, so the chart keeps clear of it (safeDrawing, not just the system bars).
+    Scaffold(containerColor = pageContainer(), contentWindowInsets = androidx.compose.foundation.layout.WindowInsets.safeDrawing, topBar = {
         BackBar(chart.title.ifEmpty { "Chart" }, model::back)
     }) { padding ->
         BoxWithConstraints(Modifier.padding(padding).fillMaxSize().padding(horizontal = Space.l)) {

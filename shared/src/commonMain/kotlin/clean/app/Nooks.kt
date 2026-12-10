@@ -59,9 +59,20 @@ fun signed(value: Double, places: Int = 0): String {
     return (if (rounded > 0) "+" else "−") + shortNumber(kotlin.math.abs(rounded))
 }
 
-/** How far [now] is from [before], in percent ("+12%", "−8%"), or null when there is nothing to compare with. */
+/**
+ * 2026-12-10 (audit D-17): a change with its unit, one style: U+2212 for a minus (never a hyphen), "+" for a plus, "same" when it rounds to nothing,
+ * the unit after a no-break space ("+0.4 kg", "−2.5 kg"). [places] decimals at most. A page that wants a sentence for zero ("no change since") checks for "same".
+ */
+fun signed(value: Double, unit: String, places: Int = 2): String {
+    val scale = 10.0.pow(places)
+    val rounded = roundHalfUp(value * scale) / scale
+    if (rounded == 0.0) return "same"
+    return (if (rounded > 0) "+" else "−") + shortNumber(kotlin.math.abs(rounded)) + (if (unit.isEmpty()) "" else clean.core.NBSP + unit)
+}
+
+/** How far [now] is from [before], in percent ("+12 %", "−8 %"), or null when there is nothing to compare with. */
 fun percentDelta(now: Double, before: Double): String? =
-    if (before <= 0.0) null else signed((now - before) / before * 100.0).let { if (it == "0") "0%" else "$it%" }
+    if (before <= 0.0) null else signed((now - before) / before * 100.0).let { if (it == "0") clean.core.percentText(0) else it + clean.core.NARROW_NBSP + "%" }
 
 /** A height as the profile's unit shows it: centimetres, or feet and inches for a profile in pounds ("5 ft 10 in"). Storage stays in centimetres. */
 fun heightText(cm: Double, unit: String): String {
@@ -105,14 +116,14 @@ fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus
             Caption("Volume")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 Text(volume, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                if (volumeDelta != null && volumeDelta != "0%") DeltaChip("$volumeDelta vs $versus", volumeRose, spoken = "$volumeDelta against $versus")
+                if (volumeDelta != null && volumeDelta != clean.core.percentText(0)) DeltaChip("$volumeDelta vs $versus", volumeRose, spoken = "$volumeDelta against $versus")
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             for (s in stats) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Caption(s.label)
                 Text(s.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                if (s.delta != null && s.delta != "0" && s.delta != "0%") DeltaChip(s.delta, s.rose, spoken = s.spoken)
+                if (s.delta != null && s.delta != "0" && s.delta != clean.core.percentText(0)) DeltaChip(s.delta, s.rose, spoken = s.spoken)
             }
         }
     }

@@ -67,7 +67,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,7 +75,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,14 +123,15 @@ private val DAY_THIS_YEAR = LocalePattern("EEE d MMM")
 fun parseDate(date: String): LocalDateTime? = parseStrongDate(date)
 fun prettyDate(date: String): String = parseDate(date)?.format(FULL) ?: date
 fun prettyDay(date: String): String = parseDate(date)?.let { prettyDay(it.toLocalDate()) } ?: date
+private val DAY_MONTH = LocalePattern("d MMM")
+private val DAY_MONTH_YEAR = LocalePattern("d MMM yyyy")
+/** 2026-12-10 (audit D-6): a day as short as a tile's line can hold it ("20 May"), with the year only when it is not this year's. */
+fun dayMonth(day: LocalDate): String = day.format(if (day.year == LocalDate.now().year) DAY_MONTH else DAY_MONTH_YEAR)
 /** A day as a line shows it: the year only when it is not this year's, as History's cards do. */
 fun prettyDay(day: LocalDate): String = day.format(if (day.year == LocalDate.now().year) DAY_THIS_YEAR else DAY)
 
-fun duration(seconds: Long): String = when {
-    seconds >= 3600 -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
-    seconds >= 60 -> "${seconds / 60}m"
-    else -> "${seconds}s"
-}
+/** 2026-12-10 (audit L-9): the one dense duration ("1h 5m"), written in core with no break inside it; the long form ("1 h 5 min") is `durationLong`. */
+fun duration(seconds: Long): String = clean.core.durationText(seconds)
 
 fun clock(seconds: Long): String =
     if (seconds >= 3600) "${seconds / 3600}:${clean.core.zeroPad(seconds % 3600 / 60, 2)}:${clean.core.zeroPad(seconds % 60, 2)}" else "${seconds / 60}:${clean.core.zeroPad(seconds % 60, 2)}"
@@ -293,15 +293,14 @@ fun LabelValue(label: String, value: String, spoken: String? = null, valueColor:
     }
 }
 
-/** A filter chip. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * A filter chip: the frosted pill of Settings' jump chips ([GlassChip]), the chosen one filled with the accent (Rohan, 2026-12-10, audit L-16). In Light the pill keeps a
+ * hairline in the scheme's `outline` (3 : 1 against the page and the card, Round 22), since the white tile's lit edge alone does not show on a white card.
+ */
 @Composable
 fun CleanChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier) {
-    // An unselected chip's edge is the scheme's `outline` (3 : 1 or more against the page and the card), not its hairline `outlineVariant` (1.4 : 1 in Graphite Light).
-    FilterChip(
-        selected = selected, onClick = onClick, label = label, modifier = modifier,
-        border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selected, borderColor = MaterialTheme.colorScheme.outline),
-    )
+    val light = !clean.app.ui.theme.LocalLook.current.dark
+    GlassChip(selected, onClick, label, modifier.minimumInteractiveComponentSize(), role = Role.Checkbox, edge = if (light && !selected) MaterialTheme.colorScheme.outline else null)
 }
 
 /** Mutually exclusive choices, wrapping onto more lines when they do not fit. */
@@ -321,14 +320,20 @@ fun <T> RangeChoice(options: List<T>, selected: T, label: (T) -> String, onSelec
 const val NONE = "–"
 
 /** `1 workout`, `2 workouts`. */
-fun plural(n: Int, word: String) = "$n ${if (n == 1) word else word + "s"}"
+fun plural(n: Int, word: String) = "${thousands(n.toLong())} ${if (n == 1) word else word + "s"}"
 
 /** A count of sets already formatted as a number: `1 set`, `1.5 sets`. */
 fun setsText(count: String) = "$count ${if (count == "1") "set" else "sets"}"
 
 /** A volume in the profile's unit, with thousands grouped: `12,400 kg`. */
 fun volumeText(kg: Double, unit: String): String =
-    thousands(roundHalfUp(if (unit == "lb") clean.core.kgToLb(kg) else kg)) + " " + unit
+    thousands(roundHalfUp(if (unit == "lb") clean.core.kgToLb(kg) else kg)) + clean.core.NBSP + unit
+
+/**
+ * 2026-12-09 (audit D-1): a volume stored in kg as the number a chart or a line shows in [unit], whole pounds for a pound profile, as [volumeText]
+ * writes it. Only for display; the stored volume is never converted back or rewritten.
+ */
+fun volumeIn(kg: Double, unit: String): Double = if (unit == "lb") roundHalfUp(clean.core.kgToLb(kg)).toDouble() else kg
 
 /** A volume in the profile's unit: `12,400 kg`. */
 fun AppModel.volume(kg: Double): String = volumeText(kg, profile.value?.unit ?: "kg")
@@ -404,6 +409,19 @@ fun Confirm(title: String, text: String, action: String, onConfirm: () -> Unit, 
 }
 
 /**
+ * 2026-12-10 (audit D-8): the one name of a rolling window of [days] (0 is all of it): "7D", "1M", "3M", "1Y", "All". "Week" and "Month" are left to the
+ * calendar periods (Statistics: Monday to Sunday, the calendar month), so a word never means two spans.
+ */
+fun rangeLabel(days: Long): String = when (days) {
+    0L -> "All"
+    7L -> "7D"
+    30L -> "1M"
+    90L -> "3M"
+    365L -> "1Y"
+    else -> "${days}D"
+}
+
+/**
  * The 1M / 3M / 1Y / All buttons over a measurement's chart. The choice is kept, and it is the same
  * one on the Profile tab's card and on the measurement's own page. Returns the days to show, 0 for all.
  */
@@ -414,14 +432,7 @@ fun AppModel.measurementRange(): Long = measurementRangeSelector().days
 @Composable
 fun AppModel.measurementRangeSelector(): RangeSelector {
     var days by remembered("measurementRange", "90")
-    RangeChoice(listOf(30L, 90L, 365L, 0L), days.toLongOrNull() ?: 90L, {
-        when (it) {
-            30L -> "1M"
-            90L -> "3M"
-            365L -> "1Y"
-            else -> "All"
-        }
-    }) { days = it.toString() }
+    RangeChoice(listOf(30L, 90L, 365L, 0L), days.toLongOrNull() ?: 90L, ::rangeLabel) { days = it.toString() }
     return RangeSelector(days.toLongOrNull() ?: 90L, { days = it.toString() })
 }
 

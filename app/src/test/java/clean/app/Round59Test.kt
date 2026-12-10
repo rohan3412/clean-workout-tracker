@@ -135,10 +135,10 @@ class Round59Test {
         go { model.open(Screen.Explore) }
         compose.waitForIdle(); compose.mainClock.advanceTimeBy(1000); compose.waitForIdle()
         fun shows(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().any { it.boundsInRoot.width > 0f }
-        assert(shows("500 kg")) { "the one workout's volume" }
+        assert(shows("500${clean.core.NBSP}kg")) { "the one workout's volume" }
         compose.onAllNodes(hasText("30 days"), useUnmergedTree = true)[0].performClick()
         compose.waitForIdle()
-        assert(shows("0 kg")) { "nothing in the last 30 days" }
+        assert(shows("0${clean.core.NBSP}kg")) { "nothing in the last 30 days" }
     }
 
     private fun settle() { compose.waitForIdle(); compose.mainClock.advanceTimeBy(1000); compose.waitForIdle() }

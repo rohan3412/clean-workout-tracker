@@ -25,8 +25,8 @@ class StatsPeriodTest {
 
     @Test fun comparisonSentenceNamesTheCountAndTheVolume() {
         val before = PeriodTotals(4, 1000.0, 0, 0.0)
-        assertEquals("1 fewer workout than by now in October, volume down 8 %", comparisonSentence(PeriodTotals(3, 920.0, 0, 0.0), before, "October"))
-        assertEquals("2 more workouts than by now last week, volume up 50 %", comparisonSentence(PeriodTotals(6, 1500.0, 0, 0.0), before, "last week"))
+        assertEquals("1 fewer workout than by now in October, volume down 8${NARROW_NBSP}%", comparisonSentence(PeriodTotals(3, 920.0, 0, 0.0), before, "October"))
+        assertEquals("2 more workouts than by now last week, volume up 50${NARROW_NBSP}%", comparisonSentence(PeriodTotals(6, 1500.0, 0, 0.0), before, "last week"))
         assertEquals("Same number of workouts as by now last year, volume the same", comparisonSentence(PeriodTotals(4, 1000.0, 0, 0.0), before, "last year"))
         assertEquals("3 more workouts than by now in October", comparisonSentence(PeriodTotals(3, 500.0, 0, 0.0), PeriodTotals(0, 0.0, 0, 0.0), "October"))
         // Nothing lifted yet this period: the count says it all, with no "volume down 100 %".
@@ -72,8 +72,8 @@ class StatsPeriodTest {
         assertEquals("−2", countChange(3.0, 5.0))
         assertEquals("+0.5", countChange(5.5, 5.0))
         assertEquals("same", countChange(5.0, 5.0))
-        assertEquals("+12 %", percentChange(112.0, 100.0))
-        assertEquals("−50 %", percentChange(50.0, 100.0))
+        assertEquals("+12${NARROW_NBSP}%", percentChange(112.0, 100.0))
+        assertEquals("−50${NARROW_NBSP}%", percentChange(50.0, 100.0))
         assertEquals("same", percentChange(100.2, 100.0))
         assertEquals("new", percentChange(10.0, 0.0))
         assertEquals("same", percentChange(0.0, 0.0))

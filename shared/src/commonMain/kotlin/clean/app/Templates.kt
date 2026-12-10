@@ -21,7 +21,6 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -176,9 +176,10 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = Space.xxl)) {
             item {
                 // Round 28: two ways to begin, side by side: nothing planned, or the exercises chosen first.
-                Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    StartCard("Empty workout", "Start now, add exercises as you go", CleanIcons.Play, Modifier.weight(1f).testTag("start empty")) { model.startWorkout() }
-                    StartCard("Pick exercises", "Choose them first, then start", CleanIcons.Add, Modifier.weight(1f).testTag("start pick")) { picking = true }
+                // The two are as tall as each other whatever their lines come to (2026-12-10, L-17: with Inter's own spacing one line fits where the other wraps): the row is as tall as the taller and each fills it.
+                Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max).padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                    StartCard("Empty workout", "Start now, add exercises as you go", CleanIcons.Play, Modifier.weight(1f).fillMaxHeight().testTag("start empty")) { model.startWorkout() }
+                    StartCard("Pick exercises", "Choose them first, then start", CleanIcons.Add, Modifier.weight(1f).fillMaxHeight().testTag("start pick")) { picking = true }
                 }
             }
             item { SearchBox(search, "Search templates", Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
@@ -291,7 +292,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
     val changed = if (original == null) name.isNotBlank() || blocks.isNotEmpty() else name != original.name || blocks != original.blocks
     var discarding by rememberSaveable { mutableStateOf(false) }
     val leave = { if (changed) discarding = true else model.back() }
-    BackHandler(enabled = changed) { discarding = true }
+    FrontBackHandler(enabled = changed) { discarding = true }
 
     Scaffold(containerColor = pageContainer(), topBar = {
         BackBar(if (original == null) "New template" else "Edit template", leave) {

@@ -1,7 +1,6 @@
 package clean.app
 
 import clean.core.time.*
-import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
 import clean.core.unglinted
 import androidx.compose.runtime.LaunchedEffect
@@ -176,7 +175,12 @@ private fun ProfileTop(model: AppModel, onPeek: (Pair<Rect, String>?) -> Unit) {
         ) {
             val shown = avatar
             if (shown != null) Image(shown, "Profile picture", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Text(name.trim().firstOrNull()?.uppercase() ?: "?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            else {
+                // R-8: a first character that is not a letter or digit (an emoji is a surrogate pair) is not drawn alone: the person icon stands in.
+                val initial = name.trim().firstOrNull()
+                if (initial != null && !initial.isLetterOrDigit()) Icon(CleanIcons.Person, null, Modifier.size(36.dp).testTag("profile-initial-icon"))
+                else Text(initial?.uppercase() ?: "?", Modifier.testTag("profile-initial"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             val big = MaterialTheme.typography.headlineLarge
@@ -224,7 +228,7 @@ private fun AddLine(label: String, onClick: () -> Unit) {
 private fun ValueRow(label: String, value: String, change: String = "", onClick: () -> Unit) {
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).minTouch(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Text(label, Modifier.weight(1f), maxLines = 1)
+        Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (change.isNotEmpty()) Text(change, style = MaterialTheme.typography.bodySmall, color = grey, maxLines = 1)
         Text(value, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -269,14 +273,14 @@ private fun StatChips(model: AppModel) {
         return
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.l, vertical = Space.m), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Chip(workouts.size.toString(), if (workouts.size == 1) "workout" else "workouts") { model.open(Screen.History) }
-        Chip("${workouts.sumOf { it.durationSeconds } / 3600} h", "trained") { model.open(Screen.Trends) }
+        Chip(thousands(workouts.size.toLong()), if (workouts.size == 1) "workout" else "workouts") { model.open(Screen.History) }
+        Chip(thousands(workouts.sumOf { it.durationSeconds } / 3600) + clean.core.NBSP + "h", "trained") { model.open(Screen.Trends) }
         // A lifetime total reads in tonnes (or thousands of pounds) once it is large: "683 t", not "682,830 kg".
         val unit = model.profile.value?.unit ?: "kg"
         val inUnit = if (unit == "lb") clean.core.kgToLb(volume) else volume
-        val lifted = if (inUnit < 10_000) model.volume(volume) else if (unit == "lb") thousands(roundHalfUp(inUnit / 1000)) + "k lb" else thousands(roundHalfUp(inUnit / 1000)) + " t"
+        val lifted = if (inUnit < 10_000) model.volume(volume) else if (unit == "lb") thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb" else thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "t"
         Chip(lifted, "lifted") { model.open(Screen.Trends) }
-        if (best > 0) Chip("$best wk", "best streak") { model.open(Screen.Trophies) }
+        if (best > 0) Chip("$best${clean.core.NBSP}wk", "best streak") { model.open(Screen.Trophies) }
     }
 }
 
@@ -395,8 +399,8 @@ private fun strengthLifts(model: AppModel, bodyKg: Double?): List<StrengthLift> 
                     if (before == null) "First estimate"
                     else {
                         val change = e1rm - before.estimated1Rm!!
-                        val moved = showEstimate(change, unit)
-                        (if (moved == "0" || moved == "-0") "No change" else (if (change > 0) "+" else "") + moved + " " + unit) + " since " + prettyDay(before.date)
+                        val moved = showEstimate(kotlin.math.abs(change), unit)
+                        (if (moved == "0") "No change" else (if (change > 0) "+" else "−") + moved + clean.core.NBSP + unit) + " since " + prettyDay(before.date)
                     },
                 )
             }
@@ -462,7 +466,7 @@ private fun StrengthSection(model: AppModel) {
             if (split != null) {
                 val order = SplitGroup.entries.sortedByDescending { split.of(it) }
                 val lead = order.first()
-                Chip("${lead.label} ${split.of(lead)} %", order.drop(1).joinToString(" · ") { "${it.label.lowercase()} ${split.of(it)}" }) { model.open(Screen.Body) }
+                Chip("${lead.label} ${clean.core.percentText(split.of(lead))}", order.drop(1).joinToString(" · ") { "${it.label.lowercase()} ${split.of(it)}" }) { model.open(Screen.Body) }
             }
         }
     }
@@ -495,7 +499,7 @@ private fun GoalsSection(model: AppModel) {
         glinting = fresh.toSet()
         if (motion) {
             delay(300)
-            glint.animateTo(1f, tween(700, easing = Motion.Standard))
+            glint.animateTo(1f, Motion.glint())
         }
         model.markGlinted(fresh)
     }
@@ -520,7 +524,7 @@ private fun GoalsSection(model: AppModel) {
                 for (a in earned.take(5)) {
                     val shape = MaterialTheme.shapes.medium
                     Box(Modifier.size(52.dp).clip(shape).tile(shape).then(if (a.id in glinting) Modifier.glint { glint.value } else Modifier).semantics { contentDescription = a.title }, contentAlignment = Alignment.Center) {
-                        Icon(CleanIcons.Star, null, Modifier.size(22.dp), tint = prColor())
+                        Icon(CleanIcons.Star, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

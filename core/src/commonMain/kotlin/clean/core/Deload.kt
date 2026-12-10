@@ -58,7 +58,7 @@ fun deloadSignals(workouts: List<Workout>, today: LocalDate, goalExercises: Set<
     // (b) Each of the last three complete weeks well above the eight before it.
     val enoughForRise = first != null && first <= week(DELOAD_RISE_WEEKS + DELOAD_WINDOW_WEEKS)
     if (enoughForRise && (1..DELOAD_RISE_WEEKS).all { usualBefore(it) > 0 && inWeek(it) >= DELOAD_RISE * usualBefore(it) }) {
-        found += DeloadFinding(DeloadSignal.VOLUME_RISE, "Sets a week have been at least 25% above the weeks before, $DELOAD_RISE_WEEKS weeks running.")
+        found += DeloadFinding(DeloadSignal.VOLUME_RISE, "Sets a week have been at least ${percentText(25)} above the weeks before, $DELOAD_RISE_WEEKS weeks running.")
     }
 
     // (c) Several muscles tired right now.

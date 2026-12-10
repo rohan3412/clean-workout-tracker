@@ -82,7 +82,7 @@ private fun SidesSection(model: AppModel, credit: SideCredit, weeks: Map<LocalDa
             "Left ${setsText(sets(credit.left))}, right ${setsText(sets(credit.right))}",
         )
         LabelValue(
-            "Gap", short?.let { "${if (it.lagging == Side.LEFT) "Left" else "Right"} ${it.percent} % less" } ?: "Even",
+            "Gap", short?.let { "${if (it.lagging == Side.LEFT) "Left" else "Right"} ${clean.core.percentText(it.percent)} less" } ?: "Even",
             if (short == null) "Even" else short.spoken(),
         )
         // One point per week, Monday to Sunday, weeks without work as zero; both lines on one scale.
@@ -225,7 +225,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
             item {
                 GymFilter(pick.gyms, pick.gym, pick.select)
                 Section("") {
-                    RangeChoice(listOf(7L, 30L, 90L, 0L), days, { if (it == 0L) "All" else if (it == 7L) "Week" else "${it}d" }) { model.muscleDays = it }
+                    RangeChoice(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
                     // Only this muscle is lit, with its heads over it; tapping another one on the figure goes to it.
                     BodyFigure(
                         mapOf(muscle to MaterialTheme.colorScheme.primary), { if (it != muscle) model.open(Screen.MuscleDetail(it)) },
@@ -237,7 +237,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
                             when (bodyMode) {
                                 "Sides" -> setsText(sets(sideCredit?.of(side) ?: 0.0))
                                 "Fatigue" -> fatigueWord(tiredSides?.of(side) ?: tired)
-                                else -> "${roundHalfUp((strengthSides?.of(side) ?: strength) * 100)}% retained"
+                                else -> "${clean.core.percentText(roundHalfUp((strengthSides?.of(side) ?: strength) * 100))} retained"
                             }
                         },
                         headSideTip = { head, side -> headData.bySide[head]?.let { setsText(sets(it.of(side))) } ?: "not trained" },
@@ -274,22 +274,24 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
                         ready?.let { LabelValue("Ready", readyText(it, f.at, LocalPlatform.current.use24HourClock) + (slower?.let { s -> " (${sideWord(s)})" } ?: "")) }
                     }
                     if (last == null) LabelValue("Retained strength", NONE, valueColor = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else LabelValue("Retained strength", "${roundHalfUp(strength * 100)}%")
+                    else LabelValue("Retained strength", clean.core.percentText(roundHalfUp(strength * 100)))
                     if (last != null && strengthSides != null && roundHalfUp(strengthSides.left * 100) != roundHalfUp(strengthSides.right * 100)) {
                         val l = roundHalfUp(strengthSides.left * 100)
                         val r = roundHalfUp(strengthSides.right * 100)
-                        QuietLine("L $l% · R $r%", "Left $l percent, right $r percent")
+                        QuietLine("L ${clean.core.percentText(l)} · R ${clean.core.percentText(r)}", "Left $l percent, right $r percent")
                     }
                 }
             }
             item {
                 Section("Sets per week") {
-                    if (weekly.size < 2) Text("Not enough weeks in this period to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // 2026-12-10 (audit D-15): no sets says so, and one week shows that week's figure; only two or more are a line.
+                    if (weekly.isEmpty()) Text(if (days == 0L) "No sets logged for this muscle yet." else "No sets in the last $days days.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if (weekly.size == 1) OnePoint(shortNumber(weekly[0].second), "sets", weekly[0].first, "week", if (days != 0L) ({ model.muscleDays = 0L }) else null)
                     else LineChart(
                         weekly, "sets", range = range?.let { it.min.toDouble()..it.max.toDouble() },
                         bands = range?.let { listOf(it.min.toDouble()..it.max.toDouble() to goalColor()) }.orEmpty(),
                         selector = RangeSelector(days, { model.muscleDays = it }),
-                    ) { week -> model.open(Screen.Month(week.toString().take(7))) }
+                    ) { week -> model.open(Screen.Week(week.toString())) }
                     // Tapping it changes this muscle's range.
                     Text(
                         range?.let { "Target ${it.min} to ${it.max} a week" } ?: "No weekly target",
@@ -402,7 +404,7 @@ fun HeadDetailScreen(model: AppModel, head: Head) {
             item {
                 GymFilter(pick.gyms, pick.gym, pick.select)
                 Section("") {
-                    RangeChoice(listOf(7L, 30L, 90L, 0L), days, { if (it == 0L) "All" else if (it == 7L) "Week" else "${it}d" }) { model.muscleDays = it }
+                    RangeChoice(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
                     // The group's shape in a quiet tint with this head over it; a head the figure has no outline for shows the group alone.
                     BodyFigure(
                         mapOf(head.group to primary.copy(alpha = 0.35f)), { if (it != head.group) model.open(Screen.MuscleDetail(it)) },

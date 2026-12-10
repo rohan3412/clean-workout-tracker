@@ -49,6 +49,22 @@ fun Month.localName(full: Boolean = true): String = Formats.platform.monthName(t
 /** [value] with the phone's thousands separator. */
 fun thousands(value: Long): String = Formats.platform.formatThousands(value)
 
+/** R-17: [name] set off from the English words around it by first-strong isolates, so an Arabic or Hebrew name does not turn the whole sentence right to left. Display only. */
+fun isolated(name: String): String = "\u2068$name\u2069"
+
+/**
+ * R-19: the file name a shared file is written under: unsafe characters become "_" and the name is at most 80 characters, its extension kept, so a very long
+ * workout or template name cannot make the write fail. Only the file's name is shortened, never the stored name.
+ */
+fun shareFileName(name: String): String {
+    val safe = name.replace(Regex("[^A-Za-z0-9._-]+"), "_")
+    if (safe.length <= SHARE_NAME_MAX) return safe
+    val ext = safe.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 8 }
+    return if (ext == null) safe.take(SHARE_NAME_MAX) else safe.take(SHARE_NAME_MAX - ext.length - 1) + "." + ext
+}
+
+private const val SHARE_NAME_MAX = 80
+
 /** [value] with a comma between thousands whatever the phone's language. */
 fun thousandsComma(value: Long): String {
     val digits = (if (value < 0) -value else value).toString()

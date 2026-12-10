@@ -88,8 +88,8 @@ class SidesBodyTest {
         assertNull(SideCredit(10.0, 10.0).shortfall())
         assertNull(SideCredit(0.0, 0.0).shortfall())
         assertNull(SideCredit(1000.0, 999.0).shortfall())
-        assertEquals("R −25 %", SideCredit(24.0, 18.0).shortfall().phrase())
-        assertEquals("L −8 %", SideCredit(12.0, 13.0).shortfall().phrase())
+        assertEquals("R −25${NARROW_NBSP}%", SideCredit(24.0, 18.0).shortfall().phrase())
+        assertEquals("L −8${NARROW_NBSP}%", SideCredit(12.0, 13.0).shortfall().phrase())
         assertEquals("even", SideCredit(3.0, 3.0).shortfall().phrase())
         assertEquals("right 25 percent less", SideCredit(24.0, 18.0).shortfall().spoken())
     }

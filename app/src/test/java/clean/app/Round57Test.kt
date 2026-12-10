@@ -189,7 +189,8 @@ class Round57Test {
         waitReal("typed") { compose.onAllNodes(hasSetTextAction() and hasText("pulldown", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         go { model.open(Screen.ExerciseDetail(wide)) }
         waitReal("the page") { model.stack.lastOrNull() is Screen.ExerciseDetail }
-        // The phone's Back, once.
+        // The phone's Back, once (a frame after the page opened, as a finger is: the field under the page has been told it is not in front, `FrontBackHandler`).
+        compose.waitForIdle()
         launched!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         waitReal("the page closed") { model.stack.isEmpty() }
         waitReal("the search kept") { compose.onAllNodes(hasSetTextAction() and hasText("pulldown", substring = true)).fetchSemanticsNodes().isNotEmpty() }

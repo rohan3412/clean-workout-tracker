@@ -123,7 +123,7 @@ fun YearReviewScreen(model: AppModel, year: Int) {
                         Big("Time trained", countUp(true, 1, r.totals.seconds.toDouble()) { duration(roundHalfUp(it)) }, Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-                        Big("Volume, $unit", countUp(true, 2, r.totals.volume) { model.volume(it).substringBeforeLast(' ') }, Modifier.weight(1f))
+                        Big("Volume, $unit", countUp(true, 2, r.totals.volume) { model.volume(it).substringBeforeLast(clean.core.NBSP) }, Modifier.weight(1f))
                         Big("Sets", countUp(true, 3, r.totals.sets) { thousands(roundHalfUp(it)) }, Modifier.weight(1f))
                     }
                 }
@@ -132,7 +132,7 @@ fun YearReviewScreen(model: AppModel, year: Int) {
                 PageSection("Volume by month") {
                     val names = remember { (1..12).map { Month(it).localName(true) } }
                     MonthBars(r.monthVolumes, names) { m -> model.open(Screen.Month(clean.core.zeroPad(r.year.toLong(), 4) + "-" + clean.core.zeroPad(m.toLong(), 2))) }
-                    r.bestMonth?.let { (month, volume) -> Text("Most in ${Month(month).localName(true)}: ${model.volume(volume)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // 2026-12-10 (audit D-16): the best month is not written here again: the accent bar marks it, a tap opens it, and "The year's bests" below says its figure once.
                 }
             }
             if (r.topLifts.isNotEmpty()) item(key = "lifts-$shown") {

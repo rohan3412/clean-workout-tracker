@@ -419,7 +419,7 @@ class Round15Test {
         assertTrue("a drag on the chart did not scroll the page: $before -> $after", after < before - 20f)
         go { model.stack.clear(); model.open(Screen.MeasurementDetail("weight.csv")) }
         settle(2000)
-        val kg = { compose.onAllNodes(hasText(" kg", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size }
+        val kg = { compose.onAllNodes((hasText(" kg", substring = true) or hasText("${clean.core.NBSP}kg", substring = true)), useUnmergedTree = true).fetchSemanticsNodes().size }
         val shown = kg()
         chartNode().performTouchInput { click(Offset(width * 0.9f, height * 0.5f)) }
         settle(600)

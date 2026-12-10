@@ -367,6 +367,59 @@ class ScreensTourTest {
         scenario.close()
     }
 
+    /**
+     * Audit round 5 (colour that means one thing): every surface the round touches, in a few looks, written to `build/screens/default/c-<surface>--<look>.png`
+     * (`c-weight--graphite-dark`). Run before and after the change, the two sets make the side-by-side pairs. It checks nothing.
+     */
+    @Test fun colourRound() {
+        seed()
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java]; window = it.window.decorView }
+        compose.waitUntil(30_000) { model.workouts.value.isNotEmpty() && model.consistency.value != null }
+        fun quietly(name: String, step: () -> Unit) { try { step() } catch (e: Throwable) { File("build/screens/default").apply { mkdirs() }.resolve("$name.failed.txt").writeText(e.toString()) } }
+        fun wait(what: String, until: () -> Boolean) { repeat(200) { if (until()) return; Thread.sleep(50); compose.waitForIdle() }; check(until()) { what } }
+        // Two favourites, a main gym and the last two workouts at another gym, for the star, the away dot and the away label.
+        go { model.putSetting(names[0]) { it.copy(favourite = true) }; model.putSetting(names[2]) { it.copy(favourite = true) } }
+        go { model.setMainGym("Northside Gym") }
+        wait("main gym") { model.mainGym.value == "Northside Gym" }
+        val away = model.workouts.value.takeLast(2).map { it.date }
+        for (d in away) { go { model.setWorkoutGym(d, "Hotel Gym") }; wait("away gym") { model.workoutGyms.value[d] == "Hotel Gym" } }
+        val looks = listOf(
+            Triple("Graphite", "dark", "graphite-dark"), Triple("Graphite", "light", "graphite-light"), Triple("Saffron", "dark", "saffron-dark"),
+            Triple("Saffron", "light", "saffron-light"), Triple("Crimson", "dark", "crimson-dark"), Triple("Sand", "dark", "sand-dark"), Triple("Cobalt", "dark", "cobalt-dark"),
+        )
+        for ((themeName, mode, tag) in looks) {
+            look(mode); theme(themeName)
+            fun pic(surface: String) = shot("c-$surface--$tag")
+            go { model.stack.clear(); model.tab = Tab.Home }; pic("home")
+            go { model.tab = Tab.Progress }; pic("progress")
+            go { model.tab = Tab.Exercises }; pic("library")
+            go { model.tab = Tab.Profile }; pic("profile")
+            quietly("c-profile-lower--$tag") { compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipeUp() }; pic("profile-lower"); compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipeDown() } }
+            go { model.stack.clear(); model.tab = Tab.Home; model.open(Screen.MeasurementDetail("weight.csv")) }; pic("weight")
+            go { model.stack.clear(); model.open(Screen.Trends) }; pic("trends")
+            go { model.stack.clear(); model.open(Screen.ExerciseDetail(names[0], tab = 2)) }; pic("exercise-charts")
+            go { model.stack.clear(); model.open(Screen.ExerciseDetail(names[0])) }; pic("exercise-info")
+            go { model.stack.clear(); model.open(Screen.Calendar()) }; pic("calendar")
+            go { model.stack.clear(); model.open(Screen.WorkoutDetail(model.workouts.value.last().date)) }; pic("workout-detail")
+            go { model.stack.clear(); model.open(Screen.WorkoutDetail(model.workouts.value[model.workouts.value.size - 8].date)) }; pic("workout-detail-home-gym")
+            go {
+                model.stack.clear()
+                model.putDraft(Draft("Push", System.currentTimeMillis() - 20 * 60_000, names.take(3).map { DraftBlock(it, listOf(DraftSet(SetType.WARMUP), DraftSet(SetType.NORMAL), DraftSet(SetType.NORMAL), DraftSet(SetType.NORMAL))) }))
+                model.open(Screen.Active)
+            }
+            pic("active")
+            quietly("c-active-typed--$tag") {
+                compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("edit box") { (if (it.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)) it.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label else null) == "Edit" }).onFirst().performClick()
+                compose.waitForIdle()
+                compose.onAllNodesWithText("5").onFirst().performClick()
+                pic("active-typed")
+            }
+            go { model.cancelWorkout(); model.stack.clear() }; compose.waitForIdle()
+        }
+        scenario.close()
+    }
+
     /** Round 14: every Settings page from the top, scrolled a screen at a time, and the longest ones in Light and at the largest text. */
     @Test fun settingsPages() {
         seed()

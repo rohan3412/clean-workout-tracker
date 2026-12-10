@@ -33,7 +33,8 @@ private val Dark = darkColorScheme(
     onPrimary = Color(0xFF06214A),
     primaryContainer = Color(0xFF1D3A6B),
     onPrimaryContainer = Color(0xFFD8E5FF),
-    tertiary = Color(0xFFFFC53D),
+    // Audit round 5 (L-2): Dark's amber was FFC53D, the PR plaque's gold (FFC83D) to the eye; it is an orange-amber now, 31 degrees of hue and 12.8 (Oklab x 100) from the plaque. The plaque itself is untouched.
+    tertiary = Color(0xFFFF9340),
     onTertiary = Color(0xFF3A2A00),
     background = Color(0xFF000000),
     onBackground = Color(0xFFF2F3F5),
@@ -111,8 +112,9 @@ data class CleanColors(
     val ready: Color, val recovering: Color, val fatigued: Color, val full: Color, val underweight: Color,
 )
 
+// Audit round 5 (L-2): Dark's warm-up was E0A030, 9 degrees of hue from the PR gold; DE8F2B is 19 degrees and 15 (Oklab x 100) away and keeps 6.6 : 1 on the card.
 private val MeaningDark = CleanColors(
-    done = Color(0xFF2FD3A6), warmup = Color(0xFFE0A030), failure = Color(0xFFE5534B), drop = Color(0xFF9B7BE8), danger = Color(0xFFE5484D),
+    done = Color(0xFF2FD3A6), warmup = Color(0xFFDE8F2B), failure = Color(0xFFE5534B), drop = Color(0xFF9B7BE8), danger = Color(0xFFE5484D),
     ready = Color(0xFF34B454), recovering = Color(0xFFF0B429), fatigued = Color(0xFFE5534B), full = Color(0xFFF0C419), underweight = Color(0xFF4A90D9),
 )
 // The light counterparts keep at least 4.5:1 against the light background, so they serve as text as well as graphics.
@@ -126,7 +128,7 @@ private val MeaningLight = CleanColors(
  * protanopia. Ready and done are blue, recovering amber-orange, fatigued and failure vermillion, underweight (BMI) reddish purple so it differs from healthy.
  */
 private val MeaningDarkSafe = CleanColors(
-    done = Color(0xFF56B4E9), warmup = Color(0xFFE0A030), failure = Color(0xFFD55E00), drop = Color(0xFF9B7BE8), danger = Color(0xFFE5484D),
+    done = Color(0xFF56B4E9), warmup = Color(0xFFDE8F2B), failure = Color(0xFFD55E00), drop = Color(0xFF9B7BE8), danger = Color(0xFFE5484D),
     ready = Color(0xFF56B4E9), recovering = Color(0xFFE69F00), fatigued = Color(0xFFD55E00), full = Color(0xFFF0E442), underweight = Color(0xFFCC79A7),
 )
 // Light values keep 4.5:1 against the light background, like [MeaningLight] (Round 34: the vermillion is B34C00, as the Graphite page is F1F1F0 now and the darkest theme page E7F3F0).
@@ -169,7 +171,7 @@ private val GRAPHITE_LIGHT_OUTLINE = Color(0xFF757575)
 private val GRAPHITE_LIGHT_HAIRLINE = Color(0xFFC8C8C8)
 
 /**
- * The amber of a matched best and of the favourite star (`colorScheme.tertiary`, so every use of it follows), kept off the accent by the same rule as the
+ * The amber of the favourite star, the away-gym mark, the linked-set mark and the "no weigh-in" and "stalled" lines (`colorScheme.tertiary`, so every use of it follows), kept off the accent by the same rule as the
  * meaning colours (round 22): within [MEANING_HUE_GAP] degrees of a chromatic accent it is turned to [MEANING_HUE_TARGET] degrees from it, on the side
  * it sat on (Ember's orange pushes it toward a yellow-olive), its lightness moved until it has the contrast it had against the card.
  */
@@ -306,7 +308,7 @@ private fun crossFaded(look: Look, on: Boolean): Look {
         to = look
         if (on) {
             progress.snapTo(0f)
-            progress.animateTo(1f, androidx.compose.animation.core.tween(250))
+            progress.animateTo(1f, clean.app.Motion.themeFade())
         } else progress.snapTo(1f)
     }
     return lerpLook(from, to, progress.value)
