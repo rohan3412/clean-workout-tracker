@@ -15,7 +15,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,7 +69,7 @@ fun TagSheet(model: AppModel, current: String, onDismiss: () -> Unit, onChange: 
         if (tag.isNotEmpty()) { onChange(tag); onDismiss() }
     }
     Sheet(onDismiss, "Tag") {
-        OutlinedTextField(
+        CleanTextField(
             typed, { typed = it.take(TAG_MAX) }, Modifier.fillMaxWidth().padding(horizontal = Space.xl), singleLine = true,
             placeholder = { Text("New tag") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { pick(typed) }),
@@ -90,7 +89,7 @@ fun TagSheet(model: AppModel, current: String, onDismiss: () -> Unit, onChange: 
                     Text("Leave out of stats")
                     Text("Workouts tagged $current drop out of the stats and records; they stay in History.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(on, null)
+                CleanSwitch(on, null)
             }
             SheetRow("Remove tag", CleanIcons.Close) { onChange(""); onDismiss() }
         }

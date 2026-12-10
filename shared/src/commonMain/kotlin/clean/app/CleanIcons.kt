@@ -80,6 +80,8 @@ object CleanIcons {
     val ChevronUp = line("ChevronUp", "M6.5 14.5 L12 9 L17.5 14.5")
     val ChevronRight = line("ChevronRight", "M9.5 6.5 L15 12 L9.5 17.5")
     val ChevronLeft = line("ChevronLeft", "M14.5 6.5 L9 12 L14.5 17.5")
+    /** The iPhone's Back (audit round 11, P-3): [ChevronRight] mirrored. */
+    val ChevronBack = line("ChevronBack", "M14.5 6.5 L9 12 L14.5 17.5")
     val DropDown = line("DropDown", "M7.5 10 L12 14.5 L16.5 10 Z")
     val Search = line("Search", "M4.7 10.5 a5.8 5.8 0 1 0 11.6 0 a5.8 5.8 0 1 0 -11.6 0", "M14.8 14.8 L19.8 19.8")
     val Play = line("Play", "M8 5.5 V18.5 L18.5 12 Z")

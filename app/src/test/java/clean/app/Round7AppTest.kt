@@ -98,7 +98,8 @@ class Round7AppTest {
         val heavy = model.allWorkouts.value[1].date
         model.setWorkoutTag(heavy, "  sick   day ")
         until("the tag did not arrive") { model.workoutTags.value[heavy] == "sick day" }
-        assertEquals(listOf("sick day"), model.tagsInUse.value)
+        // Audit round 7: the tags in use are worked out on Default, so they arrive a dispatch after the tag itself.
+        until("the tag in use did not arrive") { model.tagsInUse.value == listOf("sick day") }
         // Not left out yet: the stats still count it.
         assertEquals(3, model.workouts.value.size)
         model.setTagLeftOut("sick day", true)

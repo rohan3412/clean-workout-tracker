@@ -158,7 +158,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -685,12 +684,13 @@ fun ActiveScreen(model: AppModel) {
                 }
             },
             confirmButton = {},
-        ) else Confirm("Cancel workout?", "Everything entered in this workout is thrown away.", "Discard", { model.cancelWorkout() }) { confirm = null }
+        ) else Confirm("Cancel workout?", "Everything entered in this workout is thrown away.", "Discard", { model.cancelWorkout() }, danger = true) { confirm = null }
         "discard" -> Confirm(
             if (c == "cancel") "Cancel workout?" else "Nothing to save",
             if (c == "cancel") "Everything entered in this workout is thrown away." else "No set is ticked, so there is nothing to save. Discard this workout?",
             "Discard",
             { model.cancelWorkout() },
+            danger = true,
         ) { confirm = null }
         else -> CleanDialog(
             onDismissRequest = { confirm = null },
@@ -1749,7 +1749,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
         }
     }
 
-    if (removing) Confirm("Remove exercise?", "${block.exercise} and its ticked sets come out of this workout. The Undo bar can bring them back for a few seconds.", "Remove", { onChange(null) }) { removing = false }
+    if (removing) Confirm("Remove exercise?", "${block.exercise} and its ticked sets come out of this workout. The Undo bar can bring them back for a few seconds.", "Remove", { onChange(null) }, danger = true) { removing = false }
     if (adding) ExercisePicker(model, workouts, title = "Add exercise", onPick = { model.addExercise(it, owner, after = block.id); adding = false }, onDismiss = { adding = false })
     if (replacing) ExercisePicker(model, workouts, replacing = block.exercise, onPick = {
         // A card logged left and right stays so; an exercise switched on starts paired.
@@ -1789,7 +1789,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                         }
                     }
                     if (rest.isNotEmpty()) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Show fewer" else "${rest.size} more of $overall") }
-                    OutlinedTextField(label, { label = it }, label = { Text("New variation") }, placeholder = { Text("Wide Grip") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = Space.s))
+                    CleanTextField(label, { label = it }, label = { Text("New variation") }, placeholder = { Text("Wide Grip") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = Space.s))
                     if (label.isNotBlank()) Text(created, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { choosing = true }) { Text("Choose an existing exercise") }
                 }
@@ -1818,7 +1818,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
             title = { Text("Warm-up sets") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                    OutlinedTextField(text, { text = it }, label = { Text("Working weight ($unit)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(text, { text = it }, label = { Text("Working weight ($unit)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Choice(WARMUP_SCHEMES.keys.toList(), scheme, { it }) { scheme = it }
                     if (ladder.isEmpty()) Text("Enter a working weight heavy enough to have something under it.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     for (set in ladder) Column {
@@ -1944,7 +1944,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text("Stays on ${block.exercise} in every workout until you change it: a seat setting, a cue. Clear it to remove it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(text, { text = it }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = { TextButton(onClick = { model.putSetting(block.exercise) { it.copy(note = text.trim()) }; editingSticky = false }) { Text("Save") } },
@@ -1972,10 +1972,10 @@ fun ProgressionDialog(model: AppModel, exercise: String, unit: String, sessions:
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    OutlinedTextField(low, { low = it }, label = { Text("From reps") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(high, { high = it }, label = { Text("To reps") }, singleLine = true, modifier = Modifier.weight(1f))
+                    CleanTextField(low, { low = it }, label = { Text("From reps") }, singleLine = true, modifier = Modifier.weight(1f))
+                    CleanTextField(high, { high = it }, label = { Text("To reps") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(stepText, { stepText = it }, label = { Text("Step ($unit)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                CleanTextField(stepText, { stepText = it }, label = { Text("Step ($unit)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = { TextButton(enabled = scheme != null, onClick = { model.setProgression(exercise, scheme); onDismiss() }) { Text("Save") } },
@@ -3103,7 +3103,7 @@ fun CorrectScreen(model: AppModel) {
     if (leaving) Confirm("Discard changes?", "The workout stays as it was saved.", "Discard", {
         model.discardCorrection()
         model.back()
-    }) { leaving = false }
+    }, danger = true) { leaving = false }
 }
 
 /** The Correct page's top: the name and note, the start and end (the phone's pickers) and the time between them. */

@@ -159,7 +159,8 @@ jobs:
           shoot() {  # device, file, then the launch arguments
             local device="$1" file="$2"; shift 2
             xcrun simctl terminate "$device" "$BUNDLE" || true
-            xcrun simctl launch "$device" "$BUNDLE" -cleanTour 1 "$@"
+            # The app's own output (a Kotlin exception is printed there, not in the system log) is kept beside the picture.
+            xcrun simctl launch --stdout="$PWD/screens/$file.out.txt" --stderr="$PWD/screens/$file.err.txt" "$device" "$BUNDLE" -cleanTour 1 "$@"
             sleep 8
             xcrun simctl io "$device" screenshot "screens/$file.png"
           }

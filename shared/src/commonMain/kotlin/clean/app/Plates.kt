@@ -8,7 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,18 +74,18 @@ fun PlateKitDialog(model: AppModel, unit: String, onDismiss: () -> Unit) {
         title = { Text("Bar and plates ($unit)") },
         text = {
             Column(Modifier.dismissKeyboardOnTap().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedTextField(bar, { bar = it }, label = { Text("Bar ($unit)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth())
+                CleanTextField(bar, { bar = it }, label = { Text("Bar ($unit)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth())
                 Text("How many plates of each size you have in all. Leave a size blank for as many as needed, or put 0 if you have none.", style = MaterialTheme.typography.bodySmall)
                 rows.forEachIndexed { i, (size, text) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                         Text("${shortNumber(size)} $unit", Modifier.weight(1f))
-                        OutlinedTextField(
+                        CleanTextField(
                             text, { rows[i] = size to it.filter(Char::isDigit) }, placeholder = { Text("Any") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), keyboardActions = clearFocusOnDone(), modifier = Modifier.weight(1f),
                         )
                     }
                 }
-                OutlinedTextField(extra, { extra = it }, label = { Text("Another size ($unit)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth())
+                CleanTextField(extra, { extra = it }, label = { Text("Another size ($unit)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = { TextButton(onClick = { save() }) { Text("Save") } },

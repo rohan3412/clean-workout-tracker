@@ -140,6 +140,9 @@ object IosHost {
         return SavedStateHandle(if (stack == null) emptyMap() else mapOf(STACK_KEY to stack)).also { handle = it }
     }
 
+    /** The status bar was tapped (the 1 pt scroll view in `MainViewController`): the model scrolls its top list up (audit round 11, P-11). */
+    fun scrollToTop() { model?.requestScrollToTop() }
+
     /** The root has a model: it gets what asked for the app while there was none. */
     fun attach(model: AppModel) {
         this.model = model

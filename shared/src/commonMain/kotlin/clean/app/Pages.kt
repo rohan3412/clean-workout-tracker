@@ -47,7 +47,6 @@ import clean.core.Progress
 import clean.core.NoteItem
 import clean.core.KG_PER_LB
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.width
@@ -481,8 +480,8 @@ fun CalendarScreen(model: AppModel, selected: String?) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text("For a session that was not logged at the time. You enter its sets as usual; it is saved under this date.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(time, { time = it }, label = { Text("Started at (HH:mm)") }, singleLine = true, isError = start == null)
-                    OutlinedTextField(minutes, { minutes = it }, label = { Text("Lasted (minutes)") }, singleLine = true, isError = length == null)
+                    CleanTextField(time, { time = it }, label = { Text("Started at (HH:mm)") }, singleLine = true, isError = start == null)
+                    CleanTextField(minutes, { minutes = it }, label = { Text("Lasted (minutes)") }, singleLine = true, isError = length == null)
                 }
             },
             confirmButton = {
@@ -760,7 +759,7 @@ fun NoteReviewScreen(model: AppModel, exercise: String?) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text("${g.blocks} ${if (g.blocks == 1) "block" else "blocks"} of ${g.exercise} noted “${g.text}” become this exercise. The note stays on them. From then on they are exported under the new name.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(name, { name = it }, label = { Text("Variation") }, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(name, { name = it }, label = { Text("Variation") }, modifier = Modifier.fillMaxWidth())
                     for (v in model.variationsOf(g.exercise).filter { it != g.exercise && model.hasHistory(it) }) Text(v, Modifier.clickable { name = v }.padding(vertical = Space.xs), color = MaterialTheme.colorScheme.primary)
                 }
             },

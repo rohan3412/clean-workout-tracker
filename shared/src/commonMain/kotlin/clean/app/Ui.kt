@@ -157,6 +157,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import clean.app.ui.theme.buttonShape
 import clean.app.ui.theme.GlassWindowShape
+import clean.app.platform.LocalPlatform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.foundation.text.KeyboardOptions
 import clean.app.ui.theme.PillShape
 import androidx.compose.ui.text.style.TextOverflow
 import clean.app.ui.theme.LocalCleanColors
@@ -843,7 +850,10 @@ fun BarSpace() {
 }
 
 
-/** A dialog with AlertDialog's parameters, drawn as glass in its solid form (a dialog is its own window, so nothing can be blurred behind it). Date and time pickers are the platform's and stay as they are. */
+/**
+ * A dialog with AlertDialog's parameters, drawn as glass in its solid form (a dialog is its own window, so nothing can be blurred behind it). Date and time pickers are the platform's and stay as they are.
+ * On the iPhone (audit round 11, P-7) the title and words are centred and the two buttons are one row of two equal cells under a hairline, [dismissButton] leading, as an iOS alert is laid out.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CleanDialog(
@@ -854,9 +864,53 @@ fun CleanDialog(
     text: (@Composable () -> Unit)? = null,
     properties: androidx.compose.ui.window.DialogProperties = androidx.compose.ui.window.DialogProperties(),
 ) {
+    if (LocalPlatform.current.apple) {
+        androidx.compose.material3.BasicAlertDialog(onDismissRequest = onDismissRequest, modifier = Modifier.glass(GlassWindowShape, haze = null, lift = 18.dp), properties = properties) {
+            BlinkWindow()
+            Column(Modifier.widthIn(min = 270.dp, max = 300.dp).clip(GlassWindowShape).testTag("ios alert")) {
+                val centred = TextAlign.Center
+                Column(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.l, top = Space.l, bottom = Space.m), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    if (title != null) ProvideTextStyle(MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, textAlign = centred, color = MaterialTheme.colorScheme.onSurface)) { title() }
+                    if (text != null) ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(textAlign = centred, color = MaterialTheme.colorScheme.onSurfaceVariant)) { text() }
+                }
+                AlertButtons(dismissButton, confirmButton)
+            }
+        }
+        return
+    }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismissRequest, modifier = Modifier.glass(GlassWindowShape, haze = null, lift = 18.dp), containerColor = Color.Transparent, tonalElevation = 0.dp, shape = GlassWindowShape,
         confirmButton = { BlinkWindow(); confirmButton() }, dismissButton = dismissButton, title = title, text = text, properties = properties)
+}
+
+/** The iPhone alert's buttons: a hairline over one row of equal cells, 44 dp high, [dismiss] first; a slot with nothing in it gives its cell to the other. */
+@Composable
+private fun AlertButtons(dismiss: (@Composable () -> Unit)?, confirm: @Composable () -> Unit) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Column(Modifier.testTag("ios alert buttons")) {
+        Box(Modifier.fillMaxWidth().height(Dp.Hairline).background(line))
+        Layout(
+            content = {
+                // The button is stretched to its whole cell, so a tap anywhere in the cell counts, as in an iPhone alert.
+                Box(contentAlignment = Alignment.Center, propagateMinConstraints = true) { dismiss?.invoke() }
+                Box(contentAlignment = Alignment.Center, propagateMinConstraints = true) { confirm() }
+                Box(Modifier.background(line))
+            },
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+        ) { measurables, constraints ->
+            val hair = Dp.Hairline.roundToPx().coerceAtLeast(1)
+            val w = constraints.maxWidth
+            val h = constraints.maxHeight
+            val present = (0..1).map { measurables[it].maxIntrinsicWidth(h) > 0 }
+            val n = present.count { it }
+            val cell = if (n == 0) 0 else (w - (n - 1) * hair) / n
+            layout(w, h) {
+                var x = 0
+                for (i in 0..1) if (present[i]) { measurables[i].measure(Constraints.fixed(cell, h)).place(x, 0); x += cell + hair }
+                if (n == 2) measurables[2].measure(Constraints.fixed(hair, h)).place(cell, 0)
+            }
+        }
+    }
 }
 
 /**
@@ -1039,8 +1093,13 @@ fun RunningLook(running: Boolean, content: @Composable () -> Unit) {
     val page by androidx.compose.animation.animateColorAsState(
         if (running) accent.copy(alpha = runTint(dark)).compositeOver(scheme.background) else scheme.background, if (LocalMotion.current) Motion.runTint() else snap(), label = "run tint",
     )
+    // The nested theme would put Material's ripple back; on the iPhone the press highlight the root provided is kept (audit round 11, P-4).
+    val indication = androidx.compose.foundation.LocalIndication.current
+    val apple = LocalPlatform.current.apple
     MaterialTheme(colorScheme = scheme.copy(background = page), typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalRunTint provides accent.takeIf { running }, content = content)
+        androidx.compose.runtime.CompositionLocalProvider(LocalRunTint provides accent.takeIf { running }) {
+            if (apple) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication, content = content) else content()
+        }
     }
 }
 
@@ -1232,12 +1291,36 @@ fun SettingsRow(
     }
 }
 
+/**
+ * A switch: Material's, or on the iPhone (audit round 11, P-12) an iOS-proportioned one: a 51 by 31 track, a 27 dp thumb that keeps its size, no outline, the accent for on and
+ * `surfaceVariant` for off, the thumb sliding on a spring ([Motion.toggle]). [onCheckedChange] null draws the state only (the row around it does the toggling).
+ */
+@Composable
+fun CleanSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    if (!LocalPlatform.current.apple) {
+        Switch(checked, onCheckedChange, modifier, enabled = enabled)
+        return
+    }
+    val motion = LocalMotion.current
+    val track by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, if (motion) Motion.toggle() else snap(), label = "switch track")
+    val slide by animateDpAsState(if (checked) 20.dp else 0.dp, if (motion) Motion.toggle() else snap(), label = "switch thumb")
+    // White on the off track; on the accent track a thumb that reads against it (a white accent, Graphite's, takes a dark one).
+    val thumb by animateColorAsState(if (checked) MaterialTheme.colorScheme.onPrimary else Color.White, if (motion) Motion.toggle() else snap(), label = "switch thumb colour")
+    Box(
+        modifier.size(51.dp, 31.dp).alpha(if (enabled) 1f else 0.4f).clip(PillShape).background(track).testTag("ios switch")
+            .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange))
+            .padding(2.dp),
+    ) {
+        Box(Modifier.offset(x = slide).size(27.dp).shadow(2.dp, CircleShape).background(thumb, CircleShape))
+    }
+}
+
 /** A [SettingsRow] that is one switch: the whole row is the switch and reads out as one; the drawn [Switch] only shows the state. */
 @Composable
 fun SettingsSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, summary: String? = null, enabled: Boolean = true) {
     SettingsRow(
         title, modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange), summary = summary, enabled = enabled,
-        trailing = { Switch(checked, null, enabled = enabled) },
+        trailing = { CleanSwitch(checked, null, enabled = enabled) },
     )
 }
 
@@ -1583,4 +1666,88 @@ fun Modifier.dismissKeyboardOnTap(): Modifier {
 fun clearFocusOnDone(): androidx.compose.foundation.text.KeyboardActions {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     return androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() })
+}
+
+
+/**
+ * An outlined text field with OutlinedTextField's parameters the app uses. On the iPhone (audit round 11, P-13) a small grey [label] sits above a filled rounded field (the theme's
+ * small shape on `surfaceVariant`), with no outline and no notch; [placeholder] shows inside it and [supportingText] under it. The [modifier] sizes the whole thing.
+ */
+@Composable
+fun CleanTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
+    singleLine: Boolean = false,
+) {
+    if (!LocalPlatform.current.apple) {
+        androidx.compose.material3.OutlinedTextField(
+            value, onValueChange, modifier, enabled = enabled, label = label, placeholder = placeholder, supportingText = supportingText, isError = isError,
+            keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, singleLine = singleLine,
+        )
+        return
+    }
+    val colours = MaterialTheme.colorScheme
+    val quiet = if (isError) colours.error else colours.onSurfaceVariant
+    // The text field is the outermost thing, as Material's is, so the caller's size, focus and tag modifiers act on it; the label and the words under it are drawn around the box.
+    androidx.compose.foundation.text.BasicTextField(
+        value, onValueChange, modifier.defaultMinSize(minWidth = 280.dp), enabled = enabled,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface),
+        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, singleLine = singleLine,
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(if (isError) colours.error else colours.primary),
+        decorationBox = { inner ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                if (label != null) ProvideTextStyle(MaterialTheme.typography.labelMedium.copy(color = quiet)) { label() }
+                Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(SmallShape).background(colours.surfaceVariant).padding(horizontal = Space.m, vertical = Space.s).testTag("ios field"), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty() && placeholder != null) ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(color = colours.onSurfaceVariant.copy(alpha = 0.7f))) { placeholder() }
+                    inner()
+                }
+                if (supportingText != null) ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(color = quiet)) { supportingText() }
+            }
+        },
+    )
+}
+
+/**
+ * The iPhone's press feedback (audit round 11, P-4): [colour] at about a tenth over the pressed thing's own bounds as the finger lands, fading out over [Motion.HIGHLIGHT_FADE] ms
+ * once it is up, with no spread. Provided at the root on the iPhone in place of Material's ripple.
+ */
+class HighlightIndication(val colour: Color) : androidx.compose.foundation.IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): androidx.compose.ui.node.DelegatableNode = HighlightNode(interactionSource, colour)
+    override fun equals(other: Any?) = other is HighlightIndication && other.colour == colour
+    override fun hashCode() = colour.hashCode()
+}
+
+private const val HIGHLIGHT_STRENGTH = 0.10f
+
+private class HighlightNode(private val source: InteractionSource, private val colour: Color) : Modifier.Node(), androidx.compose.ui.node.DrawModifierNode {
+    private val shown = Animatable(0f)
+    private var down = 0
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            source.interactions.collect { event ->
+                when (event) {
+                    is androidx.compose.foundation.interaction.PressInteraction.Press -> { down++; shown.snapTo(1f) }
+                    is androidx.compose.foundation.interaction.PressInteraction.Release, is androidx.compose.foundation.interaction.PressInteraction.Cancel -> {
+                        down = (down - 1).coerceAtLeast(0)
+                        if (down == 0) shown.animateTo(0f, Motion.highlightFade())
+                    }
+                }
+            }
+        }
+    }
+
+    override fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.draw() {
+        drawContent()
+        val a = shown.value
+        if (a > 0f) drawRect(colour.copy(alpha = HIGHLIGHT_STRENGTH * a))
+    }
 }

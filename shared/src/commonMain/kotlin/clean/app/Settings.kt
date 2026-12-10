@@ -80,7 +80,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -680,8 +679,8 @@ fun SettingsScreen(model: AppModel) {
                     fun store() { SetRange.decode("${low.trim()}-${high.trim()}")?.let { model.setSetRange(null, it.encode()) } }
                     ChoiceRow(null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            OutlinedTextField(low, { low = it; store() }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(high, { high = it; store() }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+                            CleanTextField(low, { low = it; store() }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
+                            CleanTextField(high, { high = it; store() }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                     }
                 }

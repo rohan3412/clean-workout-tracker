@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import clean.app.platform.LocalPlatform
 import clean.app.platform.Platform
@@ -55,6 +56,9 @@ fun CleanRoot(model: AppModel, platform: Platform, phoneStill: Boolean, reduceMo
         val solidGlass = model.flag("glass.reduce", false) || performance.solidGlass || remember(platform) { platform.solidGlassForced }
         val animating = model.flag("ui.motion") && !phoneStill
         androidx.compose.runtime.SideEffect { Motion.moving = animating; MorphProbe.solidGlass = solidGlass; MorphProbe.performance = motionTier; MorphProbe.moving = animating }
-        CompositionLocalProvider(LocalPlatform provides platform, LocalMotion provides (model.flag("ui.motion") && !phoneStill), LocalSolidGlass provides solidGlass, LocalPerformance provides motionTier, LocalHapticTicks provides model.flag("haptic.ticks")) { Surface(Modifier.fillMaxSize()) { App(model) } }
+        // The iPhone's press is a highlight that fades, not Material's spreading ripple (audit round 11, P-4).
+        val onSurface = MaterialTheme.colorScheme.onSurface
+        val indication = if (platform.apple) remember(onSurface) { HighlightIndication(onSurface) } else androidx.compose.foundation.LocalIndication.current
+        CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides indication, LocalPlatform provides platform, LocalMotion provides (model.flag("ui.motion") && !phoneStill), LocalSolidGlass provides solidGlass, LocalPerformance provides motionTier, LocalHapticTicks provides model.flag("haptic.ticks")) { Surface(Modifier.fillMaxSize()) { App(model) } }
     }
 }

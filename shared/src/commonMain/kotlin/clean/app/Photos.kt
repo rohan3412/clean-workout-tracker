@@ -534,7 +534,7 @@ fun PhotoScreen(model: AppModel, name: String, filter: PhotoFilter) {
         }
         if (bars && photo != null) {
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().background(PHOTO_BAR).statusBarsPadding().padding(horizontal = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = model::back) { Icon(CleanIcons.Back, "Back", tint = PHOTO_INK) }
+                IconButton(onClick = model::back) { Icon(backIcon(), "Back", tint = PHOTO_INK) }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { menu = 1 }) { Icon(CleanIcons.More, "Photo options", tint = PHOTO_INK) }
             }
