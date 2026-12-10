@@ -481,6 +481,7 @@ fun App(model: AppModel) {
             Screen.Explore -> ExploreScreen(model)
             Screen.Trophies -> TrophiesScreen(model)
             Screen.Program -> ProgramScreen(model)
+            Screen.ProgramEras -> ProgramErasScreen(model)
             Screen.PersonalBests -> PersonalBestsScreen(model)
             Screen.History -> HistoryScreen(model)
             Screen.Body -> BodyScreen(model)

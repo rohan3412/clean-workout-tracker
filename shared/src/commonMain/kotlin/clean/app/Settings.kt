@@ -644,6 +644,7 @@ fun SettingsScreen(model: AppModel) {
                     SettingsRow("Program", summary = "A weekly plan of templates and rest days", value = if (program.isEmpty()) "None" else "On", onClick = { model.open(Screen.Program) }, chevron = true)
                     Toggle(model, "split.on", "Current split", "Rotate Up next through one folder", default = false)
                     Toggle(model, "program.prs", "Program PRs", "Extra PRs against the same exercise in the same place of a template of your split or Program. Overall PRs stay as they are")
+                    Toggle(model, "program.slot", "Previous from the same slot", "In a workout from a template of your program, Previous shows the last time in that template's place, not just the last time", enabled = model.flag("program.prs"))
                 }
             }
             "s-onerm" -> section("s-onerm") {

@@ -141,6 +141,11 @@ import clean.core.LibraryEntry
 import clean.core.rankLibrary
 import clean.core.nearestName
 import clean.core.recordsOf
+import clean.core.SCOPE_PROGRAM
+import clean.core.SlotTemplate
+import clean.core.exerciseSlots
+import clean.core.scopedWorkouts
+import clean.core.slotKey
 import kotlinx.datetime.LocalDate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -831,7 +836,22 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     val gymsOn = model.flag(GYMS_KEY)
     val gymsHere = remember(workouts, workoutGyms, mainGym, name, gymsOn) { if (gymsOn) model.gymsOf(name, workouts, workoutGyms, mainGym) else emptyList() }
     val shownGym = remember(gymsHere, atGym) { atGym?.takeIf { gymsHere.size >= 2 && it in gymsHere } }
-    val pageWorkouts = remember(workouts, workoutGyms, mainGym, shownGym) { model.workoutsAt(workouts, shownGym, workoutGyms, mainGym) }
+    // Nothing on this page changes the exercise until Edit is pressed.
+    var editing by remember { mutableStateOf(startEditing) }
+    // The page in four tabs. It opens on the one asked for (History, from a workout in progress), else on the one last used.
+    var current by rememberSaveable { mutableStateOf(startTab ?: model.options.value["ui.exerciseTab"]?.toIntOrNull() ?: INFO) }
+    val tab = if (editing) INFO else current.coerceIn(0, EXERCISE_TABS.lastIndex)
+    // Program PRs, stage B (2026-12-10): on the History and Charts tabs a chip row narrows them to the running program's workouts ("This program") or to the workouts that did
+    // one slot of a template with this exercise ("This slot"; "Slot 2 of Push A" when it has several). It only selects which workouts are drawn and listed; held until the page closes, as the gym chip is.
+    val programPrs by model.programPrs.collectAsState()
+    val allTemplates by model.templates.collectAsState()
+    val programEra = programPrs.era
+    val slotsHere = remember(allTemplates, programEra, name) { if (programEra == null) emptyList() else exerciseSlots(allTemplates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, programEra, name) }
+    var programScope by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf("") }
+    val scopeTab = tab == HISTORY || tab == CHARTS
+    val shownScope = programScope.takeIf { scopeTab && slotsHere.isNotEmpty() && (it == SCOPE_PROGRAM || slotsHere.any { s -> slotKey(s.first, s.second) == it }) }.orEmpty()
+    val pageWorkouts = remember(workouts, workoutGyms, mainGym, shownGym, shownScope, programPrs) { scopedWorkouts(model.workoutsAt(workouts, shownGym, workoutGyms, mainGym), shownScope, programPrs) }
+    val eraStart = remember(programEra) { programEra?.start?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
     // The sessions, each side's records and the chart figures are worked out off the main thread and kept per exercise in the model (reopening is
     // instant); until they are there the page shows its bar and tabs over an empty body, and the body fades in.
     var stats by remember { mutableStateOf(model.cachedExerciseStats(name, pageWorkouts, loadType, bodyweights, rule)) }
@@ -859,8 +879,6 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     var addingVariation by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var showRest by rememberSaveable { mutableStateOf(false) }
-    // Nothing on this page changes the exercise until Edit is pressed.
-    var editing by remember { mutableStateOf(startEditing) }
     // How a logged weight reads for this kind of lift: added to bodyweight, or taken off it.
     val sign = when (loadType) {
         LoadType.BODYWEIGHT -> "+"
@@ -871,9 +889,6 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     fun weight(kg: Double) = "${showWeight(kg, unit)} $unit"
     fun shown(kg: Double) = if (unit == "lb") kg / KG_PER_LB else kg
 
-    // The page in four tabs. It opens on the one asked for (History, from a workout in progress), else on the one last used.
-    var current by rememberSaveable { mutableStateOf(startTab ?: model.options.value["ui.exerciseTab"]?.toIntOrNull() ?: INFO) }
-    val tab = if (editing) INFO else current.coerceIn(0, EXERCISE_TABS.lastIndex)
     val allPrs by model.prs.collectAsState()
     // The figures that count up on this page play once per open (round 23).
     val seen = remember { HashSet<String>() }
@@ -991,6 +1006,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
             // The body is not there until the figures are: its place is kept, so nothing jumps when it arrives.
             if (!ready) { item { Spacer(Modifier.fillParentMaxHeight()) }; return@LazyColumn }
             if (tab != INFO && gymsHere.size >= 2) item(key = "gyms") { GymFilter(gymsHere, shownGym) { atGym = it } }
+            if (scopeTab && slotsHere.isNotEmpty()) item(key = "program-scope") { ProgramScopeChips(slotsHere, shownScope) { programScope = it } }
             if (tab == INFO && editing) {
                 item {
                     Section("How this exercise is logged", Modifier.settleNext()) {
@@ -1257,14 +1273,14 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             ChartSeries(label, lineUnit, series[i % series.size], chartPoints(sideProgress, from, measure))
                         }.filter { it.points.size >= 2 }
                         if (lines.isEmpty()) Text("Not enough sessions in this period to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else MultiLineChart(lines, name, morph = "chart:1rm", morphLabel = "Est. 1RM")
+                        else MultiLineChart(lines, name, morph = "chart:1rm", morphLabel = "Est. 1RM", eraStart = eraStart)
                     } else if (points.size == 1) {
                         // 2026-12-10 (audit D-15): one session in the period is shown, with a way to widen the range, not only "not enough".
                         OnePoint(chartNumber(points[0].value, isVolumeSeries(charts[chart.coerceIn(charts.indices)].first, chartUnit)), chartUnit, points[0].date, "session", if (range != 0L) ({ range = 0L }) else null)
                     } else if (points.size < 2) Text("Not enough sessions in this period to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else SplitLineChart(
                         points, chartUnit, trend = true, title = "$name · ${charts[chart.coerceIn(charts.indices)].first}",
-                        goal = goalLine(charts[chart.coerceIn(charts.indices)].first), onTap = openDay, names = workoutNameOn, selector = RangeSelector(range, { range = it }),
+                        goal = goalLine(charts[chart.coerceIn(charts.indices)].first), onTap = openDay, names = workoutNameOn, selector = RangeSelector(range, { range = it }), eraStart = eraStart,
                         morph = if (charts[chart.coerceIn(charts.indices)].first == "Est. 1RM") "chart:1rm" else null,
                     )
                   }
@@ -1390,7 +1406,10 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     Modifier.padding(horizontal = Space.l, vertical = Space.s), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (tab == HISTORY && sessions.isEmpty()) item {
+            if (tab == HISTORY && sessions.isEmpty() && shownScope.isNotEmpty()) item {
+                Text("No workouts of $name in this part of the program yet.", Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (tab == HISTORY && sessions.isEmpty() && shownScope.isEmpty()) item {
                 // Offered as the Library offers it: into the workout in progress, or into a new one.
                 val running = model.draft
                 EmptyState(

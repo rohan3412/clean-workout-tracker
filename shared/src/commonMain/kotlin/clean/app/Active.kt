@@ -1122,6 +1122,11 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
     val auto by model.auto.collectAsState()
     val sessions = remember(workouts, block.exercise) { model.sessionsIn(workouts, block.exercise) }
     val previous = carriedSets(sessions.lastOrNull(), block.paired, Side.LEFT)
+    // Program PRs, stage B (2026-12-10): in a workout from a template of the program, Previous reads the last time in this card's slot during the era (null: not applicable).
+    val programNow by model.programPrs.collectAsState()
+    val slotOn by model.programSlotOn.collectAsState()
+    val slotDraft = owner.draft
+    val slotPrevious = remember(slotDraft, programNow, slotOn, correcting, block.id) { if (correcting) null else model.slotPrevious(slotDraft, block.id, programNow) }
     val bodyweights by model.bodyweights.collectAsState()
     val rule by model.oneRm.collectAsState()
     val schemes by model.progressions.collectAsState()
@@ -1530,7 +1535,11 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 val c = contexts[name] ?: contexts.getValue(block.exercise)
                 // Left and right: round k reads against last time's own side of round k (a session of ordinary sets gives both halves its set k);
                 // an ordinary card reads a left and right session as one set per round, the heavier side's (carriedSets).
-                val lastSession = c.sessions.lastOrNull()
+                // Stage B: with a slot's last time to read (a workout of the program, its card still in order) Previous is that session; where the slot has none yet it is the
+                // overall last time, marked quietly ([SetView.fellBack]).
+                val slotSession = slotPrevious?.date?.let { d -> c.sessions.lastOrNull { it.date == d } }
+                val lastSession = slotSession ?: c.sessions.lastOrNull()
+                val fellBack = slotPrevious != null && slotSession == null && lastSession != null
                 val series = carriedSets(lastSession, paired, if (partner == null) Side.LEFT else Side.RIGHT)
                 val before = series.getOrNull(if (partner == null) (seen[name] ?: 0) else (seen[name] ?: 1) - 1)
                 if (partner == null) seen[name] = (seen[name] ?: 0) + 1
@@ -1565,7 +1574,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                     index, item, name, c, (roundKind(item.type, other?.type) ?: SetType.NORMAL).let { if (it == SetType.NORMAL) position.toString() else it.letter },
                     // Spoken as shown (Round 47, the user's pick): working set 1 after two warm-ups is "Set 1", not "Set 3".
                     (roundKind(item.type, other?.type) ?: SetType.NORMAL).let { spokenSetName(it, position, ofKind[it] ?: 1) },
-                    before, aim, lastWeight, lastReps, hintWeight, hintReps, if (target == null) 0 else if (target.reps) 2 else 1, meta, shown,
+                    before, aim, lastWeight, lastReps, hintWeight, hintReps, if (target == null) 0 else if (target.reps) 2 else 1, meta, shown, fellBack,
                 ).also { views[index] = it }
             }
             block.items.forEachIndexed { index, item ->
@@ -1715,6 +1724,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                 if (aim != null) withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lightAlpha(0.7f, 0.9f)))) { append("  → $hintWeight × $hintReps") }
                             },
                             aimed = aim != null,
+                            fellBack = v.fellBack && before != null,
                             hintWeight = hintWeight,
                             hintReps = hintReps,
                             record = live[index].orEmpty(),
@@ -2048,6 +2058,8 @@ private fun SetRow(
     unit: String,
     loadType: LoadType,
     previous: AnnotatedString,
+    /** Program PRs, stage B: [previous] is the overall last time, the card's slot having none yet (a quiet grey dot, and the words for a screen reader). */
+    fellBack: Boolean = false,
     /** Whether [previous] ends with a target, which may need a second line. */
     aimed: Boolean,
     hintWeight: String,
@@ -2168,10 +2180,11 @@ private fun SetRow(
                 val unitAt = previous.text.indexOf(" $unit ×")
                 val shownPrevious = if (squeeze == 1 && unitAt >= 0) previous.subSequence(0, unitAt) + previous.subSequence(unitAt + 1 + unit.length, previous.length) else previous
                 Text(
-                    shownPrevious, Modifier.clickable(enabled = onPrevious != null, onClickLabel = "Copy last time") { onPrevious?.invoke() }.then(if (squeeze == 1) Modifier.semantics { contentDescription = previous.text } else Modifier),
+                    shownPrevious, Modifier.clickable(enabled = onPrevious != null, onClickLabel = "Copy last time") { onPrevious?.invoke() }.then(if (squeeze == 1 || fellBack) Modifier.semantics { contentDescription = previous.text + if (fellBack) ", last time in any workout, none yet in this slot" else "" } else Modifier),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (aimed || squeeze == 2) 2 else 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
                     onTextLayout = { if (squeeze < 2 && it.isLineEllipsized(it.lineCount - 1)) squeeze = if (squeeze == 0 && unitAt >= 0) 1 else 2 },
                 )
+                if (fellBack) Box(Modifier.padding(start = Space.xs).size(4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)))
                 if (onTimer != null) Box(Modifier.minTouch().clickable(onClick = onTimer), contentAlignment = Alignment.Center) {
                     Icon(CleanIcons.TimerLine, "Time this set", tint = if (timerRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -2534,6 +2547,8 @@ private class SetView(
     val focus: Int, val padMeta: PadMeta?,
     /** Whether it is the first set done as a variation other than the one before it. */
     val newVariation: Boolean,
+    /** Program PRs, stage B: Previous is the overall last time because the card's slot has no history in the era yet. */
+    val fellBack: Boolean = false,
 )
 
 /** One side of a left and right pair: a set with its own boxes and tick. */

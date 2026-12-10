@@ -173,6 +173,18 @@ internal fun StatTiles(model: AppModel, period: StatsPeriod, f: TileFigures) {
             if (trained.isNotEmpty()) DotStrip(trained, trained.lastIndex)
         }) { model.open(Screen.Trophies) }
     }
+    // Program PRs (stage B): the program followed now, or the last one, once any era has a workout; with the switch off there is no tile.
+    val eraList by model.programEraList.collectAsState()
+    val programNow by model.programPrs.collectAsState()
+    eraList.lastOrNull()?.let { newest ->
+        tiles += { m ->
+            val figure = if (newest.current) shortNumber(programNow.prCount) else eraList.size.toString()
+            val words = if (newest.current) "program PRs" else if (eraList.size == 1) "past era" else "past eras"
+            StatTile("Program PRs", figure, words, "progress:stat:program", m, onPress = { model.warm(Screen.ProgramEras) }, picture = {
+                Text(eraLine(newest.label, newest.start, newest.end, newest.current), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }) { model.open(Screen.ProgramEras) }
+        }
+    }
     tiles += { m ->
         val all = period == StatsPeriod.ALL
         StatTile(

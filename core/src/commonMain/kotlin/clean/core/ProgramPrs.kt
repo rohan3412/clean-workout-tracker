@@ -126,7 +126,11 @@ fun slotKey(template: String, slot: Int): String = "$template\u0000$slot"
  * `workout.blocks.flatMap { it.sets }` as [prsOf] gives them; absent for a workout that is not in the era, not of a template of it, or deviated),
  * the [links] of every workout of the era's templates, and the [bests] of each slot at the end of the era, which judge a set being logged now.
  */
-class ProgramPrs(val kinds: Map<String, List<Set<PrKind>>>, val links: Map<String, WorkoutProgram>, val bests: Map<String, SidedBests>) {
+class ProgramPrs(
+    val kinds: Map<String, List<Set<PrKind>>>, val links: Map<String, WorkoutProgram>, val bests: Map<String, SidedBests>,
+    /** The era these were worked out for (null for none), its program PRs as History counts them ([recordCount]) and, per slot ([slotKey]), the date of the last workout of the era that followed the template and did it. */
+    val era: ProgramEra? = null, val prCount: Double = 0.0, val lastInSlot: Map<String, String> = emptyMap(),
+) {
     companion object { val NONE = ProgramPrs(emptyMap(), emptyMap(), emptyMap()) }
 }
 
@@ -152,6 +156,8 @@ fun programPrsOf(
     val best = HashMap<String, SidedBests>()
     val kinds = HashMap<String, List<Set<PrKind>>>()
     val links = HashMap<String, WorkoutProgram>()
+    val lastIn = HashMap<String, String>()
+    var count = 0.0
     for (w in workouts) {
         if (w.day < start || (era.end != null && w.day >= era.end)) continue
         val template = byName[w.name] ?: continue
@@ -167,14 +173,16 @@ fun programPrsOf(
             val type = loadTypeOf(exercise)
             val key = slotKey(template.name, slot)
             val had = key in best
+            lastIn[key] = w.date
             val judged = best.getOrPut(key) { SidedBests() }.judge(flat.map { it.second.first }, flat.map { it.second.second }, type, bodyweightOf(type), rule)
             if (had) for ((n, entry) in flat.withIndex()) result[entry.first] = judged[n].filterTo(LinkedHashSet()) { !it.matched && !it.first }
         }
         kinds[w.date] = result
+        count += recordCount(w, result)
     }
     // Settled once, here, so a set judged later (read only) never has a side to bring up to date.
     best.values.forEach { it.right }
-    return ProgramPrs(kinds, links, best)
+    return ProgramPrs(kinds, links, best, era, count, lastIn)
 }
 
 /**
@@ -215,4 +223,62 @@ fun programOnlyCount(workout: Workout, overall: List<Set<PrKind>>, program: List
         at++
     }
     return total
+}
+
+// --- Stage B (2026-12-10): Previous from the same slot, the Program page, the chart scopes ---
+
+/** The date of the last workout of the running era that followed [template] and did its [slot], or null when the slot has no history in the era yet (then Previous falls back to the overall last time). */
+fun previousInSlot(prs: ProgramPrs, template: String, slot: Int): String? = prs.lastInSlot[slotKey(template, slot)]
+
+/** Where [exercise] stands in the templates of [era]: the (template name, slot) of every place it has, in the order of [templates]. */
+fun exerciseSlots(templates: List<SlotTemplate>, era: ProgramEra, exercise: String): List<Pair<String, Int>> =
+    templates.filter { it.name in era.templates }.flatMap { t -> t.exercises.withIndex().filter { it.value == exercise }.map { t.name to it.index } }
+
+/** The chart and History scope "This program" (see [scopedWorkouts]); "" is All, anything else is a [slotKey]. */
+const val SCOPE_PROGRAM = "program"
+
+/**
+ * The workouts an exercise's Charts and History tabs draw for [scope]: all of them, those of the running era done from a template of its program
+ * ("This program"), or those of the era that followed one template and did the slot ("This slot"). Only selects; nothing is stored or changed.
+ */
+fun scopedWorkouts(workouts: List<Workout>, scope: String, prs: ProgramPrs): List<Workout> = when {
+    scope.isEmpty() -> workouts
+    scope == SCOPE_PROGRAM -> workouts.filter { it.date in prs.links }
+    else -> {
+        val at = scope.split('\u0000')
+        val template = at[0]
+        val slot = at.getOrNull(1)?.toIntOrNull()
+        workouts.filter { w -> prs.links[w.date]?.let { it.follows && it.template == template && slot in it.slots } == true }
+    }
+}
+
+/** One slot of one era for the Program page: its place, the exercise there and the best set done there by workouts that followed the template ([date] is that workout's). */
+data class SlotBest(val template: String, val slot: Int, val exercise: String, val best: SetItem, val date: String)
+
+/** What one era came to: its workouts of its templates, how many followed them, its program PRs as History counts them, and the best set of each slot. */
+data class EraSummary(val era: ProgramEra, val workouts: Int, val following: Int, val prCount: Double, val slots: List<SlotBest>) {
+    val offProgram: Int get() = workouts - following
+}
+
+/** [EraSummary] of each of [eras] (oldest first, as [programEras] gives them; ones that never started are left out), the way [programPrsOf] reads each. */
+fun eraSummaries(
+    workouts: List<Workout>, eras: List<ProgramEra>, templates: List<SlotTemplate>, rule: OneRm,
+    loadTypeOf: (String) -> LoadType = { LoadType.NORMAL }, bodyweightAt: (String) -> Double? = { null },
+): List<EraSummary> = eras.filter { it.start != null }.map { era ->
+    val prs = programPrsOf(workouts, era, templates, rule, loadTypeOf, bodyweightAt)
+    val byDate = HashMap<String, Workout>()
+    for (w in workouts) if (w.date in prs.links) byDate[w.date] = w
+    val sets = LinkedHashMap<Pair<String, Int>, MutableList<Pair<SetItem, String>>>()
+    for (w in workouts) {
+        val link = prs.links[w.date]?.takeIf { it.follows } ?: continue
+        for ((b, slot) in link.slots.withIndex()) if (slot != null) for (s in w.blocks[b].sets) if (s.type != SetType.WARMUP) sets.getOrPut(link.template to slot) { ArrayList() } += s to w.date
+    }
+    val slots = templates.filter { it.name in era.templates }.flatMap { t ->
+        t.exercises.indices.mapNotNull { slot ->
+            val done = sets[t.name to slot] ?: return@mapNotNull null
+            val best = bestSetOf(done.map { it.first }) ?: return@mapNotNull null
+            SlotBest(t.name, slot, t.exercises[slot], best, done.first { it.first === best }.second)
+        }
+    }
+    EraSummary(era, prs.links.size, prs.links.values.count { it.follows }, prs.prCount, slots)
 }
