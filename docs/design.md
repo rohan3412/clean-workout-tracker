@@ -1767,3 +1767,16 @@ Small fixes of the same round: a History search narrowed by a tag or gym chip sa
 ## The iPhone behaves like the iPhone (2026-12-10, audit round 10; not run on a device; where this and older sections disagree, this wins)
 
 Principle 8 reads "behave like the platform's". Shared code asks `LocalPlatform.current.apple` (false on Android) and keeps the same look. Done so far: a tap on empty ground closes the keyboard (`dismissKeyboardOnTap`, `Ui.kt`), a set tick is an impact buzz (`Haptic.Set`), Settings says "Import and export" and "Home Screen quick actions" where there is no Health Connect or launcher. The launch screen and first frame are Graphite's page colours in the phone's style. See `docs/build-log.md`, audit round 10.
+
+## iPhone conventions (2026-12-10, audit round 11; compiled, not run on an iPhone; where this and older sections disagree, this wins)
+
+Each of these is behind `LocalPlatform.current.apple`; Android is unchanged. The look (colours, shapes, type) is the theme's.
+
+- **Back swipe (P-2, `App.kt`).** The page follows the finger: `translationX = amount * width`, no scale, no corner. The tabs show under it (a 30 % parallax that settles, a scrim that lifts). Let go past the commit, the page finishes its slide off to the right (`Motion.backSlide`) before `model.back()`; no card shrink. Cancel keeps `Motion.follow`. With animations off it is just Back. Only the tabs are drawn under the page; under a page over another page there is the ground.
+- **Back bar (P-3, `Common.kt`).** `CenterAlignedTopAppBar` and `CleanIcons.ChevronBack` (`backIcon()`), same 40 dp button and "Back" description; the photo viewer's Back too.
+- **Press (P-4, `Ui.kt`, `Root.kt`).** `HighlightIndication`: `onSurface` at 10 % over the node's bounds at once, fading over `Motion.HIGHLIGHT_FADE` (150 ms), no spread. Provided at the root, and kept through `RunningLook`'s nested theme. `pressDip` unchanged.
+- **Tabs and Back (P-6).** The "Back goes to Home" handler is off; the Workout sheet's stays.
+- **Alert (P-7, `CleanDialog`).** Title and words centred; the buttons one row of two equal 44 dp cells under a hairline, Cancel leading (a slot with nothing in it gives its cell to the other). `Confirm(danger = true)` sets the action red on the iPhone: delete workout, template, profile; discard; stop program; remove exercise.
+- **Status-bar tap (P-11).** A 1 pt `UIScrollView` (`scrollsToTop`) in `MainViewController`; its delegate says no and calls `IosHost.scrollToTop()` → `AppModel.requestScrollToTop()`; the root scrolls `tabLists[tab]` to item 0 (animated, or at once with animations off). Pages over the tabs and the Workout sheet keep their own list states and are not reached.
+- **Switch (P-12).** `CleanSwitch`: 51 by 31 track, 27 dp thumb, no outline, accent on / `surfaceVariant` off, spring slide (`Motion.toggle`). The thumb is white, or `onPrimary` on the accent track so Graphite's white accent still shows it.
+- **Text field (P-13).** `CleanTextField`: a small grey label over a filled `SmallShape` box on `surfaceVariant`, no outline or notch; error turns label, cursor and the words under it red. The text field itself is the outer node, so size, focus and test-tag modifiers act on it.

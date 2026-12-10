@@ -147,7 +147,7 @@ fun ProgramScreen(model: AppModel) {
     }
     if (stopping) Confirm(
         "Stop following a program?", "The program streak and its badges go with it. The weekly target and its streak stay.", "Stop",
-        { model.stopProgram(); model.back() }, { stopping = false },
+        { model.stopProgram(); model.back() }, danger = true, onDismiss = { stopping = false },
     )
 }
 

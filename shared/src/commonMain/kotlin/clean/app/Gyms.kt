@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -112,7 +111,7 @@ fun GymSheet(model: AppModel, current: String, live: Boolean, onDismiss: () -> U
         onDismiss()
     }
     Sheet(onDismiss, "Gym") {
-        OutlinedTextField(
+        CleanTextField(
             typed, { typed = it.take(TAG_MAX) }, Modifier.fillMaxWidth().padding(horizontal = Space.xl), singleLine = true,
             placeholder = { Text("New gym") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { pick(typed) }),
@@ -185,7 +184,7 @@ private fun LeaveOutRow(model: AppModel, gym: String, on: Boolean) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(on, null)
+        CleanSwitch(on, null)
     }
 }
 
@@ -220,7 +219,7 @@ fun GymSettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 "Name your main gym: the one a new workout starts at, unless you choose to be asked each time.",
                 Modifier.padding(horizontal = Space.xl), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedTextField(
+            CleanTextField(
                 naming, { naming = it.take(TAG_MAX) }, Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.s), singleLine = true,
                 placeholder = { Text("Main gym") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -250,7 +249,7 @@ fun GymSettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 for (gym in used) CleanChip(selected = cleanTag(target) == gym, onClick = { target = gym }, label = { Text(gym) })
             }
-            OutlinedTextField(
+            CleanTextField(
                 target, { target = it.take(TAG_MAX) }, Modifier.fillMaxWidth().padding(horizontal = Space.xl), singleLine = true,
                 placeholder = { Text("Another gym") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )

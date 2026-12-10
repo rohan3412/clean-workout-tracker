@@ -416,6 +416,14 @@ object Motion {
     fun <T> press(): SpringSpec<T> = spring(stiffness = Spring.StiffnessMedium)
     /** The dip under a press that starts as the finger lands. */
     fun <T> pressNow(): SpringSpec<T> = spring(stiffness = Spring.StiffnessHigh)
+    /** iPhone press highlight (audit round 11, P-4): shows at once, fades out over this long once the finger is up. */
+    const val HIGHLIGHT_FADE = 150
+    fun <T> highlightFade(): TweenSpec<T> = tween(scaled(HIGHLIGHT_FADE), easing = LinearEasing)
+    /** iPhone edge-swipe Back (P-2): the page finishing its slide off to the right once the finger is let go. */
+    const val BACK_SLIDE = 250
+    fun <T> backSlide(): TweenSpec<T> = tween(scaled(BACK_SLIDE), easing = FastOutSlowInEasing)
+    /** iPhone switch (P-12): the thumb sliding, a spring with a hint of give. */
+    fun <T> toggle(): SpringSpec<T> = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)
 }
 
 /** Inside a Compose dialog's content: its window blinks in and out in place rather than the platform's scale and fade. */

@@ -1389,6 +1389,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     val holds = HoldHost()
     /** Each tab's list keeps where it was scrolled to across tab switches and page round trips (C3). */
     val tabLists: Map<Tab, androidx.compose.foundation.lazy.LazyListState> = Tab.entries.associateWith { androidx.compose.foundation.lazy.LazyListState() }
+    /** Raised by the iPhone's status-bar tap (audit round 11, P-11): the tab on show scrolls its list to the top, as a tap on its own icon does. */
+    var scrollTopRequests by mutableStateOf(0)
+    fun requestScrollToTop() { scrollTopRequests++ }
     /** Activity's one calendar scroll and Time / Volume choice, shared by Home and Progress (and the copy drawn between them while the pager moves), so they always agree. */
     val activityScroll = androidx.compose.foundation.ScrollState(Int.MAX_VALUE)
     var activityByVolume by mutableStateOf(false)

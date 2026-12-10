@@ -77,7 +77,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -179,8 +178,8 @@ fun NewMeasurementDialog(model: AppModel, onDismiss: () -> Unit) {
         title = { Text("New measurement") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Forearm") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(unit, { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                CleanTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Forearm") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                CleanTextField(unit, { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { model.addMeasurementKind(name.trim(), unit.trim()); onDismiss() }) { Text("Add") } },
@@ -1327,7 +1326,7 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
     }
     if (adding) Sheet({ adding = false }, "New entry", origin[0]) {
         Column(Modifier.dismissKeyboardOnTap().padding(start = Space.xl, end = Space.xl, bottom = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-            OutlinedTextField(
+            CleanTextField(
                 text, { text = it },
                 label = { Text("Value${if (unit.isEmpty()) "" else " ($unit)"}") },
                 singleLine = true,
@@ -1362,7 +1361,7 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
             title = { Text("Edit entry") },
             text = {
                 Column(Modifier.dismissKeyboardOnTap(), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-                    OutlinedTextField(
+                    CleanTextField(
                         typed, { typed = it }, label = { Text(if (unit.isEmpty()) label else "$label ($unit)") }, singleLine = true, isError = value == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth(),
                     )

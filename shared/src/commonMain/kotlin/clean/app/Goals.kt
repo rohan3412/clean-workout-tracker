@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -161,8 +160,8 @@ fun ExerciseGoalDialog(model: AppModel, name: String, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Text("A set to work towards. Progress is your best estimated 1RM against its estimate.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    OutlinedTextField(weight, { weight = it }, label = { Text("Weight ($unit)") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(reps, { reps = it }, label = { Text("Reps") }, singleLine = true, modifier = Modifier.weight(1f))
+                    CleanTextField(weight, { weight = it }, label = { Text("Weight ($unit)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    CleanTextField(reps, { reps = it }, label = { Text("Reps") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
             }
         },

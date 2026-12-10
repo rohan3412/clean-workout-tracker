@@ -1,5 +1,6 @@
 package clean.app
 
+import clean.app.platform.LocalPlatform
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.testTag as testTagSemantics
 import androidx.compose.ui.unit.sp
@@ -200,6 +201,10 @@ fun nowMillis(): Long {
     return now
 }
 
+/** iPhone Back: how far under the sliding page the one beneath sits to begin with (a share of the width), and how dark it is dimmed. */
+private const val IOS_PARALLAX = 0.3f
+private const val IOS_DIM = 0.2f
+
 @OptIn(ExperimentalSharedTransitionApi::class, androidx.compose.animation.core.ExperimentalTransitionApi::class)
 @Composable
 fun App(model: AppModel) {
@@ -213,6 +218,9 @@ fun App(model: AppModel) {
     val backPage = remember { arrayOfNulls<Screen>(1) }
     val backScope = rememberCoroutineScope()
     val backMotion = LocalMotion.current
+    // The iPhone's edge swipe slides the page with the finger instead (audit round 11, P-2); the platform's Back is not Android's, so the tabs are no Back-to-Home either (P-6).
+    val apple = LocalPlatform.current.apple
+    val iosBack = apple && backMotion
     val clip = remember { MorphClip() }
     val containerGrown = { clip.grown }
     // Whether the gesture has been let go and Back is under way; how grown the container was then; how many pages were open before it.
@@ -226,6 +234,8 @@ fun App(model: AppModel) {
         backCommitted.value = false
         try {
             events.collect { if (backMotion) backAmount.snapTo(it.progress) }
+            // On the iPhone the page finishes its slide off to the right before the page goes (never when animations are off).
+            if (iosBack) backAmount.animateTo(1f, Motion.backSlide())
             backGrown[0] = clip.grown.coerceAtLeast(Motion.CLOCK_SHARE_MIN)
             backFrom[0] = model.stack.size
             backCommitted.value = true
@@ -245,7 +255,7 @@ fun App(model: AppModel) {
         if (backCommitted.value && model.stack.size >= backFrom[0]) { backReset[0]?.cancel(); backAmount.snapTo(0f); backPage[0] = null; backCommitted.value = false }
     }
     // On a tab other than Home, Back goes to Home first; on Home it leaves the app.
-    BackHandler(enabled = backGoesHome(model.stack.isEmpty(), model.tab)) { model.tab = Tab.Home }
+    BackHandler(enabled = !apple && backGoesHome(model.stack.isEmpty(), model.tab)) { model.tab = Tab.Home }
     // The Workout sheet closes first.
     BackHandler(enabled = model.workoutSheet) { model.workoutSheet = false }
     // Read through a derived state (G-3): the root is composed again when a workout starts or ends, not at every typed digit and every tick.
@@ -279,8 +289,15 @@ fun App(model: AppModel) {
     LaunchedEffect(model.stack.size, model.tab) { model.holds.hold = null }
     LaunchedEffect(Unit) { model.checkWeekPill() }
     val motion = LocalMotion.current
+    // The iPhone's status-bar tap (P-11): the tab on show goes to its top. A page over the tabs, or the Workout sheet, keeps its list to itself (not reachable from here).
+    LaunchedEffect(model.scrollTopRequests) {
+        if (model.scrollTopRequests == 0 || model.stack.isNotEmpty() || model.workoutSheet) return@LaunchedEffect
+        val list = model.tabLists.getValue(model.tab)
+        if (motion) list.animateScrollToItem(0) else list.scrollToItem(0)
+    }
     // Light (round 26) has no card-to-page growth: every page opens by the blink.
-    val cardMoves = motion && LocalPerformance.current.sharedCards
+    // A page that slid off with the finger (iPhone Back) has no card to shrink into.
+    val cardMoves = motion && LocalPerformance.current.sharedCards && !(iosBack && backCommitted.value)
     val cards = remember { CardBounds() }
     val morphTexts = remember { androidx.compose.runtime.mutableStateMapOf<String, MorphTextSpec>() }
     val chartLines = remember { androidx.compose.runtime.mutableStateMapOf<String, ChartLine>() }
@@ -372,7 +389,16 @@ fun App(model: AppModel) {
         // Every page change but a card opening its page, forward or Back, is the blink: the page left fades out, then the new one fades in, in place (Motion).
         val tabsFront = remember(model) { { model.stack.isEmpty() && !model.workoutSheet } }
         CompositionLocalProvider(LocalPageScope provides tabsScope, LocalPageCard provides null, LocalInFront provides tabsFront) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabsAlpha }.then(if (onTabs) Modifier else Modifier.clearAndSetSemantics { }).testTag("page:tabs")) {
+            val scrim = MaterialTheme.colorScheme.scrim
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                // iPhone Back: the tabs show under the sliding page, a little to the left and dimmed, and come to rest as it leaves.
+                val a = backAmount.value
+                if (iosBack && a > 0f && backPage[0] != null) { alpha = 1f; translationX = -IOS_PARALLAX * size.width * (1f - a) } else alpha = tabsAlpha
+            }.then(if (iosBack) Modifier.drawWithContent {
+                drawContent()
+                val a = backAmount.value
+                if (a > 0f && backPage[0] != null) drawRect(scrim.copy(alpha = IOS_DIM * (1f - a)))
+            } else Modifier).then(if (onTabs) Modifier else Modifier.clearAndSetSemantics { }).testTag("page:tabs")) {
                 pages.SaveableStateProvider("tabs") { RunningLook(running) { Box(Modifier.fillMaxSize()) { Tabs(model) } } }
             }
         }
@@ -414,7 +440,9 @@ fun App(model: AppModel) {
         Box(Modifier.fillMaxSize()
             .graphicsLayer {
                 val amount = backAmount.value
-                if (amount > 0f && screen != null && screen == backPage[0]) {
+                if (iosBack && amount > 0f && screen != null && screen == backPage[0]) {
+                    translationX = amount * size.width
+                } else if (amount > 0f && screen != null && screen == backPage[0]) {
                     // Once let go, a page that shrinks into its card melts the shrink away with the container's growth (1 when the gesture is let go, 0 at the card).
                     val melt = if (backCommitted.value && pageCard != null && (if (grownFrom != null) pageMorphingNow() else morphingNow())) (containerGrown() / backGrown[0]).coerceIn(0f, 1f) else 1f
                     val k = 1f - 0.08f * amount * melt

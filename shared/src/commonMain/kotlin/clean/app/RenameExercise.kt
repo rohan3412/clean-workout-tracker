@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,7 +52,7 @@ fun RenameDialog(model: AppModel, name: String, onDismiss: () -> Unit) {
         title = { Text("Rename or merge") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedTextField(text, { text = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                CleanTextField(text, { text = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 for (s in suggestions) Text(s.name, Modifier.fillMaxWidth().clickable { text = s.name }.padding(vertical = Space.s), color = MaterialTheme.colorScheme.primary)
                 if (ready) Text(
                     if (merging) "This merges ${plural(sessions, "session")} of “$name” into “$target”. Their records are combined."

@@ -43,7 +43,6 @@ import clean.core.MINOR_SHARE
 import clean.core.Muscle
 import clean.core.SetRange
 import clean.app.ui.theme.LocalCleanColors
-import androidx.compose.material3.OutlinedTextField
 import clean.core.MuscleExercise
 import clean.core.headBreakdown
 import clean.core.headSetsBySide
@@ -192,8 +191,8 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     Text("Counted as on the Body page: a supporting muscle gets half a set for each set, a minor one a quarter.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                        OutlinedTextField(low, { low = it }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(high, { high = it }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+                        CleanTextField(low, { low = it }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
+                        CleanTextField(high, { high = it }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
                     TextButton(onClick = { model.setSetRange(muscle, null); targeting = false }) { Text("Use the default, ${model.defaultSetRange.value.min} to ${model.defaultSetRange.value.max}") }
                     TextButton(onClick = { model.setSetRange(muscle, "off"); targeting = false }) { Text("No target") }

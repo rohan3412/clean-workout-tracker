@@ -74,6 +74,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ButtonDefaults
+import clean.app.platform.LocalPlatform
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -167,6 +170,10 @@ fun typeColor(type: SetType): Color = when (type) {
     SetType.DROP -> LocalCleanColors.current.drop
 }
 
+/** The Back icon: Android's arrow, the iPhone's chevron. */
+@Composable
+fun backIcon() = if (LocalPlatform.current.apple) CleanIcons.ChevronBack else CleanIcons.Back
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
@@ -187,12 +194,12 @@ fun BackBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit =
         }
     }) {
     // A clear container (also once scrolled): the page's backdrop shows through the bar and the status bar above it.
-    TopAppBar(
-        title = { MorphText(title, "title", Modifier.semantics { heading() }, onPage = true, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        navigationIcon = { IconButton(onClick = onBack) { Icon(CleanIcons.Back, "Back") } },
-        actions = { actions() },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
-    )
+    val titleText: @Composable () -> Unit = { MorphText(title, "title", Modifier.semantics { heading() }, onPage = true, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    val back: @Composable () -> Unit = { IconButton(onClick = onBack) { Icon(backIcon(), "Back") } }
+    val colours = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent)
+    // On the iPhone (audit round 11, P-3) the title is centred and Back is a chevron.
+    if (LocalPlatform.current.apple) CenterAlignedTopAppBar(title = titleText, navigationIcon = back, actions = { actions() }, colors = colours)
+    else TopAppBar(title = titleText, navigationIcon = back, actions = { actions() }, colors = colours)
     }
 }
 
@@ -386,7 +393,7 @@ fun RestChoice(
             onDismissRequest = { typing = false },
             title = { Text(label) },
             text = {
-                androidx.compose.material3.OutlinedTextField(
+                CleanTextField(
                     text, { text = it }, label = { Text("Seconds or m:ss") }, singleLine = true, isError = text.isNotEmpty() && parsed == null,
                     supportingText = { Text("From 1 second to 30 minutes, like 45 or 1:30.") },
                 )
@@ -397,13 +404,17 @@ fun RestChoice(
     }
 }
 
+/** A yes-or-no window. [danger] (a delete or a discard) sets the action in the danger red on the iPhone (audit round 11, P-7); Android's buttons are as they were. */
 @Composable
-fun Confirm(title: String, text: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun Confirm(title: String, text: String, action: String, onConfirm: () -> Unit, danger: Boolean = false, onDismiss: () -> Unit) {
+    val red = danger && LocalPlatform.current.apple
     CleanDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
-        confirmButton = { TextButton(onClick = { onConfirm(); onDismiss() }) { Text(action) } },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(); onDismiss() }, colors = if (red) ButtonDefaults.textButtonColors(contentColor = LocalCleanColors.current.danger) else ButtonDefaults.textButtonColors()) { Text(action) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

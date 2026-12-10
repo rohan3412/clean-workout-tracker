@@ -29,7 +29,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -167,7 +166,7 @@ fun WelcomeScreen(model: AppModel) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
                 when (page) {
                     0 -> Question("What should we call you?", "The name of your profile. You can change it any time in Settings.") {
-                        OutlinedTextField(
+                        CleanTextField(
                             name, { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
                             keyboardActions = KeyboardActions(onNext = { next() }),

@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
-import androidx.compose.material3.OutlinedTextField
 import clean.core.Muscle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -325,7 +324,7 @@ fun NoteLine(value: String, onValueChange: (String) -> Unit, modifier: Modifier 
         val focus = remember { FocusRequester() }
         var had by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { focus.requestFocus() }
-        OutlinedTextField(
+        CleanTextField(
             value, onValueChange, modifier.fillMaxWidth().focusRequester(focus).onFocusChanged {
                 if (it.isFocused) had = true else if (had) { editing = false; onDone() }
             },
@@ -889,6 +888,6 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
         Confirm("Delete workout?", "This removes it from history and from the export. You can undo it for a few seconds.", "Delete", {
             model.back()
             model.deleteWorkout(date)
-        }) { confirmDelete = false }
+        }, danger = true) { confirmDelete = false }
     }
 }

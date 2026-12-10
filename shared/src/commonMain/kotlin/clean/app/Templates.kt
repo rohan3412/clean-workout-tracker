@@ -43,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -232,7 +231,7 @@ private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, 
             title = { Text("Folder") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Folder name") }, placeholder = { Text("Push") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(name, { name = it }, label = { Text("Folder name") }, placeholder = { Text("Push") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     // "Current split" is always on offer: with its switch on in Settings, Up next goes round the templates in it.
                     for (f in (listOf(CURRENT_SPLIT) + folders).distinctBy { it.lowercase() }) Text(f, Modifier.fillMaxWidth().clickable { name = f }.padding(vertical = Space.s), color = MaterialTheme.colorScheme.primary)
                     Text("With “Current split” switched on in Settings, Up next goes round the templates in $CURRENT_SPLIT.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -276,7 +275,7 @@ private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, 
         SheetGap()
         SheetRow("Delete", CleanIcons.Delete, danger = true) { menu = false; deleting = true }
     }
-    if (deleting) Confirm("Delete ${template.name}?", "Only the template goes; workouts already logged from it stay.", "Delete", { model.deleteTemplate(template.id) }) { deleting = false }
+    if (deleting) Confirm("Delete ${template.name}?", "Only the template goes; workouts already logged from it stay.", "Delete", { model.deleteTemplate(template.id) }, danger = true) { deleting = false }
 }
 
 @Composable
@@ -319,7 +318,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
         val keys = blocks.mapIndexed { i, b -> "${b.exercise}#${blocks.take(i).count { it.exercise == b.exercise }}" }
         val motion = LocalMotion.current
         LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list, contentPadding = room) {
-            item { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(Space.l)) }
+            item { CleanTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(Space.l)) }
             itemsIndexed(blocks, key = { i, _ -> keys[i] }) { index, block ->
                 val at by rememberUpdatedState(index)
                 fun change(sets: List<SetType>?) {
@@ -360,7 +359,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
             title = "Add exercise",
         )
     }
-    if (discarding) Confirm("Discard changes?", "What you changed in this template is not saved.", "Discard", model::back) { discarding = false }
+    if (discarding) Confirm("Discard changes?", "What you changed in this template is not saved.", "Discard", model::back, danger = true) { discarding = false }
 }
 
 /**
@@ -444,7 +443,7 @@ fun TemplateOfferDialog(model: AppModel) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 if (naming) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Template name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(name, { name = it }, label = { Text("Template name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     MainButton("Create", { model.save(Template(0, name.trim(), offer.blocks, offer.template.folder)); model.message = "New template saved"; close() }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
                     QuietButton("Back", { naming = false }, Modifier.fillMaxWidth())
                 } else {

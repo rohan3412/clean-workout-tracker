@@ -97,7 +97,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import clean.app.ui.theme.LocalLook
 import clean.app.ui.theme.orange
@@ -657,7 +656,7 @@ fun ExercisesTab(model: AppModel) {
             title = { Text("New exercise") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Lat Pulldown (Rope)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text("Lat Pulldown (Rope)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text(
                         if (exists) "There is already an exercise with this name."
                         else if (copyFrom != null) "Starts out logged like $copyFrom, with its muscles. Its page opens next, ready to change."
@@ -1011,8 +1010,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             else if (goalWeight.isBlank() && goalReps.isBlank()) model.putSetting(name) { it.copy(goal = "") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                            OutlinedTextField(goalWeight, { goalWeight = it; store() }, label = { Text("Weight ($unit)") }, singleLine = true, modifier = Modifier.weight(1f))
-                            OutlinedTextField(goalReps, { goalReps = it; store() }, label = { Text("Reps") }, singleLine = true, modifier = Modifier.weight(1f))
+                            CleanTextField(goalWeight, { goalWeight = it; store() }, label = { Text("Weight ($unit)") }, singleLine = true, modifier = Modifier.weight(1f))
+                            CleanTextField(goalReps, { goalReps = it; store() }, label = { Text("Reps") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
                     }
                 }

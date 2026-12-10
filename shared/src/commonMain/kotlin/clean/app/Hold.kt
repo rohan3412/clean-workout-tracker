@@ -214,7 +214,7 @@ fun workoutHold(model: AppModel, workout: clean.core.Workout): () -> List<HoldAc
     if (sharing) ShareWorkoutDialog(model, workout) { sharing = false }
     // 2026-12-09 (audit E-12): the hold asks as the workout's own page does (and as a template's hold does), since a hold can start while scrolling the list.
     var deleting by remember { mutableStateOf(false) }
-    if (deleting) Confirm("Delete workout?", "This removes it from history and from the export. You can undo it for a few seconds.", "Delete", { model.deleteWorkout(workout.date) }) { deleting = false }
+    if (deleting) Confirm("Delete workout?", "This removes it from history and from the export. You can undo it for a few seconds.", "Delete", { model.deleteWorkout(workout.date) }, danger = true) { deleting = false }
     return {
         listOf(
             HoldAction("Open", CleanIcons.Forward) { model.open(Screen.WorkoutDetail(workout.date)) },

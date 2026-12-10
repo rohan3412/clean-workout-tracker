@@ -26,9 +26,15 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
 import platform.Foundation.NSBundle
+import platform.darwin.NSObject
 import platform.UIKit.UITraitCollection
 import platform.UIKit.NSLayoutConstraint
+import platform.CoreGraphics.CGPointMake
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSizeMake
 import platform.UIKit.UIColor
+import platform.UIKit.UIScrollView
+import platform.UIKit.UIScrollViewDelegateProtocol
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.UIKit.UIView
@@ -62,7 +68,31 @@ fun MainViewController(platform: Platform): UIViewController {
         NSLayoutConstraint.activateConstraints(edges + fill + cap)
     } else NSLayoutConstraint.activateConstraints(edges + fill)
     compose.didMoveToParentViewController(host)
+    host.view.addSubview(statusBarTapScrollView())
     return host
+}
+
+/** Tells the model to scroll up when the system's status-bar tap reaches the scroll view below; the view itself never moves (audit round 11, P-11). */
+@OptIn(ExperimentalForeignApi::class)
+private object StatusBarTap : NSObject(), UIScrollViewDelegateProtocol {
+    override fun scrollViewShouldScrollToTop(scrollView: UIScrollView): Boolean {
+        IosHost.scrollToTop()
+        return false
+    }
+}
+
+/**
+ * Compose's lists are not UIScrollViews, so the system's "tap the status bar to go to the top" finds nothing. This is the one scroll view it can find: 1 pt square in the corner,
+ * taller inside than itself and scrolled down a point, with `scrollsToTop` on. Its delegate says no (nothing moves) and asks the model to scroll its top list instead.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun statusBarTapScrollView(): UIScrollView = UIScrollView(frame = CGRectMake(0.0, 0.0, 1.0, 1.0)).apply {
+    scrollsToTop = true
+    setContentSize(CGSizeMake(1.0, 3.0))
+    setContentOffset(CGPointMake(0.0, 1.0))
+    showsVerticalScrollIndicator = false
+    backgroundColor = UIColor.clearColor
+    delegate = StatusBarTap
 }
 
 /**

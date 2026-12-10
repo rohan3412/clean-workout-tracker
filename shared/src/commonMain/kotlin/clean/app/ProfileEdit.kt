@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,12 +43,12 @@ fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
                 profile?.let { p ->
                     var name by remember(p.id) { mutableStateOf(p.name) }
                     var height by remember(p.id) { mutableStateOf(p.heightCm?.let(::shortNumber) ?: "") }
-                    OutlinedTextField(name, { name = it; if (it.isNotBlank()) model.update(p.copy(name = it.trim())) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(name, { name = it; if (it.isNotBlank()) model.update(p.copy(name = it.trim())) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                         Text("Weights in")
                         Choice(listOf("kg", "lb"), p.unit, { it }) { model.update(p.copy(unit = it)) }
                     }
-                    OutlinedTextField(
+                    CleanTextField(
                         height, { height = it; model.update(p.copy(heightCm = parseNumber(it))) },
                         label = { Text("Height (cm)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth(),
@@ -73,12 +72,12 @@ fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
         CleanDialog(
             onDismissRequest = { adding = false },
             title = { Text("New profile") },
-            text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
+            text = { CleanTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { model.createProfile(name.trim()); adding = false }) { Text("Create") } },
             dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
         )
     }
     deleting?.let { p ->
-        Confirm("Delete ${p.name}?", "All of this profile's workouts and measurements are removed from this phone. Export first if you want to keep them.", "Delete", { model.deleteProfile(p.id) }) { deleting = null }
+        Confirm("Delete ${p.name}?", "All of this profile's workouts and measurements are removed from this phone. Export first if you want to keep them.", "Delete", { model.deleteProfile(p.id) }, danger = true) { deleting = null }
     }
 }

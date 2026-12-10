@@ -32,8 +32,9 @@ internal object IosTour {
 
     /** Gives a fresh install a profile and a few weeks of workouts and weigh-ins, and ends the welcome; a profile that exists is left as it is. */
     fun seed() = runBlocking {
+        // The app's one database (`CleanDb.open` hands out a shared instance), so it is never closed here: the model goes on using it.
         val db = CleanDb.open(Fs.join(Fs.root, DB_FILE))
-        try {
+        run {
             val repo = Repo(db)
             val dao = db.dao()
             if (dao.profilesNow().isNotEmpty()) return@runBlocking
@@ -56,8 +57,6 @@ internal object IosTour {
             listOf(21 to 80.4, 14 to 80.1, 7 to 79.8, 2 to 79.6).forEach { (ago, kg) -> repo.addMeasurement(id, "weight.csv", at(ago, "08:00:00"), kg) }
             dao.put(Kv("welcome:$id", "done"))
             dao.put(Kv("active", id.toString()))
-        } finally {
-            db.close()
         }
     }
 }
