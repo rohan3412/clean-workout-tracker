@@ -323,11 +323,11 @@ private fun applyShortcuts(context: Context, data: WidgetData) {
     }
 }
 
-/** Redraws every widget on the home screen and brings the launcher shortcuts up to date (this is also what a change of look, of the shortcuts chosen or of the next template goes through); the data is read once for all of them. */
-fun refreshWidgets(context: Context) {
+/** [done] is called when the work has finished (the midnight receiver holds its broadcast open until then: 2026-12-09, a bare thread let the phone reclaim the process mid-refresh). Redraws every widget on the home screen and brings the launcher shortcuts up to date (this is also what a change of look, of the shortcuts chosen or of the next template goes through); the data is read once for all of them. */
+fun refreshWidgets(context: Context, done: (() -> Unit)? = null) {
     val manager = AppWidgetManager.getInstance(context)
     Thread {
-        runCatching {
+        try { runCatching {
             val data = WidgetData.load(context)
             val stamps = widgetStamps(context)
             val edit = stamps.edit()
@@ -348,7 +348,7 @@ fun refreshWidgets(context: Context) {
                 edit.putString(widget.sigKey, sig)
             }
             edit.putString(STAMP, stamp).apply()
-        }
+        } } finally { done?.invoke() }
     }.start()
 }
 
@@ -423,10 +423,12 @@ object WidgetMidnight {
 /** The midnight alarm: redraws the widgets and sets the next one. Not exported; Android stores it by this class name. */
 class WidgetMidnightReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // 2026-12-09: the broadcast stays open (goAsync) until the redraw, which runs on its own thread, has finished.
+        val pending = goAsync()
         runCatching {
-            refreshWidgets(context)
             WidgetMidnight.schedule(context)
-        }
+            refreshWidgets(context) { pending.finish() }
+        }.onFailure { pending.finish() }
     }
 }
 
@@ -435,5 +437,5 @@ class WidgetMidnightReceiver : BroadcastReceiver() {
  * process the app is not running in (an update from the launcher, the midnight alarm) would otherwise find it unset and stay as it was.
  */
 internal fun ensureFormats(context: Context) {
-    if (!Formats.ready) Formats.platform = AndroidPlatform(context.applicationContext as android.app.Application)
+    if (!Formats.ready) Formats.platform = (context.applicationContext as? clean.app.CleanApplication)?.platform ?: AndroidPlatform(context.applicationContext as android.app.Application)
 }

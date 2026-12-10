@@ -59,6 +59,8 @@ fun PickerSheet(title: String, onDismiss: () -> Unit, bottom: (@Composable () ->
     val drag = remember { Animatable(0f) }
     var height by remember { mutableStateOf(1) }
     val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
+    var closing by remember { mutableStateOf(false) }
     androidx.compose.ui.window.Dialog(onDismiss, fullScreenDialogProperties()) {
         BlinkWindow()
         Box(
@@ -78,7 +80,12 @@ fun PickerSheet(title: String, onDismiss: () -> Unit, bottom: (@Composable () ->
                         Column(
                             Modifier.fillMaxWidth().draggable(
                                 rememberDraggableState { d -> scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(0f)) } }, Orientation.Vertical,
-                                onDragStopped = { v -> if (drag.value > height / 4f || v > 1800f) onDismiss() else drag.animateTo(0f, Motion.follow()) },
+                                onDragStopped = { v ->
+                                    if (drag.value > height / 4f || v > Motion.FLICK) {
+                                        // Carries on at the finger's speed and slides off before the window goes (audit round 6, L-5).
+                                        if (!closing) { closing = true; if (motion) drag.animateTo(height.toFloat(), Motion.sheetLeave(), initialVelocity = v.coerceAtLeast(0f)); onDismiss() }
+                                    } else drag.animateTo(0f, Motion.follow())
+                                },
                             ),
                         ) {
                             androidx.compose.material3.BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally).semantics { contentDescription = "Drag down to close" })

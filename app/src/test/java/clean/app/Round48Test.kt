@@ -127,7 +127,9 @@ class Round48Test {
         // The six workouts that were there are the same objects as before the save.
         for (i in 0 until 6) assertSame(oldList[i], now[i])
         assertSame(first, model.cachedExerciseStats(squat, now, model.loadTypeOf(squat), weights, rule))
-        assertNull(model.cachedExerciseStats(bench, now, model.loadTypeOf(bench), weights, rule))
+        // The bench's old figures are not reused. (The running workout's warm-up may already have worked them out again against the new
+        // history, as it sees the new list a moment before the workout is cleared; then the cache holds the new ones.)
+        assertNotSame(benchFirst, model.cachedExerciseStats(bench, now, model.loadTypeOf(bench), weights, rule))
         val benchNow = runBlocking { model.exerciseStats(bench, now, model.loadTypeOf(bench), weights, rule) }
         assertEquals(benchFirst.sessions.size + 1, benchNow.sessions.size)
     }

@@ -171,6 +171,8 @@ object MorphProbe {
     @kotlin.concurrent.Volatile var solidGlass = false
     @kotlin.concurrent.Volatile var performance = Performance.Full
     @kotlin.concurrent.Volatile var moving = true
+    /** The scale the page being closed by a back gesture was drawn at in the last frame (1 when none); for the tests of the gesture's shrink. */
+    @kotlin.concurrent.Volatile var backScale = 1f
 }
 
 /**
@@ -202,7 +204,17 @@ class MorphClip : SharedTransitionScope.OverlayClip {
      */
     var barTop: () -> Float = { Float.MAX_VALUE }
 
-    fun begin(spot: CardSpot, pageSize: Size) { from = spot; page = pageSize }
+    /**
+     * A change begins: the card it grows out of or shrinks into, and whether it opens a page ([opening]) or closes it. One that turns a change
+     * round while it is under way (the container neither at the card nor at the page) runs only the share of the clock it has to go, in
+     * [Motion.clockShare]: Back at 40 % is home in 40 % of the time, retracing what it travelled (audit round 6, L-4).
+     */
+    fun begin(spot: CardSpot, pageSize: Size, opening: Boolean) {
+        from = spot; page = pageSize
+        // (called while composing: read without making the composition depend on every frame of the container)
+        val now = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { grown }
+        Motion.clockShare = if (now > 0.001f && now < 0.999f) (if (opening) 1f - now else now).coerceIn(Motion.CLOCK_SHARE_MIN, 1f) else 1f
+    }
     /** [path] cut to the area above the tab bar. */
     fun aboveBar(path: Path, bounds: Rect): Path {
         val cut = barTop()

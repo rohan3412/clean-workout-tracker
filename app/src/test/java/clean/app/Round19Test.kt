@@ -310,7 +310,7 @@ class Round19Test {
         val entry = scrollFind { compose.onAllNodes(hasText("74.5 kg"), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.top > 0f } }
         val at = Offset(entry.left + 10f, entry.center.y)
         val card = holdAt(at, "entry peek")
-        assertTrue("no change: $card", card.any { it.contains("1.5 kg since") })
+        assertTrue("no change: $card", card.any { it.contains("1.5${clean.core.NBSP}kg since") })
         assertTrue("no goal distance: $card", card.any { it.endsWith("kg to goal") })
         shot("round19-weighin-hold", dialogs = true)
         release()

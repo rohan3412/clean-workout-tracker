@@ -54,6 +54,9 @@ interface Platform {
 
     // ---- The app and the phone it runs on
 
+    /** Whether this is an Apple phone (the iPhone app): screens that word or behave things the platform's way read it through [LocalPlatform] (audit round 10, P-9). */
+    val apple: Boolean get() = false
+
     /** Whether this is a debug build. */
     val isDebuggable: Boolean
 
@@ -147,8 +150,8 @@ interface Platform {
 
     // ---- Notifications and alarms
 
-    /** Sets the alarms for a rest ending at [end] (clock milliseconds) and shows its countdown, for when the app is behind; with [inWorkoutNotice] the workout notification shows the countdown, so no notification of its own. */
-    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean)
+    /** Sets the alarms for a rest ending at [end] (clock milliseconds) and shows its countdown, for when the app is behind; with [inWorkoutNotice] the workout notification shows the countdown, so no notification of its own. [accent] is the look's accent (ARGB), passed in so the Android side need not read it from the database on the main thread (2026-12-09). */
+    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int)
     fun cancelRestAlert()
 
     /**
@@ -333,6 +336,8 @@ interface LabelPaint {
     val textSize: Float
     var alpha: Int
     fun draw(canvas: Canvas, text: String, x: Float, y: Float)
+    /** How wide [text] is when drawn, in pixels (2026-12-09, audit L-10: a label at a chart's right edge is moved in to fit). */
+    fun width(text: String): Float
 }
 
 /**
@@ -362,4 +367,4 @@ const val REST_NOTIFICATION_MORE = 15
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("No Platform provided: the host (MainActivity) provides LocalPlatform") }
 
 /** A rest running while the workout notification is shown: when it ends (clock milliseconds), where it is stored, its length in seconds and the next set in words. */
-class NoticeRest(val end: Long, val key: String?, val total: Int, val next: String?)
+class NoticeRest(val end: Long, val key: String?, val total: Int, val next: String?, val accent: Int? = null)

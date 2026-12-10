@@ -96,7 +96,7 @@ class Round47Test {
         startPush()
         // Three sets to do at this workout's own 400 s a set: 20 minutes.
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("time left"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(has("about 20 min left", substring = true))
+        assertTrue(has("about 20${clean.core.NBSP}min left", substring = true))
     }
 
     @Test fun setsAreSpokenAsTheyAreShown() {

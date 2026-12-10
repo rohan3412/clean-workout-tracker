@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -77,13 +76,6 @@ class SearchOpener internal constructor(private val keyboard: State<SoftwareKeyb
     var query by mutableStateOf("")
     /** Round 28: a pinned field (the exercise pickers') stays out: its close control, Back and a lost focus only empty it. */
     var pinned = false
-    /**
-     * Round 57: whether the field's screen is the one in front. The Library is a tab, kept under any page opened from it, and its field took the
-     * first Back from that page (closing a search the user meant to come back to). Asked when Back comes (a tab under a page is not recomposed,
-     * so its handler cannot be switched off in time): a field whose screen is behind another passes Back on to [backBehind], the page's Back.
-     */
-    var inFront: () -> Boolean = { true }
-    var backBehind: () -> Unit = {}
 
     /** Collapses the field, forgetting what was typed, and puts the keyboard away. */
     fun close() {
@@ -130,7 +122,7 @@ fun rememberSearchOpener(): SearchOpener {
 @Composable
 fun SearchBox(opener: SearchOpener, placeholder: String, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
-    BackHandler(enabled = opener.open && !opener.pinned) { if (opener.inFront()) opener.close() else opener.backBehind() }
+    FrontBackHandler(enabled = opener.open && !opener.pinned) { opener.close() }
     AnimatedVisibility(
         opener.open,
         enter = if (motion) expandVertically(Motion.search(), Alignment.Top) + fadeIn(Motion.search()) else EnterTransition.None,

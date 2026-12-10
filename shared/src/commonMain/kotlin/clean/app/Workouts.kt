@@ -90,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import clean.core.LoadType
@@ -175,7 +176,12 @@ fun HistoryScreen(model: AppModel) {
     LazyColumn(Modifier.fillMaxSize().pulled(pull), listState) {
         if (tags.isNotEmpty()) item(key = "tags") { TagFilter(tags, tagFilter) { tagPicked = it } }
         if (gyms.size > 1) item(key = "gyms") { GymFilter(gyms, gymFilter) { gymPicked = it } }
-        if (search.open && query.isNotBlank() && shown.isEmpty()) item { Section("") { Text("Nothing matches") } }
+        if (search.open && query.isNotBlank() && shown.isEmpty()) item {
+            // E-9: a tag or gym chip narrows the search, so the line says so and offers the way out.
+            val narrowed = tagFilter ?: gymFilter
+            if (narrowed == null) EmptyState("Nothing matches", "No workout, exercise or note has that.")
+            else EmptyState("Nothing matches in “$narrowed” workouts", "The search looks only at the workouts that chip shows.", "Search all workouts", { tagPicked = null; gymPicked = null })
+        }
         if (workouts.isEmpty()) item { EmptyPreview("Finished workouts appear here, newest first.", "Start a workout", { model.stack.clear(); model.openWorkoutSheet() }, Modifier.padding(Space.l)) { PreviewSamples.Rows(96.dp) } }
         for ((month, list) in byMonth) {
             item(key = month, contentType = "month") {
@@ -272,26 +278,47 @@ fun SetValuesText(text: String, kg: Double?, unit: String, modifier: Modifier = 
 /** `1 PR`, `1.5 PRs`: a left and right workout's count can end in a half. */
 fun prsText(count: Double) = "${shortNumber(count)} ${if (count == 1.0) "PR" else "PRs"}"
 
-/** The width of each of the two estimated-1RM columns on a History card. */
+/** The least width of each of the two estimated-1RM columns on a History card. */
 private val SIDE_COLUMN = 44.dp
+
+/**
+ * 2026-12-09 (audit R-1): the width of the estimated-1RM columns: [SIDE_COLUMN], or wider when a figure or the head does not fit in it at the
+ * text size in use, so a figure like "113.3" is never broken or cut (one width for the whole card keeps the columns lined up).
+ */
+@Composable
+private fun sideColumnWidth(figures: List<String>, head: String): Dp {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = LocalTextStyle.current
+    val headStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return remember(figures, head, style, headStyle, density) {
+        val widest = maxOf(
+            figures.maxOfOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width } ?: 0,
+            measurer.measure(head.uppercase(), headStyle, maxLines = 1, softWrap = false).size.width,
+        )
+        maxOf(SIDE_COLUMN, with(density) { widest.toDp() } + 2.dp)
+    }
+}
 
 /**
  * A workout's one-line note: a quiet "Add note" that becomes the note, and a tap edits it in a single-line field
  * (so no newline can be typed). [onValueChange] sees every keystroke; [onDone] is called once when the field is left.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoteLine(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, onDone: () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
     var editing by remember { mutableStateOf(false) }
     if (!editing) {
-        // [trailing] (the tag) shares the line while the note is not being typed, so the two quiet lines are one row.
-        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // [trailing] (the tag and the gym) shares the line while the note is not being typed, so the quiet lines are one row.
+        // 2026-12-09 (audit R-4): a flow, with the note first: when they do not all fit, the tag and the gym move to a second line, so a long tag
+        // or a gym never squeezes the note (and its tap target) to nothing.
+        FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xl)) {
             Text(
                 value.ifEmpty { "Add note" },
-                Modifier.weight(1f, fill = false).clickable(onClickLabel = if (value.isEmpty()) "Add a workout note" else "Edit the workout note") { editing = true }.minTouch().wrapContentHeight(Alignment.CenterVertically),
+                Modifier.clickable(onClickLabel = if (value.isEmpty()) "Add a workout note" else "Edit the workout note") { editing = true }.minTouch().wrapContentHeight(Alignment.CenterVertically),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontStyle = if (value.isEmpty()) FontStyle.Italic else FontStyle.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(Space.xl))
             trailing()
         }
     } else {
@@ -308,6 +335,7 @@ fun NoteLine(value: String, onValueChange: (String) -> Unit, modifier: Modifier 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Double, snippet: String? = null, figures: AppModel.WorkoutFigures? = null) {
     val rule by model.oneRm.collectAsState()
@@ -322,6 +350,19 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
         }
     }
     val hasOneRm = estimates.any { it != null }
+    // A left and right exercise's two sides, worked out once for the card so the columns can be sized to their widest figure.
+    val sidesOf = remember(workout, rule, bodyweights, figures) {
+        workout.blocks.mapIndexed { at, b ->
+            if (!b.paired || b.workingCount == 0.0) null
+            else figures?.sides?.getOrNull(at) ?: sideOneRms(workout.date, b, rule.shown(), model.loadTypeOf(b.exercise), bodyweights::at)
+        }
+    }
+    val sideTexts = workout.blocks.mapIndexedNotNull { at, b ->
+        if (b.workingCount == 0.0) null
+        else if (b.paired) sidesOf[at]?.toList()?.map { kg -> if (kg == null) NONE else showWeight(kg, model.unitOf(b.exercise)) }
+        else listOf(estimates[at]?.let { showEstimate(it, model.unitOf(b.exercise)) } ?: NONE)
+    }.flatten()
+    val sideWidth = sideColumnWidth(sideTexts, if (hasPaired) "L 1RM" else "1RM")
     // The cards whose rows travel to these: Progress's History card, or Home's Recent workouts card (name and date only, it has no PR count).
     val fromRow = LocalPageCard.current.let { it == "progress:history" || it == "home:recentworkouts" }
     // On the History page the card is also a page card (its own key): while the change to its workout's page runs, its name is the card's
@@ -348,7 +389,7 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
             // Nothing inside the card takes a tap of its own: the lines are too small to aim at, so the whole card opens the workout.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 // On the History page opened from Progress's History card, the name, the PR badge and the date are what that card's rows travel to.
-                val title = androidx.compose.ui.text.AnnotatedString(workout.name)
+                val title = androidx.compose.ui.text.AnnotatedString(shownName(workout.name))
                 RowOrCard(
                     Modifier.weight(1f),
                     row = { MorphText(title, "row:name", Modifier.fillMaxWidth(), onPage = true, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, id = workout.date) },
@@ -363,19 +404,25 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
             val small = MaterialTheme.typography.bodySmall
             val quiet = MaterialTheme.colorScheme.onSurfaceVariant
             val dot = "  ·  "
-            Row {
+            // 2026-12-09 (audit R-6): each piece stays whole (no soft wrap) and a piece that does not fit goes to a second line with its dot, so the
+            // volume is never broken at its unit or cut when the text is large or the figure long.
+            FlowRow {
                 val dayText = androidx.compose.ui.text.AnnotatedString(day)
                 // Progress's History card's rows do not carry their date here (it fades out and in in place, Round 21); Home's Recent workouts rows still do.
                 val dateTravels = LocalPageCard.current != "progress:history"
                 RowOrCard(
                     Modifier,
-                    row = { if (dateTravels) MorphText(dayText, "row:date", onPage = true, style = small, color = quiet, maxLines = 1, id = workout.date) else MorphText(dayText, "date", style = small, color = quiet, maxLines = 1) },
-                    card = { MorphText(dayText, "date", style = small, color = quiet, maxLines = 1) },
+                    row = { if (dateTravels) MorphText(dayText, "row:date", onPage = true, style = small, color = quiet, maxLines = 1, softWrap = false, id = workout.date) else MorphText(dayText, "date", style = small, color = quiet, maxLines = 1, softWrap = false) },
+                    card = { MorphText(dayText, "date", style = small, color = quiet, maxLines = 1, softWrap = false) },
                 )
-                Text(dot, style = small, color = quiet, maxLines = 1, softWrap = false)
-                MorphText(androidx.compose.ui.text.AnnotatedString(duration(workout.durationSeconds)), "duration", style = small, color = quiet, maxLines = 1)
-                Text(dot, style = small, color = quiet, maxLines = 1, softWrap = false)
-                MorphText(androidx.compose.ui.text.AnnotatedString(model.volume(volume)), "volume", style = small, color = quiet, maxLines = 1)
+                Row {
+                    Text(dot, style = small, color = quiet, maxLines = 1, softWrap = false)
+                    MorphText(androidx.compose.ui.text.AnnotatedString(duration(workout.durationSeconds)), "duration", style = small, color = quiet, maxLines = 1, softWrap = false)
+                }
+                Row {
+                    Text(dot, style = small, color = quiet, maxLines = 1, softWrap = false)
+                    MorphText(androidx.compose.ui.text.AnnotatedString(model.volume(volume)), "volume", style = small, color = quiet, maxLines = 1, softWrap = false)
+                }
             }
             if (workout.notes.isNotEmpty()) Text(workout.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Round 55: a workout away from the main gym says where, in its own colour.
@@ -388,9 +435,9 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
             Row {
                 Caption("Sets", Modifier.weight(2.5f))
                 if (hasPaired) {
-                    Caption("L 1RM", Modifier.width(SIDE_COLUMN), TextAlign.End)
-                    Caption("R 1RM", Modifier.width(SIDE_COLUMN), TextAlign.End)
-                } else if (hasOneRm) Caption("1RM", Modifier.width(SIDE_COLUMN), TextAlign.End)
+                    Caption("L 1RM", Modifier.width(sideWidth), TextAlign.End)
+                    Caption("R 1RM", Modifier.width(sideWidth), TextAlign.End)
+                } else if (hasOneRm) Caption("1RM", Modifier.width(sideWidth), TextAlign.End)
             }
             Spacer(Modifier.height(Space.xs))
             for ((at, block) in workout.blocks.withIndex()) {
@@ -399,20 +446,20 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
                 if (working == 0.0) continue
                 if (block.paired) {
                     val unit = model.unitOf(block.exercise)
-                    val (left, right) = figures?.sides?.getOrNull(at) ?: remember(workout, block, rule, bodyweights) { sideOneRms(workout.date, block, rule.shown(), model.loadTypeOf(block.exercise), bodyweights::at) }
+                    val (left, right) = sidesOf[at] ?: (null to null)
                     fun shown(kg: Double?) = if (kg == null) NONE else showWeight(kg, unit)
                     fun said(side: String, kg: Double?) = if (kg == null) "$side no estimate" else "$side ${showWeight(kg, unit)} ${if (unit == "lb") "pounds" else "kilograms"}"
                     Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "${shortNumber(working)} × ${block.exercise}. Estimated 1RM: ${said("left", left)}, ${said("right", right)}" }) {
                         ExerciseLine(working, block.exercise, at, Modifier.weight(2.5f).padding(end = Space.s))
-                        for (kg in listOf(left, right)) Text(shown(kg), Modifier.width(SIDE_COLUMN), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, style = LocalTextStyle.current)
+                        for (kg in listOf(left, right)) Text(shown(kg), Modifier.width(sideWidth), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, softWrap = false, style = LocalTextStyle.current)
                     }
                 } else Row {
                     ExerciseLine(working, block.exercise, at, Modifier.weight(1f).padding(end = Space.s))
-                    if (hasPaired) Spacer(Modifier.width(SIDE_COLUMN))
+                    if (hasPaired) Spacer(Modifier.width(sideWidth))
                     // The best estimate is the figure the workout's page shows on that exercise's best set.
                     if (hasPaired || hasOneRm) MorphText(
-                        androidx.compose.ui.text.AnnotatedString(estimates[at]?.let { showEstimate(it, model.unitOf(block.exercise)) } ?: if (hasPaired) "" else NONE), "est", Modifier.width(SIDE_COLUMN),
-                        style = LocalTextStyle.current, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, id = at.toString(), alignment = Alignment.CenterEnd,
+                        androidx.compose.ui.text.AnnotatedString(estimates[at]?.let { showEstimate(it, model.unitOf(block.exercise)) } ?: if (hasPaired) "" else NONE), "est", Modifier.width(sideWidth),
+                        style = LocalTextStyle.current, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, softWrap = false, id = at.toString(), alignment = Alignment.CenterEnd,
                     )
                 }
             }
@@ -428,6 +475,12 @@ private fun ExerciseLine(working: Double, exercise: String, at: Int, modifier: M
         MorphText(androidx.compose.ui.text.AnnotatedString(exercise), "ex", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, id = at.toString())
     }
 }
+
+/**
+ * 2026-12-09 (audit R-7): the name a workout is drawn with: "Workout" when it was saved blank. Display only; the stored name stays as it is
+ * (an imported " " is data and is exported unchanged).
+ */
+fun shownName(name: String) = name.ifBlank { "Workout" }
 
 /** One set's estimated 1RM in kg on its real load, or null where there is none to give. */
 fun estimateOf(set: SetItem, loadType: LoadType, bodyweight: Double?, rule: OneRm): Double? {
@@ -626,8 +679,13 @@ private fun RowScope.Total(icon: ImageVector, what: String, value: String, onCli
     ) {
         Icon(icon, what, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("  ")
+        // 2026-12-09 (audit R-18): a big volume ("132,277 lb" at the largest text) steps down to 70 % instead of wrapping its unit under it, as a tile's figure does.
+        val fit = rememberFitScale(value)
         // The card's duration, volume and PR count travel to these.
-        MorphText(androidx.compose.ui.text.AnnotatedString(value), role, onPage = true, fontWeight = FontWeight.SemiBold)
+        MorphText(
+            androidx.compose.ui.text.AnnotatedString(value), role, onPage = true, style = fit.fitted(MaterialTheme.typography.bodyLarge), fontWeight = FontWeight.SemiBold,
+            maxLines = 1, softWrap = false, onTextLayout = fit::onLayout,
+        )
     }
 }
 
@@ -744,9 +802,9 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
     // The block (by its place in the workout) whose options are open.
     var optionsFor by remember { mutableStateOf<Int?>(null) }
     Scaffold(containerColor = pageContainer(), topBar = {
-        BackBar(workout?.name ?: "Workout", model::back) {
+        BackBar(shownName(workout?.name ?: ""), model::back) {
             IconButton(onClick = { menu = true }) { Icon(CleanIcons.More, "Workout options") }
-            if (menu) Sheet({ menu = false }, workout?.name) {
+            if (menu) Sheet({ menu = false }, workout?.name?.let(::shownName)) {
                 SheetRow("Do this workout again", CleanIcons.Play) { menu = false; workout?.let(model::startFrom) }
                 SheetRow("Save as template", CleanIcons.Copy) { menu = false; workout?.let(model::saveAsTemplate) }
                 SheetRow("Share", CleanIcons.Share) { menu = false; sharing = true }
@@ -810,7 +868,7 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
             Row(Modifier.padding(vertical = Space.xs), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Total(CleanIcons.TimerLine, "Duration", duration(workout.durationSeconds), null, "duration")
                 Total(CleanIcons.DumbbellLine, "Volume", model.volume(volume), { showVolume = true }, "volume")
-                Total(CleanIcons.StarLine, "PRs", shortNumber(records), if (records > 0) ({ showPrs = true }) else null, "prs")
+                Total(CleanIcons.SparkleLine, "PRs", shortNumber(records), if (records > 0) ({ showPrs = true }) else null, "prs")
             }
         }
         }

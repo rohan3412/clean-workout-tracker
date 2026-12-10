@@ -45,7 +45,7 @@ fun rolledWeight(from: Double, to: Double, progress: Float, unit: String): Doubl
 /** "412 h trained since Apr 2026": every workout's length added up. Null with no workouts. */
 fun trainedLine(totalSeconds: Long, first: LocalDate?): String? {
     if (first == null || totalSeconds <= 0) return null
-    val time = if (totalSeconds >= 3600) thousandsComma((totalSeconds + 1800) / 3600) + " h" else "${maxOf(1L, (totalSeconds + 30) / 60)} min"
+    val time = if (totalSeconds >= 3600) thousandsComma((totalSeconds + 1800) / 3600) + clean.core.NBSP + "h" else clean.core.durationLong(maxOf(1L, (totalSeconds + 30) / 60))
     return "$time trained since ${first.format(LocalePattern("MMM yyyy"))}"
 }
 

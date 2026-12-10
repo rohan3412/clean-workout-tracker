@@ -349,26 +349,31 @@ class Round28Test {
 
     // ---- 7. The next exercise holds still while a finished one folds ----
 
-    @Test fun theNextCardGlidesToTheTopWhileTheFinishedOneFoldsWithoutOvershoot() {
-        // (the message below prints the trajectory)
-        open(eight) { listOf(DraftSet(SetType.NORMAL, "60", "8", done = true, ticked = 1), DraftSet(SetType.NORMAL, "60", "8", done = true, ticked = 2), DraftSet(SetType.NORMAL, "60", "8")) }
-        // Card 0 is one set from finished.
-        val before = top(eight[1])!!
+    @Test fun theNextCardGlidesToTheMiddleWhileTheFinishedOneFoldsWithoutOvershoot() {
+        // (the message below prints the trajectory) 2026-12-09 (audit E-5): not to the top any more. The first card is done, the second is one set from done.
+        fun done(i: Long) = DraftSet(SetType.NORMAL, "60", "8", done = true, ticked = i)
+        open(eight) { listOf(done(1), done(2), if (it == eight[0]) done(3) else DraftSet(SetType.NORMAL, "60", "8")) }
+        // The list is scrolled until card 1 is at its top, so the card after it has room to come up.
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(eight[1]))
+        settle(300)
+        val before = top(eight[2])!!
         val listTop = compose.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode().boundsInRoot.top
-        // Tick the last set of card 0 as the screen does: the card folds, and the next one is brought to the top.
+        val listHeight = compose.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode().boundsInRoot.height
         go {
             val d = model.draft!!
-            val b = d.blocks[0]
-            model.blockChanged(0, b, b.copy(items = b.items.mapIndexed { i, it -> if (i == 2) (it as DraftSet).copy(weight = "60", reps = "8", done = true, ticked = 3) else it }))
+            val b = d.blocks[1]
+            model.blockChanged(1, b, b.copy(items = b.items.mapIndexed { i, it -> if (i == 2) (it as DraftSet).copy(weight = "60", reps = "8", done = true, ticked = 4) else it }))
         }
         val tops = ArrayList<Float>()
-        repeat(50) { compose.mainClock.advanceTimeBy(16); tops += top(eight[1]) ?: Float.NaN }
+        repeat(50) { compose.mainClock.advanceTimeBy(16); tops += top(eight[2]) ?: Float.NaN }
         settle(600)
-        val after = top(eight[1])!!
+        val after = top(eight[2])!!
         assertTrue("never below where it was ($before), then monotone upward: ${tops.map { it.toInt() }}", tops.filter { !it.isNaN() }.let { t -> t.all { it <= before + 3f } && t.zipWithNext().all { (a, b) -> b <= a + 3f } })
-        assertTrue("it ends at the top of the list ($after, list $listTop)", after - listTop < 140f)
+        // It ends about a third of the way down the room above the pad, so its first open set is near the middle, not at the top.
+        assertTrue("it ends well below the top of the list ($after, before $before, list $listTop, height $listHeight)", after - listTop > listHeight * 0.15f)
+        assertTrue("and well above its foot ($after, list $listTop, height $listHeight)", after - listTop < listHeight * 0.5f)
         assertTrue("it moved (before $before)", after < before - 20f)
-        assertTrue("every set of the finished card is done", model.draft!!.blocks[0].items.all { (it as DraftSet).done })
+        assertTrue("every set of the finished card is done", model.draft!!.blocks[1].items.all { (it as DraftSet).done })
     }
 
     // ---- 8. No rest before a drop set ----

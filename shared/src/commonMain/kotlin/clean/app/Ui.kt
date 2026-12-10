@@ -42,7 +42,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.runtime.compositionLocalOf
 import kotlin.math.abs
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -74,6 +73,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -410,6 +410,25 @@ fun Caption(text: String, modifier: Modifier = Modifier, align: TextAlign? = nul
     )
 }
 
+/**
+ * 2026-12-09 (audit R-2, R-18): how far a figure has stepped down in size to fit its box. A figure that does not fit (a text size above Medium, a long
+ * number) steps down by 5 % to no less than [least] (70 %) instead of breaking inside its digits or being cut; the stats tiles' figures do the same (`FitValue`).
+ * Draw the text on one line (`softWrap = false`, `maxLines = 1`) with [fitted] as its style and [onLayout] as its `onTextLayout`.
+ */
+@androidx.compose.runtime.Stable
+class FitScale(private val least: Float = 0.7f) {
+    var scale by mutableStateOf(1f)
+    fun onLayout(layout: androidx.compose.ui.text.TextLayoutResult) { if (layout.hasVisualOverflow && scale > least + 0.001f) scale -= 0.05f }
+    fun fitted(style: androidx.compose.ui.text.TextStyle) = style.copy(fontSize = style.fontSize * scale)
+}
+
+/** A [FitScale] that starts again at full size when [value] or the screen's density (the phone's text size) changes. */
+@Composable
+fun rememberFitScale(value: String, least: Float = 0.7f): FitScale {
+    val density = LocalDensity.current
+    return remember(value, density.density, density.fontScale) { FitScale(least) }
+}
+
 /** How much of a chart's line is drawn: it runs from 0 to 1 once, when the chart first shows. */
 @Composable
 fun drawnIn(): State<Float> {
@@ -677,6 +696,16 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, origin: androidx.compose
             scope.launch { launch { drag.animateTo(0f, Motion.follow()) }; open.animateTo(0f, tween(Motion.CARD_TO_PAGE * 2 / 5, easing = Motion.Emphasized)); onDismiss() }
         }
     }
+    // Let go of the handle past the line or with a flick (audit round 6, L-5): the sheet carries on at the finger's speed and slides off, then the page goes.
+    // It does not run the shrink into its button first (that would send it up against a downward flick): the shrink is for a tap outside, Back and Close.
+    val motion = LocalMotion.current
+    val slideOff: suspend (Float) -> Unit = { v ->
+        if (!closing) {
+            closing = true
+            if (motion) drag.animateTo(height.toFloat(), Motion.sheetLeave(), initialVelocity = v.coerceAtLeast(0f))
+            onDismiss()
+        }
+    }
     androidx.compose.ui.window.Dialog(close, fullScreenDialogProperties()) {
         if (grow) CutWindow() else BlinkWindow()
         Box(
@@ -703,7 +732,7 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, origin: androidx.compose
                     Column(
                         Modifier.fillMaxWidth().draggable(
                             rememberDraggableState { d -> scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(0f)) } }, Orientation.Vertical,
-                            onDragStopped = { v -> if (drag.value > height / 4f || v > 1800f) close() else drag.animateTo(0f, Motion.follow()) },
+                            onDragStopped = { v -> if (drag.value > height / 4f || v > Motion.FLICK) slideOff(v) else drag.animateTo(0f, Motion.follow()) },
                         ),
                     ) {
                         androidx.compose.material3.BottomSheetDefaults.DragHandle(
@@ -1008,7 +1037,7 @@ fun RunningLook(running: Boolean, content: @Composable () -> Unit) {
     val dark = clean.app.ui.theme.LocalLook.current.dark
     val scheme = MaterialTheme.colorScheme
     val page by androidx.compose.animation.animateColorAsState(
-        if (running) accent.copy(alpha = runTint(dark)).compositeOver(scheme.background) else scheme.background, if (LocalMotion.current) tween(300) else snap(), label = "run tint",
+        if (running) accent.copy(alpha = runTint(dark)).compositeOver(scheme.background) else scheme.background, if (LocalMotion.current) Motion.runTint() else snap(), label = "run tint",
     )
     MaterialTheme(colorScheme = scheme.copy(background = page), typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         androidx.compose.runtime.CompositionLocalProvider(LocalRunTint provides accent.takeIf { running }, content = content)
@@ -1053,6 +1082,22 @@ fun Modifier.glass(shape: Shape, haze: dev.chrisbanes.haze.HazeState? = LocalHaz
 /** [dark] in Dark and [light] in Light: for the alphas that dim a colour, which need more of it on a light ground to stay legible (round 22). */
 @Composable
 fun lightAlpha(dark: Float, light: Float): Float = if (clean.app.ui.theme.LocalLook.current.dark) dark else light
+
+/**
+ * How much of the quiet text colour a hint value keeps (the previous set's number in an empty box, which a tick logs). Dark (audit L-6, Rohan 2026-12-10: "in between"):
+ * the least that still reads at [HINT_RATIO_DARK] on the set box, worked out for each look. 4.5 : 1 left it looking the same as a typed value in Graphite (whose quiet colour is
+ * only 5.2 : 1 on the box), so the hint is held at 3.5 : 1: above the 3 : 1 that large bold text needs (the box's number is), well clear of round 4's 2.4 : 1, and about a third
+ * of a typed value's contrast. Light: 0.9 (3.8 : 1).
+ */
+const val HINT_RATIO_DARK = 3.5f
+const val HINT_ALPHA_LIGHT = 0.9f
+@Composable
+fun hintAlpha(): Float {
+    val look = clean.app.ui.theme.LocalLook.current
+    val box = clean.app.ui.theme.workoutSkin().boxFill
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    return if (look.dark) androidx.compose.runtime.remember(muted, box) { clean.app.ui.theme.hintAlphaFor(muted, box, HINT_RATIO_DARK) } else HINT_ALPHA_LIGHT
+}
 
 /** The glass's fill: the ground with 8 % of the accent (the dock's tone), 90 % over a blur; opaque, the same tone as the blur reads over the ground. */
 private fun glassTone(look: clean.app.ui.theme.Look, run: Color?, blur: Boolean): Color {
@@ -1342,7 +1387,7 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, modifier:
     val pos = remember { Animatable(at.coerceAtLeast(0).toFloat()) }
     LaunchedEffect(at) {
         if (at < 0) return@LaunchedEffect
-        if (motion) pos.animateTo(at.toFloat(), tween(260, easing = FastOutSlowInEasing)) else pos.snapTo(at.toFloat())
+        if (motion) pos.animateTo(at.toFloat(), Motion.thumb()) else pos.snapTo(at.toFloat())
     }
     // The chosen option's pill is the page's raised step in Dark and plain white in Light on a track of 8 % ink, where the raised step is as dark as the track
     // itself in Graphite (the pill and its track were 1.02 : 1); the words still say it too (heavier and in the text colour).
@@ -1522,3 +1567,20 @@ fun Modifier.topFadeMask(
 /** [topFadeMask] for a tab's list: nothing at the top, growing with the scroll to the full band, which it is once the list is past its first item. */
 fun Modifier.topFadeMask(state: LazyListState, backdrop: Backdrop, ambientTop: Dp, shiftX: Density.() -> Float = { 0f }): Modifier =
     topFadeMask(backdrop, ambientTop, shiftX) { if (state.firstVisibleItemIndex > 0) 1f else state.firstVisibleItemScrollOffset / TOP_FADE.toPx() }
+
+/**
+ * A tap on empty ground in this container takes the focus from a text field, which closes the keyboard (audit round 10, P-5). The iPhone's decimal pad
+ * has no Return or Done key and no system Back to hide it; on Android it is harmless. A tap on a field or a button is theirs and does not reach this.
+ */
+@Composable
+fun Modifier.dismissKeyboardOnTap(): Modifier {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    return pointerInput(focus) { detectTapGestures { focus.clearFocus() } }
+}
+
+/** The Done key of a one-line field closes the keyboard (the decimal pad has none on the iPhone, but a hardware keyboard or the number pad of a tablet has). */
+@Composable
+fun clearFocusOnDone(): androidx.compose.foundation.text.KeyboardActions {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    return androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() })
+}

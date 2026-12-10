@@ -74,6 +74,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -150,6 +152,20 @@ class PrRow(val date: String, val exercise: String, val set: SetItem, val kinds:
 /** The PRs of [rows] as counted: each set's kinds times what the set weighs, so both sides of a round make one. */
 fun prCount(rows: List<PrRow>): Double = rows.sumOf { it.weight * it.kinds.records() }
 
+/**
+ * 2026-12-10 (audit D-19): what the Calendar's week column says under the count of workouts, for the [mode] (Time, Volume or Sets) the squares are shaded by:
+ * the time trained ("3h 15m"), the volume lifted in short form ("29.8k kg": thousands cut to a tenth, never rounded up; whole under a thousand), or the working sets ("36 sets").
+ */
+fun weekColumnText(mode: String, done: List<Workout>, volumeKg: (Workout) -> Double, unit: String): String = when (mode) {
+    "Volume" -> {
+        val total = done.sumOf(volumeKg).let { if (unit == "lb") clean.core.kgToLb(it) else it }
+        if (total < 1000) thousands(kotlin.math.floor(total).toLong()) + clean.core.NBSP + unit
+        else shortNumber(kotlin.math.floor(total / 100) / 10) + "k" + clean.core.NBSP + unit
+    }
+    "Sets" -> setsText(shortNumber(done.sumOf { it.workingCount })).replace(" ", clean.core.NBSP)
+    else -> duration(done.sumOf { it.durationSeconds })
+}
+
 /** Every PR-setting set in [workouts], oldest first, from the model's per-workout PR lists. */
 fun prRows(workouts: List<Workout>, prs: Map<String, List<Set<PrKind>>>): List<PrRow> = workouts.flatMap { w ->
     val mine = prs[w.date].orEmpty()
@@ -197,13 +213,13 @@ fun RoutineScreen(model: AppModel, name: String) {
     val volumes = remember(list, settings, bodyweights) { list.map { model.keptVolume(it) } }
     val days = remember(list) { list.map { parseDate(it.date)?.toLocalDate() } }
     val openOn = { day: LocalDate -> list.lastOrNull { it.day == day.toString() }?.let { model.open(Screen.WorkoutDetail(it.date)) }; Unit }
-    Scaffold(containerColor = pageContainer(), topBar = { BackBar(name, model::back) }) { padding ->
+    Scaffold(containerColor = pageContainer(), topBar = { BackBar(shownName(name), model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             if (list.isEmpty()) item { EmptyState("No workouts yet", "No workout has been done under the name $name. Finish one and its volume and time are drawn here.") }
             else {
                 item {
                     Section("") {
-                        LabelValue("Workouts", list.size.toString())
+                        LabelValue("Workouts", thousands(list.size.toLong()))
                         LabelValue("First", prettyDay(list.first().date)) { model.open(Screen.WorkoutDetail(list.first().date)) }
                         LabelValue("Latest", prettyDay(list.last().date)) { model.open(Screen.WorkoutDetail(list.last().date)) }
                         LabelValue("Average time", duration(list.sumOf { it.durationSeconds } / list.size))
@@ -212,9 +228,11 @@ fun RoutineScreen(model: AppModel, name: String) {
                 }
                 item {
                     Section("Volume") {
-                        val points = days.zip(volumes).mapNotNull { (d, v) -> d?.let { it to v } }
+                        // 2026-12-09 (audit D-1): a pound profile's chart is in pounds, labelled so, like the average above it.
+                        val volumeUnit = model.profile.value?.unit ?: "kg"
+                        val points = days.zip(volumes).mapNotNull { (d, v) -> d?.let { it to volumeIn(v, volumeUnit) } }
                         if (points.size < 2) Text("Not enough workouts to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else LineChart(points, "kg", onTap = openOn)
+                        else LineChart(points, volumeUnit, onTap = openOn)
                     }
                 }
                 item {
@@ -230,11 +248,13 @@ fun RoutineScreen(model: AppModel, name: String) {
                         for ((exercise, n) in counts) LinkRow(exercise, "", "in $n of ${list.size}") { model.open(Screen.ExerciseDetail(exercise)) }
                     }
                 }
-                item {
-                    Section("Workouts") {
-                        for ((i, w) in list.withIndex().reversed()) {
-                            LinkRow(prettyDate(w.date), duration(w.durationSeconds), model.volume(volumes[i])) { model.open(Screen.WorkoutDetail(w.date)) }
-                        }
+                // R-10: a routine done for years has hundreds of workouts; one row each is a lazy item (the heading and the gaps are what Section would have drawn).
+                item { Section("Workouts") { } }
+                items(list.size, key = { list[list.lastIndex - it].date }) { n ->
+                    val i = list.lastIndex - n
+                    val w = list[i]
+                    Box(Modifier.padding(start = Space.l, end = Space.l, bottom = Space.s * clean.app.ui.theme.LocalTextScale.current)) {
+                        LinkRow(prettyDate(w.date), duration(w.durationSeconds), model.volume(volumes[i])) { model.open(Screen.WorkoutDetail(w.date)) }
                     }
                 }
             }
@@ -319,7 +339,7 @@ fun MonthScreen(model: AppModel, month: String) {
             }
             item {
                 Section("Workouts") {
-                    for (w in list.reversed()) LinkRow(w.name, prettyDate(w.date), duration(w.durationSeconds)) { model.open(Screen.WorkoutDetail(w.date)) }
+                    for (w in list.reversed()) LinkRow(shownName(w.name), prettyDate(w.date), duration(w.durationSeconds)) { model.open(Screen.WorkoutDetail(w.date)) }
                 }
             }
         }
@@ -557,7 +577,8 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                                 Column(Modifier.width(54.dp), horizontalAlignment = Alignment.End) {
                                     if (done.isNotEmpty()) {
                                         Text("${done.size}×", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        Text(duration(done.sumOf { it.durationSeconds }), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                        // 2026-12-10 (audit D-19): the second line is the measure the squares are shaded by (time, volume or sets).
+                                        Text(weekColumnText(mode, done, model::keptVolume, model.profile.value?.unit ?: "kg"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
@@ -639,7 +660,7 @@ private fun RollUp(model: AppModel, title: String, overall: String, members: Lis
             item {
                 Section("") {
                     LabelValue("Variations done", "${done.size} of ${members.size}")
-                    LabelValue("Workouts", byDate.size.toString())
+                    LabelValue("Workouts", thousands(byDate.size.toLong()))
                     byDate.keys.firstOrNull()?.let { first -> LabelValue("First", prettyDay(first)) { model.open(Screen.WorkoutDetail(first)) } }
                     byDate.keys.lastOrNull()?.let { last -> LabelValue("Latest", prettyDay(last)) { model.open(Screen.WorkoutDetail(last)) } }
                 }
@@ -667,7 +688,7 @@ private fun RollUp(model: AppModel, title: String, overall: String, members: Lis
                     for (m in done.sortedByDescending { per.getValue(it).first.size }) {
                         val (sessions, records, _) = per.getValue(m)
                         val u = model.unitOf(m)
-                        LinkRow(m, "${sessions.size} sessions · last ${prettyDay(sessions.last().date)}", records.estimated1Rm?.let { "1RM ${showEstimate(it.value, u)} $u" } ?: NONE) { model.open(Screen.ExerciseDetail(m)) }
+                        LinkRow(m, "${thousands(sessions.size.toLong())} sessions · last ${prettyDay(sessions.last().date)}", records.estimated1Rm?.let { "1RM ${showEstimate(it.value, u)} $u" } ?: NONE) { model.open(Screen.ExerciseDetail(m)) }
                     }
                     val rest = members - done.toSet()
                     if (rest.isNotEmpty()) Text("${rest.size} more not done yet: ${rest.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -759,7 +780,7 @@ fun NoteReviewScreen(model: AppModel, exercise: String?) {
                         "Each line is a note that opens sets of an exercise, with how often it was written. Tap one that is really a variation, such as a grip, to give those sets their own exercise with its own history and PRs. Leave the others alone.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    for (g in sorted) LinkRow("“${g.text}”", "${g.exercise} · " + (existing[g]?.let { "is already $it · " } ?: "") + "last ${prettyDay(g.last)}", "${g.blocks}×") { moving = g }
+                    for (g in sorted) LinkRow("“${g.text}”", "${isolated(g.exercise)} · " + (existing[g]?.let { "is already $it · " } ?: "") + "last ${prettyDay(g.last)}", "${g.blocks}×") { moving = g }
                 }
             }
         }
@@ -871,7 +892,14 @@ fun SummaryScreen(model: AppModel, date: String) {
         }.toMap()
     }
     LaunchedEffect(rolls) { if (rolls.isNotEmpty()) model.markSeen(rolls.keys) }
-    Scaffold(containerColor = pageContainer(), topBar = { BackBar(workout?.name ?: "Workout", model::back) }) { padding ->
+    Scaffold(containerColor = pageContainer(), topBar = { BackBar(shownName(workout?.name ?: ""), model::back) }, bottomBar = {
+        // 2026-12-09 (audit E-11): the page's closing action is pinned in reach, like Start on a template's page, not at the end of a long page.
+        // E-1: "Undo finish" under it for ten minutes (reopens the workout as it was; the same on Home's last-workout card).
+        if (workout != null) Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            MainButton("Done", model::back, Modifier.fillMaxWidth().heightIn(min = 52.dp))
+            if (model.canReopen(date)) QuietButton("Undo finish", model::undoFinish, Modifier.fillMaxWidth(), summary = "Reopens the workout as it was")
+        }
+    }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             if (workout == null) {
                 item { Section("") { Text("Saving…") } }
@@ -884,7 +912,10 @@ fun SummaryScreen(model: AppModel, date: String) {
             val sets = workout.workingCount
             val prs = prRows(listOf(workout), allPrs)
             fun change(now: Double, then: Double?, unit: String, step: Double = 1.0) =
-                if (then == null) "" else (now - then).let { " (" + (if (it >= 0) "+" else "−") + shortNumber(roundHalfUp(kotlin.math.abs(it) / step) * step) + " $unit)" }
+                if (then == null) "" else (now - then).let { " (" + signed(roundHalfUp(it / step) * step, unit) + ")" }
+            // 2026-12-09 (audit D-1): the volume's change in the profile's unit, grouped like the volume it follows ("22,024 lb (+787 lb)"), not raw kilograms.
+            fun volumeChange(now: Double, then: Double?) =
+                if (then == null) "" else (now - then).let { " (" + (if (kotlin.math.abs(it) < 0.5) "same" else (if (it > 0) "+" else "−") + model.volume(kotlin.math.abs(it))) + ")" }
             reward?.let { earned -> item { CelebrationBlock(model, earned) } }
             if (goalLines.isNotEmpty()) item {
                 Section("") {
@@ -919,7 +950,7 @@ fun SummaryScreen(model: AppModel, date: String) {
                     var note by remember(workout.date, workout.notes) { mutableStateOf(workout.notes) }
                     NoteLine(note, { note = it }, onDone = { model.setWorkoutNote(workout.date, note) })
                     LabelValue("Time", countUp(play, 0, workout.durationSeconds.toDouble()) { duration(roundHalfUp(it)) } + change(workout.durationSeconds / 60.0, before?.durationSeconds?.div(60.0), "min"))
-                    LabelValue("Volume", countUp(play, 1, volume) { model.volume(it) } + change(volume, volumeBefore, "kg")) { model.open(Screen.WorkoutDetail(workout.date)) }
+                    LabelValue("Volume", countUp(play, 1, volume) { model.volume(it) } + volumeChange(volume, volumeBefore)) { model.open(Screen.WorkoutDetail(workout.date)) }
                     LabelValue("Working sets", countUp(play, 2, sets) { shortNumber(roundHalfUp(it * 2) / 2.0) } + change(sets, before?.workingCount, "sets", 0.5))
                     LabelValue("PRs", countUp(play, 3, prCount(prs)) { shortNumber(roundHalfUp(it * 2) / 2.0) })
                     // Round 56 (the user's pick): first-time PRs are grey and not counted once the lifter is seasoned, so new exercises get a line of
@@ -990,7 +1021,7 @@ fun SummaryScreen(model: AppModel, date: String) {
                                 val strength = figures?.strength.orEmpty()
                                 val last = figures?.lastTrained.orEmpty()
                                 BodyFigure(strength.filterKeys { it in last }.mapValues { (_, v) -> strengthColour(v, meaning, palette) }, muscleOpen, peekMore = lastLine) { m ->
-                                    strength[m]?.takeIf { m in last }?.let { "${roundHalfUp(it * 100)}% retained" } ?: "not trained"
+                                    strength[m]?.takeIf { m in last }?.let { "${clean.core.percentText(roundHalfUp(it * 100))} retained" } ?: "not trained"
                                 }
                                 Legend("Full", listOf(meaning.full) + palette.reversed(), "Faded")
                             }
@@ -1010,7 +1041,6 @@ fun SummaryScreen(model: AppModel, date: String) {
             }
             item {
                 Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                    MainButton("Done", model::back, Modifier.fillMaxWidth())
                     QuietButton("Open the workout", { model.back(); model.open(Screen.WorkoutDetail(workout.date)) }, Modifier.fillMaxWidth())
                     var sharing by remember { mutableStateOf(false) }
                     QuietButton("Share", { sharing = true }, Modifier.fillMaxWidth())
@@ -1135,7 +1165,7 @@ fun WeekScreen(model: AppModel, monday: String) {
             item {
                 Section("Workouts") {
                     if (list.isEmpty()) Text("None this week.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    for (w in list.reversed()) LinkRow(w.name, prettyDate(w.date), duration(w.durationSeconds)) { model.open(Screen.WorkoutDetail(w.date)) }
+                    for (w in list.reversed()) LinkRow(shownName(w.name), prettyDate(w.date), duration(w.durationSeconds)) { model.open(Screen.WorkoutDetail(w.date)) }
                 }
             }
         }

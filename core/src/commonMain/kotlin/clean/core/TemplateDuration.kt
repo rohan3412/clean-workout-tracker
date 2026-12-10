@@ -18,5 +18,5 @@ fun templateDurations(workouts: List<Workout>): Map<String, Long> =
 /** `~55 min`, `~1 h 20 min`: an estimate rounded to five minutes, never under five. */
 fun estimateText(seconds: Long): String {
     val minutes = maxOf(5L, jRound(seconds / 300.0) * 5)
-    return if (minutes >= 60) "~${minutes / 60} h" + (if (minutes % 60 != 0L) " ${minutes % 60} min" else "") else "~$minutes min"
+    return "~" + durationLong(minutes)
 }

@@ -350,7 +350,7 @@ class Round26Test {
 
     @Test fun theSettingsChoiceSetsTheTierAndFullStoresNothing() {
         val s = launchRich()
-        go { model.stack.clear(); model.settingsPage = PAGE_SOUND; model.open(Screen.Settings) }; settle()
+        go { model.stack.clear(); model.settingsPage = PAGE_LOOK; model.open(Screen.Settings) }; settle()
         showPerformance()
         tap("Balanced"); settle(600)
         until("tier Balanced") { model.performance.value == Performance.Balanced }
@@ -488,7 +488,7 @@ class Round26Test {
         fun s(name: String, dialogs: Boolean = false, step: () -> Unit) {
             try { step(); shot("round26-$prefix-$name", dialogs) } catch (e: Throwable) { File("build/screens/default").apply { mkdirs() }.resolve("round26-$prefix-$name.failed.txt").writeText(e.toString()) }
         }
-        s("01-settings-performance-full") { go { model.stack.clear() }; settle(); go { model.settingsPage = PAGE_SOUND; model.open(Screen.Settings) }; settle(); showPerformance() }
+        s("01-settings-performance-full") { go { model.stack.clear() }; settle(); go { model.settingsPage = PAGE_LOOK; model.open(Screen.Settings) }; settle(); showPerformance() }
         s("02-settings-performance-balanced") { tap("Balanced"); settle(600) }
         s("03-settings-performance-light") { options(Performance.KEY to "light") }
         s("04-whats-new", dialogs = true) { go { model.showWhatsNew() }; settle(800); see("Next") }

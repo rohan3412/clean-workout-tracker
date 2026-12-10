@@ -111,9 +111,9 @@ class Round17Test {
 
     @Test fun theTrainedLineAddsUpEveryWorkout() {
         val first = LocalDate(2026, 4, 3)
-        assertEquals("412 h trained since Apr 2026", trainedLine(412 * 3600L + 600, first))
-        assertEquals("1,203 h trained since Apr 2026", trainedLine(1203 * 3600L, first))
-        assertEquals("20 min trained since Apr 2026", trainedLine(1200, first))
+        assertEquals("412${clean.core.NBSP}h trained since Apr 2026", trainedLine(412 * 3600L + 600, first))
+        assertEquals("1,203${clean.core.NBSP}h trained since Apr 2026", trainedLine(1203 * 3600L, first))
+        assertEquals("20${clean.core.NBSP}min trained since Apr 2026", trainedLine(1200, first))
         assertNull(trainedLine(0, first))
         assertNull(trainedLine(3600, null))
     }
@@ -284,7 +284,7 @@ assertEquals("the search stayed closed", 0, compose.onAllNodes(hasSetTextAction(
         compose.mainClock.advanceTimeBy(1_500); compose.waitForIdle()
         assertEquals(1, count("avatar peek"))
         // 6 workouts of an hour each.
-        assertTrue("wrong words", textCount("6 h trained since ") == 1)
+        assertTrue("wrong words", textCount("6${clean.core.NBSP}h trained since ") == 1)
         val card = compose.onNode(hasTestTag("avatar peek"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("card outside the margins: $card", card.left >= 32f - 1f && card.right <= 800f - 32f + 1f)
         shot("round17-avatar-hold")

@@ -65,6 +65,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onPlaced
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -294,6 +295,9 @@ fun flipWeight(weight: Double, from: String, to: String): String = when {
 fun entryWeight(kg: Double, unit: String): String =
     if (unit == "lb") shortNumber(kgToLb(kg)) else decimalText(kg).removeSuffix(".0")
 
+/** Where the next exercise's card comes to rest after a tick, as a share of the room above the pad: about a third down, so its first open set is near the middle (audit E-5). */
+private const val NEXT_CARD_AT = 0.3f
+
 /** The workout the cards below belong to; null is the workout in progress (`AppModel.liveSlot`). */
 private val LocalDraftSlot = staticCompositionLocalOf<AppModel.DraftSlot?> { null }
 
@@ -332,6 +336,19 @@ private class PadActions(val pad: Pad, val slot: AppModel.DraftSlot, val keys: (
         }
         // After a step (or "Same") the next digit still starts afresh; after anything typed it adds on.
         pad.fresh = key == "+" || key == "-" || key == "same"
+    }
+
+    /** Whether the set the pad is on can be logged from the pad: it is not ticked yet (a ticked one is un-ticked by its row, never by the pad). */
+    fun canLog(): Boolean {
+        val t = pad.target ?: return false
+        val set = slot.draft?.blocks?.getOrNull(keys().indexOf(t.card))?.items?.getOrNull(t.item) as? DraftSet
+        return set != null && !set.done
+    }
+
+    /** 2026-12-09 (audit E-4): ticks the set the pad is on as its row's tick does (rest, buzz, PR badges); the pad stays where it is, as after any tick. */
+    fun log() {
+        val t = pad.target ?: return
+        if (canLog()) pad.ticks[t.card to t.item]?.invoke()
     }
 
     /** Weight, then reps, then the next set's weight, into the next exercise; after the last box the pad closes. */
@@ -391,17 +408,27 @@ fun ActiveScreen(model: AppModel) {
     val focus = (stored["workout.focus"] ?: "off") == "on"
     val list = rememberLazyListState()
     val moving = LocalMotion.current
-    // D10: the next exercise eases to the top on the glide curve (not the stock scroll); a finger on the list wins over it, and a card already at the top stays.
+    // D10, changed 2026-12-09 (audit E-5, the user's pick): the next exercise eases on the glide curve (not the stock scroll) to about a third of the way down the
+    // room above the pad and rest bar, not the very top, so its first open set sits near the middle of the screen where a thumb reaches (the finished card's last
+    // rows stay in sight above it); a finger on the list wins over it, and a card already at or above that place stays.
     LaunchedEffect(next, focus) {
         if (focus || next == null || draft.lastDoneMillis == null) return@LaunchedEffect
-        if (!moving) { list.scrollToItem(next + 1); return@LaunchedEffect }
-        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == next + 1 }
-        if (item != null) {
-            // Round 28: the next card becomes the list's anchor where it stands now, so the finished card above it folding (its height shrinking over the same frames) cannot carry it anywhere: it is then eased to the top by the scroll alone, with no lag and no overshoot below.
-            list.requestScrollToItem(next + 1, -item.offset)
-            list.animateScrollBy((item.offset).toFloat(), Motion.glide())
+        val info = list.layoutInfo
+        val rest = ((info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding) * NEXT_CARD_AT).toInt().coerceAtLeast(0)
+        if (!moving) { list.scrollToItem(next + 1, -rest); return@LaunchedEffect }
+        val item = info.visibleItemsInfo.firstOrNull { it.index == next + 1 }
+        if (item == null) { list.animateScrollToItem(next + 1, -rest); return@LaunchedEffect }
+        // Round 28 held the next card where it stood so the finished card above it folding (its height shrinking over the same frames) could not carry it anywhere.
+        // Here each frame puts the card where the glide says it should be, measured from where it is now, so the fold cannot carry it either and it ends exactly at
+        // its place: an item's offset counts from the top of the room the list leaves, so [rest] below that. A card already above that place is held where it is.
+        val from = item.offset
+        val to = minOf(from, rest)
+        list.scroll {
+            androidx.compose.animation.core.animate(0f, 1f, animationSpec = Motion.glide()) { v, _ ->
+                val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == next + 1 } ?: return@animate
+                scrollBy(now.offset - (from + (to - from) * v))
+            }
         }
-        else list.animateScrollToItem(next + 1)
     }
     // Round 52: opening at the top of the list, the first frame draws the bar, the title and the first exercise; the other cards and the buttons
     // under them come in the next frame. A list coming back to where it was scrolled, or about to scroll to the next exercise (the effect above),
@@ -480,7 +507,7 @@ fun ActiveScreen(model: AppModel) {
     val keys = remember(draft.blocks) { cardKeys(draft.blocks) }
 
     // Weights and reps are typed on the app's own number pad. It closes on Back, and when the phone's keyboard comes up for a name or a note.
-    BackHandler(enabled = pad.target != null) { pad.close() }
+    FrontBackHandler(enabled = pad.target != null) { pad.close() }
     // The inset is read outside composition, so its animation does not redraw the whole screen.
     val ime = WindowInsets.ime
     LaunchedEffect(ime, density) {
@@ -491,7 +518,7 @@ fun ActiveScreen(model: AppModel) {
 
     val summary = model.flag("workout.summary")
     fun finish() {
-        val name = model.draft?.name ?: "Workout"
+        val name = shownName(model.draft?.name ?: "")
         val saved = model.finishWorkout()
         if (saved != null) {
             // D16: the optional finish sound (the chosen one, Rising triad until another is picked), off unless switched on beside the rest sound.
@@ -586,7 +613,7 @@ fun ActiveScreen(model: AppModel) {
             }
         },
     ) { padding ->
-        RestDisplay(model, draft, { restOptions = true }, Modifier.padding(padding), above = padDp, onBarHeight = { restBarPx = it }, solid = appSolid) {
+        RestDisplay(model, draft, { restOptions = true }, Modifier.padding(padding), above = padDp, onBarHeight = { restBarPx = it; pad.restBar = it }, solid = appSolid) {
         BoxWithConstraints(Modifier.fillMaxSize().hazeSource(haze)) {
         if (focus) Box(Modifier.fillMaxSize().padding(bottom = padDp + restBarDp)) { FocusPages(
             model, workouts, draft, keys, pad, next, pager, offerUndo,
@@ -631,7 +658,9 @@ fun ActiveScreen(model: AppModel) {
         val rpeNow = pad.target?.let { t -> (draft.blocks.getOrNull(keys.indexOf(t.card))?.items?.getOrNull(t.item) as? DraftSet)?.rpe }.orEmpty()
         DisposableEffect(pad) { onDispose { pad.height = 0 } }
         Box(Modifier.testTag("number pad").onGloballyPositioned { pad.bounds = it.boundsInWindow() }.onSizeChanged { pad.height = it.height }) {
-            Keypad(pad.meta, if (rpeOn) rpeNow else null, padActions::key, { value -> padActions.set { it.copy(rpe = value) } }, padActions::next, onHide = pad::close)
+            // canLog reads the draft here, so the key greys out the moment its set is ticked.
+            val canLog = pad.target?.let { t -> draft.blocks.getOrNull(keys.indexOf(t.card))?.items?.getOrNull(t.item) }.let { it is DraftSet && !it.done }
+            Keypad(pad.meta, if (rpeOn) rpeNow else null, padActions::key, { value -> padActions.set { it.copy(rpe = value) } }, padActions::next, onHide = pad::close, canLog = canLog, onLog = padActions::log)
         }
     }
     RowDialogHost(rowDialogs)
@@ -725,7 +754,9 @@ private fun WorkoutTitle(model: AppModel, draft: Draft) {
     Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
         val nameStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
         if (card != null && !editing) MorphText(
-            androidx.compose.ui.text.AnnotatedString(draft.name), "name", Modifier.clickable(onClickLabel = "Rename workout") { editing = true }, onPage = true, style = nameStyle, maxLines = 1,
+            androidx.compose.ui.text.AnnotatedString(shownName(draft.name)), "name", Modifier.clickable(onClickLabel = "Rename workout") { editing = true }, onPage = true, style = nameStyle, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            // 2026-12-09 (audit R-7): a blank name reads "Workout" in grey, so there is always something to tap to rename.
+            color = if (draft.name.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else androidx.compose.ui.graphics.Color.Unspecified,
         ) else if (card != null) {
             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
             var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(draft.name, androidx.compose.ui.text.TextRange(draft.name.length))) }
@@ -818,13 +849,15 @@ private fun FocusHeader(model: AppModel, block: DraftBlock, info: FocusInfo?, po
         }
         Text("Set ${info.number} of ${info.total}${info.side?.let { " · $it" }.orEmpty()}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         @Composable
-        fun Value(text: String, typed: Boolean, unit: String, reps: Boolean, spoken: String) {
-            Row(Modifier.clickable(onClickLabel = "Edit") { info.onEdit(reps) }.minTouch().semantics(mergeDescendants = true) { contentDescription = spoken }, verticalAlignment = Alignment.Bottom) {
+        fun RowScope.Value(text: String, typed: Boolean, unit: String, reps: Boolean, spoken: String) {
+            // 2026-12-09 (audit R-2): each value takes its own share of the line, on one line, stepping down in size rather than breaking inside its digits.
+            val fit = rememberFitScale(text)
+            Row(Modifier.weight(1f, fill = false).clickable(onClickLabel = "Edit") { info.onEdit(reps) }.minTouch().semantics(mergeDescendants = true) { contentDescription = spoken }, verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text.ifEmpty { NONE }, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, maxLines = 1,
-                    color = if (typed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lightAlpha(0.5f, 0.9f)),
+                    text.ifEmpty { NONE }, Modifier.weight(1f, fill = false), style = fit.fitted(MaterialTheme.typography.displaySmall), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, onTextLayout = fit::onLayout,
+                    color = if (typed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hintAlpha()),
                 )
-                if (unit.isNotEmpty()) Text(" $unit", Modifier.padding(bottom = Space.s), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (unit.isNotEmpty()) Text(" $unit", Modifier.padding(bottom = Space.s), maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -1103,6 +1136,8 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
     var menu by remember { mutableStateOf(false) }
     var editingSticky by remember { mutableStateOf(false) }
     var replacing by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
     var explaining by remember { mutableStateOf(false) }
     var progressing by remember { mutableStateOf(false) }
@@ -1196,6 +1231,18 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
         onChange(block.copy(items = items))
     }
 
+    /**
+     * 2026-12-09 (audit E-2): a tap on last time's set copies it into the boxes of an open set, with a light tick and "Last time copied" in the Undo bar, so what was
+     * typed there comes back. A ticked set is never touched (its cell is not a button), and a set already showing those numbers changes nothing.
+     */
+    fun copyLast(index: Int, set: DraftSet, weight: String, reps: String) {
+        if (set.done || (set.weight == weight && set.reps == reps)) return
+        val before = owner.draft
+        replace(index, set.copy(weight = weight, reps = reps))
+        model.buzz(Haptic.Tick)
+        if (before != null) onUndo("Last time copied") { owner.put(before) }
+    }
+
     val linked = MaterialTheme.colorScheme.tertiary
     // 1 while picked up, 0 otherwise: the card grows a little and throws a shadow.
     val lift by animateFloatAsState(if (reorder.lifted) 1f else 0f, if (LocalMotion.current) Motion.short() else snap(), label = "lift")
@@ -1246,6 +1293,8 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 }.clickable(nameSource, if (reorder.collapsed) null else LocalIndication.current) { if (!reorderNow.collapsed) model.open(Screen.ExerciseDetail(block.exercise, tab = WORKOUT_EXERCISE_TAB)) },
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
+                // R-11: a folded row is 52 dp tall, so its name keeps to one line.
+                maxLines = if (reorder.collapsed) 1 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             IconButton(onClick = { menu = true }) { Icon(CleanIcons.More, "Exercise options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -1278,12 +1327,19 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
             if (!correcting) SheetRow("Rest timer", CleanIcons.TimerLine, value = restLabel(model.restFor(block.exercise))) { menu = false; resting = true }
             SheetGap()
             SheetRow("Switch variation", CleanIcons.Swap) { menu = false; switching = true }
+            // 2026-12-09 (audit E-3): the end-of-list button is far from the middle of a long workout, so the new exercise can be asked for from the card it follows.
+            SheetRow("Add exercise after this", CleanIcons.Add) { menu = false; adding = true }
             SheetRow("Replace exercise", CleanIcons.Refresh) { menu = false; replacing = true }
             SheetRow("Move up", CleanIcons.Up, enabled = reorder.canUp) { menu = false; reorder.move(-1) }
             SheetRow("Move down", CleanIcons.Down, enabled = reorder.canDown) { menu = false; reorder.move(1) }
             SheetRow(if (block.superset == null) "Superset with the next exercise" else "Take out of the superset", CleanIcons.Link, enabled = block.superset != null || reorder.canDown) { menu = false; reorder.superset() }
             SheetGap()
-            SheetRow("Remove exercise", CleanIcons.Delete, danger = true) { menu = false; onChange(null) }
+            // 2026-12-09 (audit E-7): losing logged sets of a lift asks first (a card with none done goes at once); the Undo bar is the net either way.
+            val doneSets = block.items.count { it is DraftSet && it.done }
+            SheetRow(if (doneSets == 0) "Remove exercise" else "Remove exercise and its ${if (doneSets == 1) "1 done set" else "$doneSets done sets"}", CleanIcons.Delete, danger = true) {
+                menu = false
+                if (doneSets == 0) onChange(null) else removing = true
+            }
         }
         // While an exercise is being dragged only the names show; the rest folds away and unfolds again.
         val fold = LocalMotion.current
@@ -1327,7 +1383,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 val goalShare = remember(sessions, goal, loadType, bodyweights, rule) { exerciseGoalProgress(sessions, goal.first, goal.second, rule, loadType, bodyweights::at, LocalDate.now())?.fraction }
                 val sign = when (loadType) { LoadType.BODYWEIGHT -> "+"; LoadType.ASSISTED -> "−"; else -> "" }
                 Text(
-                    "Goal $sign${showWeight(goal.first, unit)} × ${goal.second}" + (goalShare?.let { " · ${roundHalfUp(it * 100)} %" } ?: ""),
+                    "Goal $sign${showWeight(goal.first, unit)} × ${goal.second}" + (goalShare?.let { " · ${clean.core.percentText(roundHalfUp(it * 100))}" } ?: ""),
                     Modifier.clickable { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }.padding(horizontal = Space.l, vertical = Space.xxs),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1363,7 +1419,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 // A name from the list, or a colour of the user's own; the text turns dark on a light band.
                 val band = stickyBand(stickyColor, LocalLook.current.dark)
                 Text(
-                    sticky, fontWeight = FontWeight.Bold, color = band.readableOn(),
+                    sticky, fontWeight = FontWeight.Bold, color = band.readableOn(), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = Space.m, vertical = Space.xs).fillMaxWidth().clip(cardShape()).background(band).clickable { editingSticky = true }.padding(horizontal = Space.l, vertical = Space.s),
                 )
             }
@@ -1553,7 +1609,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                 previous = w.before?.let { setValues(it, unit) }, hintWeight = w.hintWeight, hintReps = w.hintReps,
                                 highlight = w.index == nextItem, focus = w.focus, bounds = rowAt(w.index),
                                 onFocus = { reps -> focusManager.clearFocus(); pad.focus(id, w.index, reps) },
-                                onPrevious = if (w.before == null) null else ({ replace(w.index, w.item.copy(weight = w.lastWeight.orEmpty(), reps = w.lastReps.orEmpty())) }),
+                                onPrevious = if (w.before == null || w.item.done) null else ({ copyLast(w.index, w.item, w.lastWeight.orEmpty(), w.lastReps.orEmpty()) }),
                                 onTick = {
                                     val s = w.item
                                     if (s.done) replace(w.index, s.copy(done = false, rest = 0, ticked = 0))
@@ -1590,6 +1646,9 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             val mixed = right != null && right.item.type != item.type
                             val leftHalf = half("Left", v, mixed)
                             val rightHalf = right?.let { half("Right", it, mixed) }
+                            // The pad's log key ticks the half it is on (E-4).
+                            SideEffect { pad.ticks[id to index] = leftHalf.onTick; if (rightAt != null && rightHalf != null) pad.ticks[id to rightAt] = rightHalf.onTick }
+                            DisposableEffect(pad, id, index, rightAt) { onDispose { pad.ticks.remove(id to index); if (rightAt != null) pad.ticks.remove(id to rightAt) } }
                             val nextHalf = if (!leftHalf.set.done) leftHalf else rightHalf?.takeIf { !it.set.done }
                             if (slot != null && focusInfo == null && nextHalf != null) focusInfo = focusOf(if (nextHalf === leftHalf) v else right!!, nextHalf.side, nextHalf.set, nextHalf.previous, nextHalf.onFocus, nextHalf.onTick)
                             PairRow(
@@ -1623,6 +1682,8 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                 else replace(index, item.copy(weight = taken.weight, reps = taken.reps, done = true))
                             }
                         }
+                        SideEffect { pad.ticks[id to index] = tickIt }
+                        DisposableEffect(pad, id, index) { onDispose { pad.ticks.remove(id to index) } }
                         val editIt = { reps: Boolean -> focusManager.clearFocus(); pad.focus(id, index, reps) }
                         if (slot != null && focusInfo == null && !item.done) focusInfo = focusOf(v, null, item, before?.let { setValues(it, unit) }, editIt, tickIt)
                         SetRow(
@@ -1658,7 +1719,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             // The next set of a timed exercise can be timed with a stopwatch, which fills its seconds.
                             onTimer = if (timed && index == nextItem) ({ timing = index to parseNumber(hintReps)?.toInt()?.takeIf { it > 0 } }) else null,
                             timerRunning = model.stopwatchStart != null,
-                            onPrevious = if (before == null) null else ({ replace(index, item.copy(weight = lastWeight.orEmpty(), reps = lastReps.orEmpty())) }),
+                            onPrevious = if (before == null || item.done) null else ({ copyLast(index, item, lastWeight.orEmpty(), lastReps.orEmpty()) }),
                             onRecord = {
                                 model.message = listOfNotNull(
                                     records.weight?.let { "Best weight before: ${showWeight(it.value, unit)} $unit × ${it.reps}" },
@@ -1688,6 +1749,8 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
         }
     }
 
+    if (removing) Confirm("Remove exercise?", "${block.exercise} and its ticked sets come out of this workout. The Undo bar can bring them back for a few seconds.", "Remove", { onChange(null) }) { removing = false }
+    if (adding) ExercisePicker(model, workouts, title = "Add exercise", onPick = { model.addExercise(it, owner, after = block.id); adding = false }, onDismiss = { adding = false })
     if (replacing) ExercisePicker(model, workouts, replacing = block.exercise, onPick = {
         // A card logged left and right stays so; an exercise switched on starts paired.
         val replaced = block.copy(exercise = it, targets = emptyList(), paired = block.paired || model.sidesOf(it))
@@ -2014,7 +2077,7 @@ private fun SetRow(
     val feel = LocalFeel.current
     LaunchedEffect(set.done) {
         if (set.done && !was) {
-            if (feel.tick != "off") haptic(Haptic.Confirm)
+            if (feel.tick != "off") haptic(Haptic.Set)
             if (motion && beatsNow) launch {
                 rise.snapTo(0f)
                 rise.animateTo(1f, Motion.beatRise())
@@ -2076,7 +2139,16 @@ private fun SetRow(
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(previous, Modifier.clickable(enabled = onPrevious != null) { onPrevious?.invoke() }, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (aimed) 2 else 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                // 2026-12-09 (audit R-3): last time's set is never cut to "84.5 kg × …". When it does not fit it loses its unit (the KG / LB
+                // header names it), and if even that does not fit it may take a second line; a screen reader still hears the unit.
+                var squeeze by remember(previous) { mutableStateOf(0) }
+                val unitAt = previous.text.indexOf(" $unit ×")
+                val shownPrevious = if (squeeze == 1 && unitAt >= 0) previous.subSequence(0, unitAt) + previous.subSequence(unitAt + 1 + unit.length, previous.length) else previous
+                Text(
+                    shownPrevious, Modifier.clickable(enabled = onPrevious != null, onClickLabel = "Copy last time") { onPrevious?.invoke() }.then(if (squeeze == 1) Modifier.semantics { contentDescription = previous.text } else Modifier),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (aimed || squeeze == 2) 2 else 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
+                    onTextLayout = { if (squeeze < 2 && it.isLineEllipsized(it.lineCount - 1)) squeeze = if (squeeze == 0 && unitAt >= 0) 1 else 2 },
+                )
                 if (onTimer != null) Box(Modifier.minTouch().clickable(onClick = onTimer), contentAlignment = Alignment.Center) {
                     Icon(CleanIcons.TimerLine, "Time this set", tint = if (timerRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -2575,7 +2647,7 @@ private fun SideHalf(h: Half, unit: String, loadType: LoadType, modifier: Modifi
     val feel = LocalFeel.current
     LaunchedEffect(h.set.done) {
         if (h.set.done && !was) {
-            if (feel.tick != "off") haptic(Haptic.Confirm)
+            if (feel.tick != "off") haptic(Haptic.Set)
             if (motion) {
                 pop.snapTo(0.75f)
                 pop.animateTo(1f, Motion.reward())
@@ -2643,7 +2715,7 @@ private fun SideHalf(h: Half, unit: String, loadType: LoadType, modifier: Modifi
                 }
             }
             Text(
-                h.previous ?: NONE, Modifier.padding(start = Space.s).clickable(enabled = h.onPrevious != null) { h.onPrevious?.invoke() },
+                h.previous ?: NONE, Modifier.padding(start = Space.s).clickable(enabled = h.onPrevious != null, onClickLabel = "Copy last time") { h.onPrevious?.invoke() },
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -2667,7 +2739,11 @@ private class Pad {
     var bounds: Rect? = null
     /** The pad's height in px while it is up (zero otherwise): the list leaves this much room at its end, so it scrolls under the pad. */
     var height by mutableStateOf(0)
-    val fields = HashMap<Any, Rect>()
+    /** 2026-12-09 (audit E-6): the rest bar's height in px while it floats above the pad (zero otherwise), so a box brought into view clears it too. */
+    var restBar = 0
+    val fields = HashMap<Any, androidx.compose.ui.layout.LayoutCoordinates>()
+    /** 2026-12-09 (audit E-4): each set's own tick (card id and item), registered by its card, so the pad's log key does exactly what the row's tick does. */
+    val ticks = HashMap<Pair<String, Int>, () -> Unit>()
 
     /** The one way the pad goes away: no box is left in edit mode. What was typed stays in the box. */
     fun close() {
@@ -2697,7 +2773,7 @@ private fun Modifier.closePadOnTap(pad: Pad): Modifier = composed {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (pad.target == null) return@awaitEachGesture
             val at = down.position + origin
-            if (pad.bounds?.contains(at) == true || pad.fields.values.any { it.contains(at) }) return@awaitEachGesture
+            if (pad.bounds?.contains(at) == true || pad.fields.values.any { it.isAttached && it.boundsInWindow().contains(at) }) return@awaitEachGesture
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
@@ -2718,7 +2794,8 @@ private fun Modifier.padGround(): Modifier = composed {
     val pad = LocalPad.current
     val me = remember { Any() }
     if (pad != null) DisposableEffect(pad) { onDispose { pad.fields.remove(me) } }
-    onGloballyPositioned { if (pad != null) pad.fields[me] = it.boundsInWindow() }
+    // G-11: the live coordinates are kept (when placed) and the window bounds are worked out only when a finger lands, not for every box on every frame of a scroll.
+    this.onPlaced { if (pad != null) pad.fields[me] = it }
 }
 
 /** A weight or reps box. Tapping it opens the app's own number pad, not the phone's keyboard. */
@@ -2733,7 +2810,8 @@ private fun PadField(value: String, placeholder: String, focused: Boolean, modif
         if (focused) {
             // Once the pad has its height (the frame after it appears), the box is brought clear of the whole pad, which floats over the list.
             androidx.compose.runtime.withFrameNanos { }
-            requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), size.height + (padFor?.height ?: 0).toFloat()))
+            // 2026-12-09 (audit E-6): the rest bar floats above the pad, and bring-into-view ignores the list's own bottom room, so it is added here.
+            requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), size.height + (padFor?.let { it.height + it.restBar } ?: 0).toFloat()))
         }
     }
     val skin = workoutSkin()
@@ -2743,9 +2821,11 @@ private fun PadField(value: String, placeholder: String, focused: Boolean, modif
             .clickable(onClickLabel = "Edit", onClick = onClick).semantics { contentDescription = description }.padding(vertical = Space.s, horizontal = Space.xs),
         contentAlignment = Alignment.Center,
     ) {
+        // A box holds up to 8 characters ("12345.75") in a space of about 68 dp, so at the largest text it may step down to half before it would cut a digit.
+        val fit = rememberFitScale(value, least = 0.5f)
         Text(
-            value.ifEmpty { placeholder }, maxLines = 1, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-            color = if (value.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lightAlpha(0.5f, 0.9f)) else tint ?: MaterialTheme.colorScheme.onSurface,
+            value.ifEmpty { placeholder }, maxLines = 1, softWrap = false, style = fit.fitted(MaterialTheme.typography.titleMedium), fontWeight = FontWeight.Bold, onTextLayout = fit::onLayout,
+            color = if (value.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hintAlpha()) else tint ?: MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -2755,7 +2835,7 @@ private fun PadField(value: String, placeholder: String, focused: Boolean, modif
  * up and a step down (a weight step, or one rep), and on to the next box.
  */
 @Composable
-private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: (String) -> Unit, onNext: () -> Unit, onHide: () -> Unit) {
+private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: (String) -> Unit, onNext: () -> Unit, onHide: () -> Unit, canLog: Boolean = false, onLog: (() -> Unit)? = null) {
     val haptic = rememberHaptic()
     // [rpe] is the set's value ("" for none); null when the user has switched RPE off.
     var picking by remember { mutableStateOf(false) }
@@ -2763,7 +2843,7 @@ private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: 
     @Composable
     fun RowScope.Key(label: String, side: Boolean = false, main: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, spoken: String = label, width: Float = 1f, onClick: () -> Unit) {
         val back = when {
-            main -> MaterialTheme.colorScheme.primary
+            main -> MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
             side -> skin.keyFill
             else -> Color.Transparent
         }
@@ -2817,12 +2897,14 @@ private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: 
                 else Spacer(Modifier.weight(1f))
                 Key("⌫", side = true, spoken = "Delete") { onKey("back") }
             }
-            // The close key under 7, 0 under 8, the point under 9; the two columns to the right are empty on this row.
+            // The close key under 7, 0 under 8, the point under 9; the two columns to the right are the log key (2026-12-09, audit E-4, the user's pick: a set is
+            // typed and logged without the thumb leaving the pad; the tick does not move the pad, round 27), or empty where nothing is ticked (the Correct page).
             Row {
                 Key("Hide", side = true, icon = CleanIcons.ChevronDown, spoken = "Close keyboard", onClick = onHide)
                 Key("0") { onKey("0") }
                 Key(".", enabled = meta.decimal, spoken = "Decimal point") { onKey(".") }
-                Spacer(Modifier.weight(2f))
+                if (onLog != null) Key("Log", main = true, enabled = canLog, icon = CleanIcons.Check, spoken = "Log this set", width = 2f, onClick = onLog)
+                else Spacer(Modifier.weight(2f))
             }
         }
     }
@@ -2878,13 +2960,18 @@ fun ExercisePicker(
 /** The small "Do next" at the end of a picker row: the exercise goes right after the one being done now instead of to the end. */
 @Composable
 private fun DoNext(exercise: String, onClick: () -> Unit) {
-    Row(
-        Modifier.heightIn(min = 36.dp).tile(PillShape).clip(PillShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Do $exercise next" }.padding(horizontal = Space.m),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
+    // 2026-12-09 (audit E-8): drawn 36 dp high, but its hit area is 48 dp, so a near miss does not add the exercise to the end of the workout.
+    Box(
+        Modifier.reach().clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).semantics { contentDescription = "Do $exercise next" },
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(CleanIcons.Forward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Do next", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(
+            Modifier.heightIn(min = 36.dp).tile(PillShape).clip(PillShape).padding(horizontal = Space.m),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            Icon(CleanIcons.Forward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Do next", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 /**
@@ -2923,8 +3010,8 @@ fun CorrectScreen(model: AppModel) {
             model.back()
         }
     }
-    BackHandler(enabled = pad.target != null) { pad.close() }
-    BackHandler(enabled = pad.target == null) { leave() }
+    FrontBackHandler(enabled = pad.target != null) { pad.close() }
+    FrontBackHandler(enabled = pad.target == null) { leave() }
     val start = draft.pastDate?.let { clean.core.parseStrongDate(it) }
     val seconds = draft.pastSeconds ?: 0L
     val timesOk = start != null && seconds > 0

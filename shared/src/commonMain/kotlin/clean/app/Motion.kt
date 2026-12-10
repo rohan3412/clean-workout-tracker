@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
@@ -94,9 +95,23 @@ object Motion {
         if (t < 1f / 6f) 0.4f * Accelerate.transform(t * 6f) else 0.4f + 0.6f * Decelerate.transform((t - 1f / 6f) * 1.2f)
     }
 
-    /** The container's bounds, and everything that moves with them: Material 3's emphasized curve both ways. */
+    /**
+     * The part of [CARD_TO_PAGE] the change under way still has to run (audit round 6, L-4): 1 for a whole change; when Back (or a tap) turns a
+     * change round part-way it is the share of the way the container had made, so it retraces only what it travelled instead of starting a
+     * full 500 ms again from the turning point. Set by [MorphClip.begin] and back to 1 when the change has settled. Everything on the clock reads
+     * it ([clockMillis], [clockEasing]), so it stays one clock: every box, fade and the tab bar are turned round together.
+     */
+    @kotlin.concurrent.Volatile var clockShare = 1f
+    /** A turned-round change is never shorter than this share of the clock (a Back in the first frames is a quick retrace, not a cut). */
+    const val CLOCK_SHARE_MIN = 0.08f
+    /** How long the change under way runs: [CARD_TO_PAGE] whole, less when it was turned round part-way. */
+    fun clockMillis(): Int = (CARD_TO_PAGE * clockShare).toInt().coerceAtLeast(1)
+    /** The curve of the change under way: [Emphasized] whole; a retrace leaves at speed (the container is already moving) and settles, [Decelerate]. */
+    fun clockEasing(): androidx.compose.animation.core.Easing = if (clockShare >= 1f) Emphasized else Decelerate
+
+    /** The container's bounds, and everything that moves with them: Material 3's emphasized curve both ways (a change turned round part-way retraces, see [clockShare]). */
     @Suppress("UNUSED_PARAMETER")
-    fun <T> cardBounds(forward: Boolean): TweenSpec<T> = tween(CARD_TO_PAGE, easing = Emphasized)
+    fun <T> cardBounds(forward: Boolean): TweenSpec<T> = tween(clockMillis(), easing = clockEasing())
     /** The card's content by how far the container has grown (0 the card, 1 the page): gone by [CARD_FADE_SHARE]. */
     fun cardContentAlpha(grown: Float): Float = (1f - grown / CARD_FADE_SHARE).coerceIn(0f, 1f)
     /** The page's content: in from [CARD_FADE_SHARE] to [PAGE_IN_BY], so Back takes it away first, the same way reversed. */
@@ -104,8 +119,8 @@ object Motion {
     const val PAGE_IN_BY = 0.8f
     /** What is on both the card and the page but not alike (a title, a number, a chart) crosses over while it travels. */
     // Fades only (nothing that moves has a window of its own): the cross-fade of what is on both sides, and a row going below the page.
-    fun morphIn(): TweenSpec<Float> = tween(CARD_TO_PAGE / 2, delayMillis = CARD_TO_PAGE / 4, easing = Emphasized)
-    fun morphOut(): TweenSpec<Float> = tween(CARD_TO_PAGE / 2, delayMillis = CARD_TO_PAGE / 4, easing = Emphasized)
+    fun morphIn(): TweenSpec<Float> = tween(clockMillis() / 2, delayMillis = clockMillis() / 4, easing = clockEasing())
+    fun morphOut(): TweenSpec<Float> = tween(clockMillis() / 2, delayMillis = clockMillis() / 4, easing = clockEasing())
     /**
      * Words that travel between a card and its page cross over in the middle of the way, by how far the container has grown (0 the card,
      * 1 the page): the card's version is gone from [TEXT_OUT_FROM] to [TEXT_OUT_TO], the page's comes in from [TEXT_IN_FROM] to [TEXT_IN_TO],
@@ -118,8 +133,8 @@ object Motion {
     fun textOut(grown: Float): Float = 1f - ((grown - TEXT_OUT_FROM) / (TEXT_OUT_TO - TEXT_OUT_FROM)).coerceIn(0f, 1f)
     fun textIn(grown: Float): Float = ((grown - TEXT_IN_FROM) / (TEXT_IN_TO - TEXT_IN_FROM)).coerceIn(0f, 1f)
     /** A row going below the page by itself fades only late in the way, 250 to 450 ms of the 500, so nothing is left when it ends (Back: 50 to 250 ms) */
-    fun rowOut(): TweenSpec<Float> = tween(CARD_TO_PAGE * 2 / 5, delayMillis = CARD_TO_PAGE / 2, easing = LinearEasing)
-    fun rowIn(): TweenSpec<Float> = tween(CARD_TO_PAGE * 2 / 5, delayMillis = CARD_TO_PAGE / 10, easing = LinearEasing)
+    fun rowOut(): TweenSpec<Float> = tween(clockMillis() * 2 / 5, delayMillis = clockMillis() / 2, easing = LinearEasing)
+    fun rowIn(): TweenSpec<Float> = tween(clockMillis() * 2 / 5, delayMillis = clockMillis() / 10, easing = LinearEasing)
     /**
      * The way of a History row's name, date and PR count between the row and its card, so no two of them ever cross: on opening the box first
      * moves up or down to its line (the first [LEG_SPLIT] of its way) and only then sideways and in size, on Back sideways first and then
@@ -140,12 +155,13 @@ object Motion {
     const val LEG_SAMPLES = 50
     fun legged(initial: androidx.compose.ui.geometry.Rect, target: androidx.compose.ui.geometry.Rect, forward: Boolean): androidx.compose.animation.core.FiniteAnimationSpec<androidx.compose.ui.geometry.Rect> =
         androidx.compose.animation.core.keyframes {
-            durationMillis = CARD_TO_PAGE
+            durationMillis = clockMillis()
             // The legs on the container's own clock: the box is where [leggedAt] puts it for the eased progress at each step of the time.
-            for (i in 1 until LEG_SAMPLES) leggedAt(initial, target, forward, Emphasized.transform(i / LEG_SAMPLES.toFloat())) at (CARD_TO_PAGE * i / LEG_SAMPLES)
+            val easing = clockEasing()
+            for (i in 1 until LEG_SAMPLES) leggedAt(initial, target, forward, easing.transform(i / LEG_SAMPLES.toFloat())) at (clockMillis() * i / LEG_SAMPLES)
         }
     /** The tabs page stays under the growing container until it is done (opening), and is there from the first frame going back. */
-    fun <T> tabsHold(forward: Boolean): TweenSpec<T> = if (forward) tween(1, delayMillis = CARD_TO_PAGE) else tween(1)
+    fun <T> tabsHold(forward: Boolean): TweenSpec<T> = if (forward) tween(1, delayMillis = clockMillis()) else tween(1)
 
     fun <T> blinkOutSpec(): TweenSpec<T> = tween(BLINK_OUT_MS, easing = LinearEasing)
     /** The incoming half, starting [delay] ms in: after the outgoing half for a swap, at once for a thing appearing on its own. */
@@ -329,6 +345,73 @@ object Motion {
     /** The search field closing: quicker than it opens and accelerating away, so it is gone as the keyboard goes (Round 29). */
     const val SEARCH_OUT = 140
     fun <T> searchOut(): TweenSpec<T> = tween(scaled(SEARCH_OUT), easing = Accelerate)
+    // Audit round 6 (L-13, 2026-12-10): what screens used to type for themselves, by name, values unchanged. No other file holds a duration or a damping number (OneLookTest).
+    /** The Workout sheet coming up and going on a tap outside or Back. */
+    const val SHEET_MOVE = 280
+    fun <T> sheetMove(): TweenSpec<T> = tween(scaled(SHEET_MOVE), easing = FastOutSlowInEasing)
+    /** The page behind a sheet shrinking and dimming a little. */
+    const val SHEET_DEPTH = 200
+    fun <T> sheetDepth(): TweenSpec<T> = tween(scaled(SHEET_DEPTH), easing = FastOutSlowInEasing)
+    /** A sheet let go with a flick faster than this (px/s, downwards) closes whatever the distance. */
+    const val FLICK = 1800f
+    /**
+     * A sheet dragged shut carries on at the finger's speed and slides off, never springing back against it (audit round 6, L-5): critically damped, so
+     * there is no bounce. [visibilityThreshold] is how near its end it counts as there (a pixel; for a 0..1 share pass something finer).
+     */
+    fun sheetLeave(visibilityThreshold: Float = 1f): SpringSpec<Float> = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = visibilityThreshold)
+    /** The dock lowering and shortening while a page scrolls down. */
+    const val DOCK_SQUEEZE = 220
+    fun <T> dockSqueeze(): TweenSpec<T> = tween(scaled(DOCK_SQUEEZE), easing = FastOutSlowInEasing)
+    /** The plus turning an eighth of a turn into a cross while a sheet is up. */
+    const val PLUS_TURN = 220
+    fun <T> plusTurn(): TweenSpec<T> = tween(scaled(PLUS_TURN), easing = FastOutSlowInEasing)
+    /** A tab's name nodding when its tab is tapped again to go to the top: down over [NOD_IN], back over [NOD_OUT]. */
+    const val NOD_IN = 110
+    const val NOD_OUT = 140
+    fun <T> nodIn(): TweenSpec<T> = tween(scaled(NOD_IN), easing = FastOutSlowInEasing)
+    fun <T> nodOut(): TweenSpec<T> = tween(scaled(NOD_OUT), easing = FastOutSlowInEasing)
+    /** One way of the dock's breathing while a workout runs; linear. */
+    const val DOCK_PULSE = 900
+    fun <T> dockPulse(): TweenSpec<T> = tween(scaled(DOCK_PULSE), easing = LinearEasing)
+    /** The week pill fading in and (slower) away. */
+    const val NOTE_IN = 200
+    const val NOTE_OUT = 400
+    fun <T> noteIn(): TweenSpec<T> = tween(scaled(NOTE_IN), easing = FastOutSlowInEasing)
+    fun <T> noteOut(): TweenSpec<T> = tween(scaled(NOTE_OUT), easing = FastOutSlowInEasing)
+    /** Home's first cards rising on a cold start. */
+    const val COLD_RISE = 320
+    fun <T> coldRise(): TweenSpec<T> = tween(scaled(COLD_RISE), easing = FastOutSlowInEasing)
+    /** A fling that met the end of a list going out and back: a light spring with a hint of give. */
+    fun <T> flingEnd(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+    /** The glint across a badge that has just been earned (Profile). */
+    const val GLINT = 700
+    fun <T> glint(): TweenSpec<T> = tween(scaled(GLINT), easing = Standard)
+    /** The wash behind a Settings heading found by a search: in, held, out. */
+    const val WASH_IN = 180
+    const val WASH_OUT = 700
+    fun <T> washIn(): TweenSpec<T> = tween(scaled(WASH_IN), easing = FastOutSlowInEasing)
+    fun <T> washOut(): TweenSpec<T> = tween(scaled(WASH_OUT), easing = FastOutSlowInEasing)
+    /** A change flashed by a chip in Settings fading away. */
+    const val WASH_FADE = 900
+    fun <T> washFade(): TweenSpec<T> = tween(scaled(WASH_FADE), easing = FastOutSlowInEasing)
+    /** The activity chart's fresh day drawing in. */
+    const val FRESH_DAY = 500
+    fun <T> freshDay(): TweenSpec<T> = tween(scaled(FRESH_DAY), easing = FastOutSlowInEasing)
+    /** A chart's newest point growing. */
+    const val POINT_GROW = 500
+    fun <T> pointGrow(): TweenSpec<T> = tween(scaled(POINT_GROW), easing = Standard)
+    /** The month labels' pill showing while the activity chart scrolls. */
+    const val MONTHS_PILL = 300
+    fun <T> monthsPill(): TweenSpec<T> = tween(scaled(MONTHS_PILL), easing = FastOutSlowInEasing)
+    /** One look changing into another (the theme's cross-fade). */
+    const val THEME_FADE = 250
+    fun <T> themeFade(): TweenSpec<T> = tween(scaled(THEME_FADE), easing = FastOutSlowInEasing)
+    /** The page's tint taking the running workout's colour and giving it back. */
+    const val RUN_TINT = 300
+    fun <T> runTint(): TweenSpec<T> = tween(scaled(RUN_TINT), easing = FastOutSlowInEasing)
+    /** The thumb of a segmented control gliding to the chosen option. */
+    const val THUMB = 260
+    fun <T> thumb(): TweenSpec<T> = tween(scaled(THUMB), easing = FastOutSlowInEasing)
     /** The dip under a press. */
     fun <T> press(): SpringSpec<T> = spring(stiffness = Spring.StiffnessMedium)
     /** The dip under a press that starts as the finger lands. */

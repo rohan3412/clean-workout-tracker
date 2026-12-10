@@ -447,7 +447,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                     ) { m -> sets[m]?.let { setsText(shortNumber(roundHalfUp(it * 10) / 10.0)) } ?: "not trained" }
                 }
                 // The time frame sits under the figure, so the figure stays where it is from one view to the next.
-                Segmented(listOf(7L, 30L, 90L, 0L), days, { if (it == 0L) "All" else if (it == 7L) "Week" else "${it}d" }) { model.muscleDays = it }
+                Segmented(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
                 Legend("Less", palette, "More", blended = true)
                 val ranked = Muscle.entries.sortedByDescending { sets[it] ?: 0.0 }
                 val ranges by model.setRanges.collectAsState()
@@ -513,8 +513,8 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         strength.filterKeys { it in last }.mapValues { (_, v) -> colour(v) }, open,
                         headColours = headColours(openGroup?.let { colour(strength[it] ?: STRENGTH_FLOOR) } ?: meaning.full, false), open = openGroup, onHead = openHead, headTip = headTip, zoomable = true, slide = slide, peekMore = lastTrainedLine,
                         sideColours = limbs, headSideColours = headSideColours { g, s -> if (g in last) colour(levelOf(g, s)) else null },
-                        sideTip = { m, s -> "${roundHalfUp(levelOf(m, s) * 100)}% retained" },
-                    ) { m -> "${roundHalfUp((strength[m] ?: STRENGTH_FLOOR) * 100)}% retained" }
+                        sideTip = { m, s -> "${clean.core.percentText(roundHalfUp(levelOf(m, s) * 100))} retained" },
+                    ) { m -> "${clean.core.percentText(roundHalfUp((strength[m] ?: STRENGTH_FLOOR) * 100))} retained" }
                 }
                 Legend("Full", listOf(meaning.full) + palette.reversed(), "Faded")
                 Text("Retained strength: full for two weeks after a muscle is trained, then fading until it is trained again. A model, not a measurement.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -527,7 +527,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                     val r = roundHalfUp(levelOf(muscle, Side.RIGHT) * 100)
                     MuscleRow(
                         muscle.label, v.toFloat(), weeks?.let { "$it weeks since training" } ?: "never trained", colour(v), opening(muscle, colour(v), false),
-                        note = if (muscle in last && l != r) "L $l% · R $r%" else null,
+                        note = if (muscle in last && l != r) "L ${clean.core.percentText(l)} · R ${clean.core.percentText(r)}" else null,
                         spoken = if (muscle in last && l != r) "${muscle.label}, ${weeks ?: 0} weeks since training, left $l percent, right $r percent" else null,
                         onPress = { model.warm(Screen.MuscleDetail(muscle)) },
                     ) { open(muscle) }
@@ -557,13 +557,13 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         } ?: "Body figure, sides: no difference",
                     ) { m -> credits[m]?.let { "left ${oneDecimal(it.left)} · right ${oneDecimal(it.right)}" } ?: "not trained" }
                 }
-                Segmented(listOf(7L, 30L, 90L, 0L), days, { if (it == 0L) "All" else if (it == 7L) "Week" else "${it}d" }) { model.muscleDays = it }
+                Segmented(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
                 Legend("Less", palette, "More", blended = true)
                 Text("Gap: how far the lagging side is below the larger one, in % of the larger side.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 biggest?.let { (m, c) ->
                     val short = c.shortfall()!!
                     Text(
-                        "Biggest gap: ${sideWord(short.lagging)} ${m.label.lowercase()} −${short.percent} %",
+                        "Biggest gap: ${sideWord(short.lagging)} ${m.label.lowercase()} −${clean.core.percentText(short.percent)}",
                         Modifier.fillMaxWidth().minTouch().clickable { open(m) }.padding(vertical = Space.xs), color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -1237,9 +1237,10 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                         if (unit.isNotEmpty()) Text(unit, Modifier.padding(bottom = Space.xs), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (since != null) {
-                        val moved = shortNumber(since.second)
+                        // 2026-12-10 (audit D-17): the change is written by `signed` (U+2212, "+", the unit), as the Profile card's is.
+                        val moved = signed(since.second, unit)
                         Text(
-                            if (moved == "0" || moved == "-0") "no change since ${since.first.format(SINCE_DAY)}" else "${if (since.second > 0) "+" else ""}$moved since ${since.first.format(SINCE_DAY)}",
+                            if (moved == "same") "no change since ${since.first.format(SINCE_DAY)}" else "$moved since ${since.first.format(SINCE_DAY)}",
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1253,11 +1254,13 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
             }
             item {
                 if (points.size >= 2) Column(Modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                    // The chart covers the time frame chosen; the list under it is always every entry.
+                    // The chart and the three figures under it cover the time frame chosen; the list under them is always every entry.
                     val selector = model.measurementRangeSelector()
                     val range = selector.days
                     val shown = if (range == 0L) points else points.filter { it.first >= LocalDate.now().minusDays(range) }
-                    if (shown.size < 2) Text("Not enough entries in this period.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // 2026-12-10 (audit D-15): one entry in the period is shown with its date, and a way to widen the range.
+                    if (shown.isEmpty()) Text("No entries in this period.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if (shown.size == 1) OnePoint(shown[0].second.let { shortNumber(roundHalfUp(it * 10) / 10.0) }, unit, shown[0].first, "entry", if (range != 0L) ({ selector.set(0L) }) else null)
                     else {
                         val goalShown = if (isWeight) weightGoal?.let { if (unit == "lb") it.targetKg / KG_PER_LB else it.targetKg } else null
                         // The axis is padded, and never narrower than a few percent of the value, so a change of 0.4 kg does not read as a cliff (round 23).
@@ -1267,23 +1270,24 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                             morph = measurementMorphKey(fileName), selector = selector,
                         )
                     }
+                    // 2026-12-10 (audit D-6): the lowest, highest and average of the entries in the range chosen above (the chart's own), each with its day; the date is
+                    // "20 May" (with the year when it is not this one), which fits the tile on one line.
+                    if (shown.size >= 2) {
+                        val low = shown.minBy { it.second }
+                        val high = shown.maxBy { it.second }
+                        val average = shown.map { it.second }.average()
+                        val say = { v: Double -> shortNumber(roundHalfUp(v * 10) / 10.0) }
+                        Row(Modifier.fillMaxWidth().padding(vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                            Tile("Lowest", Modifier.weight(1f)) { TileNumber(say(low.second)); TileLine("$unit · ${dayMonth(low.first)}".trim(' ', '·')) }
+                            Tile("Highest", Modifier.weight(1f)) { TileNumber(say(high.second)); TileLine("$unit · ${dayMonth(high.first)}".trim(' ', '·')) }
+                            Tile("Average", Modifier.weight(1f)) { TileNumber(say(average)); TileLine("${thousands(shown.size.toLong())} entries") }
+                        }
+                    }
                 }
                 else if (isWeight) EmptyPreview(
                     "Log ${2 - points.size} more ${if (points.isEmpty()) "weigh-ins" else "weigh-in"} to see your trend.", "Log weight", { model.logWeight() },
                     Modifier.padding(horizontal = Space.l),
                 ) { PreviewSamples.Line() }
-            }
-            if (points.size >= 2) item {
-                // The lowest, highest and average of every entry, each with the day it was (the lowest and highest).
-                val low = points.minBy { it.second }
-                val high = points.maxBy { it.second }
-                val average = points.map { it.second }.average()
-                val say = { v: Double -> shortNumber(roundHalfUp(v * 10) / 10.0) }
-                Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Tile("Lowest", Modifier.weight(1f)) { TileNumber(say(low.second)); TileLine("$unit · ${prettyDay(low.first)}".trim(' ', '·')) }
-                    Tile("Highest", Modifier.weight(1f)) { TileNumber(say(high.second)); TileLine("$unit · ${prettyDay(high.first)}".trim(' ', '·')) }
-                    Tile("Average", Modifier.weight(1f)) { TileNumber(say(average)); TileLine("${points.size} entries") }
-                }
             }
             items(entries, key = { it.id }) { entry ->
                 // Round 19: holding the row shows the change since the entry before it and, for body weight with a goal, the distance to the goal.
@@ -1296,8 +1300,8 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                     PeekLine("${shown(entry, profileUnit)} $unit".trim(), bold = true)
                     val before = older?.value?.toDoubleOrNull()
                     if (newer != null && older != null && before != null) {
-                        val moved = amount(newer - before)
-                        PeekLine((if (moved == "0" || moved == "-0") "No change" else (if (newer > before) "+" else "") + moved + (if (unit.isEmpty()) "" else " $unit")) + " since ${prettyDay(older.date)}")
+                        val moved = amount(kotlin.math.abs(newer - before))
+                        PeekLine((if (moved == "0") "No change" else (if (newer > before) "+" else "−") + moved + (if (unit.isEmpty()) "" else clean.core.NBSP + unit)) + " since ${prettyDay(older.date)}")
                     } else PeekLine("First entry")
                     val goal = if (isWeight) weightGoal else null
                     if (goal != null && newer != null) PeekLine(if (goal.reached(newer)) "Goal reached" else "${amount(kotlin.math.abs(newer - goal.targetKg))} $unit to goal")
@@ -1322,12 +1326,13 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
         }
     }
     if (adding) Sheet({ adding = false }, "New entry", origin[0]) {
-        Column(Modifier.padding(start = Space.xl, end = Space.xl, bottom = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        Column(Modifier.dismissKeyboardOnTap().padding(start = Space.xl, end = Space.xl, bottom = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
             OutlinedTextField(
                 text, { text = it },
                 label = { Text("Value${if (unit.isEmpty()) "" else " ($unit)"}") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardActions = clearFocusOnDone(),
                 modifier = Modifier.fillMaxWidth(),
             )
             // Backdated entries: the phone's own date and time pickers.
@@ -1356,10 +1361,10 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
             onDismissRequest = { editing = null },
             title = { Text("Edit entry") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                Column(Modifier.dismissKeyboardOnTap(), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     OutlinedTextField(
                         typed, { typed = it }, label = { Text(if (unit.isEmpty()) label else "$label ($unit)") }, singleLine = true, isError = value == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth(),
                     )
                     LabelValue("Date", prettyDate(moved?.format(STRONG_DATE_FORMAT) ?: entry.date)) { platform.pickDateTime(moved ?: LocalDateTime.now()) { moved = it } }
                 }

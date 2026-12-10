@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import clean.app.platform.LocalPlatform
@@ -132,7 +133,13 @@ fun WeightSheet(model: AppModel, title: String = "Log body weight", onPick: ((Do
                     Modifier.clickable(onClickLabel = "Type the weight") { openPad(PadFor.WEIGHT) }.minTouch().semantics(mergeDescendants = true) { contentDescription = "Body weight ${weightText(value)} ${unitWord(unit)}" },
                     horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.Bottom,
                 ) {
-                    Text(weightText(value), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+                    // E-10: a quiet hairline under the figure, as under a workout's boxes, says it can be typed.
+                    val line = MaterialTheme.colorScheme.outlineVariant
+                    Text(
+                        weightText(value),
+                        Modifier.drawBehind { drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) },
+                        style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold,
+                    )
                     Text(unit, Modifier.padding(bottom = Space.s), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Ruler(value, { value = it }, spec, mark = last?.let { if (unit == "lb") kgToLb(it) else it }, detent = true)

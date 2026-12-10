@@ -163,6 +163,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * Whether the content being composed is the one Back belongs to (audit round 6, G-5): the page on top, or the tabs page with no page and no sheet over
+ * it and, in the pager, the tab shown. A Back handler of content that is not in front (the Library's search under a page opened from it, a page
+ * under another) must not take Back from the page on top: handlers are asked last-composed first, and a page under another was composed first
+ * yet is still registered. Read as snapshot state when the handler is composed, so it is switched off the moment something covers its content.
+ */
+val LocalInFront = androidx.compose.runtime.staticCompositionLocalOf<() -> Boolean> { { true } }
+
+/** A [BackHandler] that answers only while the content it is in is in front ([LocalInFront]). */
+@Composable
+fun FrontBackHandler(enabled: Boolean = true, onBack: () -> Unit) {
+    val front = LocalInFront.current
+    BackHandler(enabled && front(), onBack)
+}
+
+/** What the dock's pill shows of the workout in progress. */
+private data class PillDraft(val name: String, val startMillis: Long, val lastDoneMillis: Long?)
+
+/** Test hook (audit round 7, G-3): how many times the root and the dock's plus or pill have been composed again. */
+object Recomposed { var app = 0; var pill = 0 }
+
+/**
  * Wall-clock time that updates once a second, for timers: on the turn of each second, so every clock on a screen moves in the same frame
  * (2026-12-03: each ran on its own second from when it appeared, so the workout's clocks drew several frames a second between them, and the
  * rest in the top bar and the rest bar could show different seconds for part of each one).
@@ -182,28 +203,53 @@ fun nowMillis(): Long {
 @OptIn(ExperimentalSharedTransitionApi::class, androidx.compose.animation.core.ExperimentalTransitionApi::class)
 @Composable
 fun App(model: AppModel) {
+    SideEffect { Recomposed.app++ }
     // E5: predictive back. While the gesture is under way the page on top shrinks a little and rounds its corners (a uniform scale of that
-    // page, not a shrink toward its card); on commit the page closes as it always did, on cancel it springs back.
+    // page, not a shrink toward its card); on cancel it springs back. On commit it keeps the shrink it has and the usual close runs from there
+    // (audit round 6, L-3): a page that shrinks into its card melts the extra shrink away as the container reaches the card (never swelling back
+    // to full size on the way), a page that blinks out blinks out shrunk. The shrink is read where the page is drawn (G-4): the page and the
+    // amount are read in its graphics layer, so the gesture moves it.
     val backAmount = remember { Animatable(0f) }
     val backPage = remember { arrayOfNulls<Screen>(1) }
     val backScope = rememberCoroutineScope()
     val backMotion = LocalMotion.current
+    val clip = remember { MorphClip() }
+    val containerGrown = { clip.grown }
+    // Whether the gesture has been let go and Back is under way; how grown the container was then; how many pages were open before it.
+    val backCommitted = remember { mutableStateOf(false) }
+    val backGrown = remember { floatArrayOf(1f) }
+    val backFrom = remember { intArrayOf(0) }
+    val backReset = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     PredictiveBackHandler(enabled = model.stack.isNotEmpty()) { events ->
+        backReset[0]?.cancel()
         backPage[0] = model.stack.lastOrNull()
+        backCommitted.value = false
         try {
             events.collect { if (backMotion) backAmount.snapTo(it.progress) }
+            backGrown[0] = clip.grown.coerceAtLeast(Motion.CLOCK_SHARE_MIN)
+            backFrom[0] = model.stack.size
+            backCommitted.value = true
             model.back()
-            backScope.launch { if (backMotion) backAmount.animateTo(0f, tween(180)) else backAmount.snapTo(0f); backPage[0] = null }
+            backReset[0] = backScope.launch {
+                // After the change (a card's morph is the longest) the page has gone, and what was kept for it is let go.
+                delay(Motion.CARD_TO_PAGE + 80L)
+                backAmount.snapTo(0f); backPage[0] = null; backCommitted.value = false
+            }
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            withContext(NonCancellable) { if (backMotion) backAmount.animateTo(0f, Motion.follow()) else backAmount.snapTo(0f); backPage[0] = null }
+            withContext(NonCancellable) { if (backMotion) backAmount.animateTo(0f, Motion.follow()) else backAmount.snapTo(0f); backPage[0] = null; backCommitted.value = false }
             throw e
         }
+    }
+    // A page opened again while the one that was closed by the gesture is still going lets the kept shrink go at once (the same page would show shrunk).
+    LaunchedEffect(model.stack.size) {
+        if (backCommitted.value && model.stack.size >= backFrom[0]) { backReset[0]?.cancel(); backAmount.snapTo(0f); backPage[0] = null; backCommitted.value = false }
     }
     // On a tab other than Home, Back goes to Home first; on Home it leaves the app.
     BackHandler(enabled = backGoesHome(model.stack.isEmpty(), model.tab)) { model.tab = Tab.Home }
     // The Workout sheet closes first.
     BackHandler(enabled = model.workoutSheet) { model.workoutSheet = false }
-    val running = model.draft != null
+    // Read through a derived state (G-3): the root is composed again when a workout starts or ends, not at every typed digit and every tick.
+    val running by remember { derivedStateOf { model.draft != null } }
     // The Undo bar goes when its time is up; a further step moves the time on.
     LaunchedEffect(model.undoUntil) {
         if (model.undos == null) return@LaunchedEffect
@@ -236,7 +282,6 @@ fun App(model: AppModel) {
     // Light (round 26) has no card-to-page growth: every page opens by the blink.
     val cardMoves = motion && LocalPerformance.current.sharedCards
     val cards = remember { CardBounds() }
-    val clip = remember { MorphClip() }
     val morphTexts = remember { androidx.compose.runtime.mutableStateMapOf<String, MorphTextSpec>() }
     val chartLines = remember { androidx.compose.runtime.mutableStateMapOf<String, ChartLine>() }
     val window = LocalWindowInfo.current.containerSize
@@ -246,6 +291,8 @@ fun App(model: AppModel) {
     val kept = remember { HashSet<String>() }
     val open = model.stack.map { it.toString() }
     LaunchedEffect(open) { kept.filter { it !in open }.forEach { pages.removeState(it); kept.remove(it) } }
+    // G-16: the navigation side tables follow the stack, after the closing change has run.
+    LaunchedEffect(open) { delay(Motion.CARD_TO_PAGE + 500L); model.forgetPagesOutside(open) }
     // The tabs page stays composed under the pages, so on Back the card it grows from is already where it is.
     val onTabs = model.stack.isEmpty()
     // The tabs page is not built again on Back, so what its cards work out from the time now (fatigue) is asked for again here.
@@ -258,12 +305,12 @@ fun App(model: AppModel) {
         val key = model.cardKeyOf(if (onTabs) lastBottom[0] else model.stack.firstOrNull())
         val spot = key?.let { cards.onScreen(it, window.width.toFloat(), window.height.toFloat()) }
         if (!cardMoves || key == null || spot == null || (if (key == DOCK_WORKOUT) model.draft == null else tabOfCard(key) != model.tab)) null
-        else { clip.begin(spot, Size(window.width.toFloat(), window.height.toFloat())); key }
+        else { clip.begin(spot, Size(window.width.toFloat(), window.height.toFloat()), opening = !onTabs); key }
     }
     // The card change is under way until its clock has run (and a little over); pages and cards take part in it only until then.
     val change = remember(onTabs) { Any() }
     var settled by remember { mutableStateOf<Any?>(null) }
-    LaunchedEffect(change) { if (card != null) { delay(Motion.CARD_TO_PAGE + 80L); settled = change } }
+    LaunchedEffect(change) { if (card != null) { delay(Motion.clockMillis() + 80L); settled = change; Motion.clockShare = 1f } }
     val morphing = card != null && settled !== change
     val morphingNow = rememberUpdatedState(morphing).let { state -> { state.value } }
     // A change between two pages is the same thing when a card on the page left (or returned to) opened the other: [link] names that
@@ -282,12 +329,12 @@ fun App(model: AppModel) {
             val key = model.cardKeyOf(grown)
             val spot = key?.let { cards.kept(it, window.width.toFloat(), window.height.toFloat()) }
             if (key == null || spot == null || model.cardPageOf(grown) != under.toString()) null
-            else { clip.begin(spot, Size(window.width.toFloat(), window.height.toFloat())); PageLink(key, grown) }
+            else { clip.begin(spot, Size(window.width.toFloat(), window.height.toFloat()), opening = opening); PageLink(key, grown) }
         }
     }
     val pageChange = remember(top) { Any() }
     var pageSettled by remember { mutableStateOf<Any?>(null) }
-    LaunchedEffect(pageChange) { if (link != null) { delay(Motion.CARD_TO_PAGE + 80L); pageSettled = pageChange } }
+    LaunchedEffect(pageChange) { if (link != null) { delay(Motion.clockMillis() + 80L); pageSettled = pageChange; Motion.clockShare = 1f } }
     val pageMorphing = link != null && pageSettled !== pageChange
     val pageMorphingNow = rememberUpdatedState(pageMorphing).let { state -> { state.value } }
     SharedTransitionLayout(Modifier.fillMaxSize()) {
@@ -316,14 +363,15 @@ fun App(model: AppModel) {
     LaunchedEffect(pillWanted) { if (pillWanted) pillUp = true else { delay(400); pillUp = false } }
     val sheetUp by remember { derivedStateOf { model.workoutSheet || sheetShown.value > 0f || pillUp } }
     // Any other sheet (a window of its own) shrinks the page a little too (B6); a hold blurs it (B5).
-    val smallSheet by animateFloatAsState(if (SheetDepth.open > 0) 1f else 0f, if (motion) tween(200, easing = FastOutSlowInEasing) else snap(), label = "sheet depth")
+    val smallSheet by animateFloatAsState(if (SheetDepth.open > 0) 1f else 0f, if (motion) Motion.sheetDepth() else snap(), label = "sheet depth")
     val blurred = model.holds.hold != null && !LocalSolidGlass.current
     Box(
         Modifier.fillMaxSize().graphicsLayer { val k = (1f - 0.07f * sheetShown.value) * (1f - 0.04f * smallSheet); scaleX = k; scaleY = k }
             .then(if (blurred) Modifier.blur(12.dp) else Modifier).then(if (sheetUp) Modifier.hazeSource(sheetHaze) else Modifier),
     ) {
         // Every page change but a card opening its page, forward or Back, is the blink: the page left fades out, then the new one fades in, in place (Motion).
-        CompositionLocalProvider(LocalPageScope provides tabsScope, LocalPageCard provides null) {
+        val tabsFront = remember(model) { { model.stack.isEmpty() && !model.workoutSheet } }
+        CompositionLocalProvider(LocalPageScope provides tabsScope, LocalPageCard provides null, LocalInFront provides tabsFront) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = tabsAlpha }.then(if (onTabs) Modifier else Modifier.clearAndSetSemantics { }).testTag("page:tabs")) {
                 pages.SaveableStateProvider("tabs") { RunningLook(running) { Box(Modifier.fillMaxSize()) { Tabs(model) } } }
             }
@@ -360,15 +408,19 @@ fun App(model: AppModel) {
         val topFade = remember { TopFade() }
         val groundNow = MaterialTheme.colorScheme.background
         val pageBackdrop = remember { PageBackdrop(groundNow) }
-        CompositionLocalProvider(LocalPageScope provides this, LocalPageCard provides pageCard, LocalPageProgress provides pageProgress, LocalSettle provides settle, LocalTopFade provides topFade, LocalPageBackdrop provides pageBackdrop) {
+        val pageFront = remember(screen, model) { { screen != null && model.stack.lastOrNull() == screen && !model.workoutSheet } }
+        CompositionLocalProvider(LocalInFront provides pageFront, LocalPageScope provides this, LocalPageCard provides pageCard, LocalPageProgress provides pageProgress, LocalSettle provides settle, LocalTopFade provides topFade, LocalPageBackdrop provides pageBackdrop) {
         pages.SaveableStateProvider(screen?.toString()?.also { kept.add(it) } ?: "none") {
-        val backing = screen != null && screen == backPage[0]
         Box(Modifier.fillMaxSize()
             .graphicsLayer {
-                if (backing && backAmount.value > 0f) {
-                    val k = 1f - 0.08f * backAmount.value
+                val amount = backAmount.value
+                if (amount > 0f && screen != null && screen == backPage[0]) {
+                    // Once let go, a page that shrinks into its card melts the shrink away with the container's growth (1 when the gesture is let go, 0 at the card).
+                    val melt = if (backCommitted.value && pageCard != null && (if (grownFrom != null) pageMorphingNow() else morphingNow())) (containerGrown() / backGrown[0]).coerceIn(0f, 1f) else 1f
+                    val k = 1f - 0.08f * amount * melt
+                    MorphProbe.backScale = k
                     scaleX = k; scaleY = k
-                    this.shape = RoundedCornerShape((28.dp * backAmount.value).toPx()); this.clip = true
+                    this.shape = RoundedCornerShape((28.dp * amount * melt).toPx()); this.clip = true
                 }
             }
             .nestedScroll(topFade).then(if (screen == null) Modifier else Modifier.testTag("page:" + screen::class.simpleName)).cardTarget(pageCard, if (grownFrom != null) pageMorphing else morphing, if (screen != null) pageBackdrop else null)) {
@@ -610,12 +662,16 @@ private fun Tabs(model: AppModel) {
                     val ambientTop = padding.calculateTopPadding()
                     // The light stays put while pages swipe, so the page's top strip needs to know how far the page lies from the pager's left edge.
                     val shiftX: androidx.compose.ui.unit.Density.() -> Float = { (page - (pager.currentPage + pager.currentPageOffsetFraction)) * pager.layoutInfo.pageSize }
+                    val tabsFront = LocalInFront.current
+                    val pageFront = remember(tabsFront, page, model) { { tabsFront() && model.tab == order[page] } }
+                    CompositionLocalProvider(LocalInFront provides pageFront) {
                     when (order[page]) {
                         // Under the status bar a page's content fades into the ground once it has scrolled (the Library's title and search stay put, so it has none).
                         Tab.Home -> Box(Modifier.fillMaxSize().topFadeMask(model.tabLists.getValue(Tab.Home), backdrop, ambientTop, shiftX)) { HomeTab(model) }
                         Tab.Progress -> Box(Modifier.fillMaxSize().topFadeMask(model.tabLists.getValue(Tab.Progress), backdrop, ambientTop, shiftX)) { ProgressTab(model) }
                         Tab.Exercises -> ExercisesTab(model)
                         Tab.Profile -> Box(Modifier.fillMaxSize().topFadeMask(model.tabLists.getValue(Tab.Profile), backdrop, ambientTop, shiftX)) { ProfileTab(model) }
+                    }
                     }
                 }
             }
@@ -659,7 +715,7 @@ private fun Tabs(model: AppModel) {
                     if (abs(moved) > 24) { compact.value = moved > 0; last = at }
                 }
             }
-            val squeezed = animateFloatAsState(if (compact.value && motion) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "dock squeeze")
+            val squeezed = animateFloatAsState(if (compact.value && motion) 1f else 0f, Motion.dockSqueeze(), label = "dock squeeze")
             val squeeze = { squeezed.value }
             val lower = with(LocalDensity.current) { DOCK_LOWER.toPx() }
             // The page softens before it meets the bar: a band from clear to the page's own backdrop at 70 % (Round 36: not the flat ground, which cut a band
@@ -877,7 +933,7 @@ private fun RowScope.TabItem(model: AppModel, tab: Tab, selected: Boolean, index
         else scope.launch {
             val list = model.tabLists.getValue(tab)
             if (!motion) { list.scrollToItem(0); return@launch }
-            launch { nod.animateTo(1f, tween(110)); nod.animateTo(0f, tween(140)) }
+            launch { nod.animateTo(1f, Motion.nodIn()); nod.animateTo(0f, Motion.nodOut()) }
             list.animateScrollToItem(0)
         }
     }) {
@@ -906,14 +962,17 @@ private fun RowScope.TabItem(model: AppModel, tab: Tab, selected: Boolean, index
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier = Modifier) {
-    val draft = model.draft
+    SideEffect { Recomposed.pill++ }
+    // G-3: only what the pill shows is read, through derived states, so a typed digit (which rewrites the whole draft) does not compose the pill again.
+    val pill by remember { derivedStateOf { model.draft?.let { PillDraft(it.name, it.startMillis, it.lastDoneMillis) } } }
+    val hasWorkout by remember { derivedStateOf { model.draft != null } }
     // With a workout running the pill is a card of the tabs page: the workout grows out of it, its name and clock travelling (CardMorph.kt).
-    CompositionLocalProvider(LocalCardKey provides if (draft != null) DOCK_WORKOUT else null) {
-    val open = cardTap { if (draft != null) model.resumeWorkout() else model.workoutSheet = true }
+    CompositionLocalProvider(LocalCardKey provides if (hasWorkout) DOCK_WORKOUT else null) {
+    val open = cardTap { if (model.draft != null) model.resumeWorkout() else model.workoutSheet = true }
     // Round 30: a hold on the running workout's pill: a peek of the workout above the choices (the workout page's own buttons and rest options, not copies of them).
     val workouts by model.workouts.collectAsState()
     var adding by remember { mutableStateOf(false) }
-    val holdActions: (() -> List<HoldAction>)? = if (draft == null) null else ({
+    val holdActions: (() -> List<HoldAction>)? = if (!hasWorkout) null else ({
         buildList {
             add(HoldAction("Resume", CleanIcons.Play) { open() })
             add(HoldAction("Add exercise", CleanIcons.Add) { adding = true })
@@ -925,17 +984,17 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
             add(HoldAction("Cancel workout", CleanIcons.Delete, danger = true) { model.resumeWorkout("cancel") })
         }
     })
-    val holdPeek: (() -> List<String>?)? = if (draft == null) null else ({ pillPeek(model.draft) })
+    val holdPeek: (() -> List<String>?)? = if (!hasWorkout) null else ({ pillPeek(model.draft) })
     val motion = LocalMotion.current
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (down && motion) 0.94f else 1f, Motion.pressNow(), label = "press")
     // E19: when a workout ends and the pill folds back into the plus, the plus springs once (1 to 1.08 and back).
     val bump = remember { Animatable(1f) }
-    var hadWorkout by remember { mutableStateOf(draft != null) }
-    LaunchedEffect(draft != null) {
-        val ended = hadWorkout && draft == null
-        hadWorkout = draft != null
+    var hadWorkout by remember { mutableStateOf(hasWorkout) }
+    LaunchedEffect(hasWorkout) {
+        val ended = hadWorkout && !hasWorkout
+        hadWorkout = hasWorkout
         if (ended && motion) {
             kotlinx.coroutines.delay(Motion.PILL * 2L / 3)
             bump.animateTo(Motion.PLUS_BUMP, Motion.plusUp())
@@ -945,11 +1004,10 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
     val ink = MaterialTheme.colorScheme.onSurface
     val look = LocalLook.current
     // D4: while a sheet opened from the plus is up, the plus is turned an eighth of a turn into an ×.
-    val turn by animateFloatAsState(if (model.workoutSheet || model.clash != null) 45f else 0f, if (motion) tween(220, easing = FastOutSlowInEasing) else snap(), label = "plus turn")
+    val turn by animateFloatAsState(if (model.workoutSheet || model.clash != null) 45f else 0f, if (motion) Motion.plusTurn() else snap(), label = "plus turn")
     // The accent fill, which gives way to the glass as the plus grows into the clock pill (and comes back as it folds).
-    val fill by animateFloatAsState(if (draft == null) 1f else 0f, if (motion) Motion.quick() else snap(), label = "plusFill")
-    // Spoken: what a tap does, with the workout's name and how long it has run.
-    val minutes = draft?.let { (nowMillis() - it.startMillis) / 60_000 }
+    val fill by animateFloatAsState(if (!hasWorkout) 1f else 0f, if (motion) Motion.quick() else snap(), label = "plusFill")
+    // Spoken: what a tap does, with the workout's name and how long it has run (worked out when the description is asked for, not every second).
     Box(
         modifier.graphicsLayer { scaleX = scale * bump.value; scaleY = scale * bump.value }.dockHeight(squeeze)
             .opensInto(null, MaterialTheme.colorScheme.surfaceContainer, round = true)
@@ -960,14 +1018,14 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
             .onPressStart { if (model.draft != null) model.warmWorkout() }
             .clickable(source, LocalIndication.current, role = Role.Button, onClick = open)
             .holdMenu(CircleShape, holdActions, fill = MaterialTheme.colorScheme.surfaceContainer, peek = holdPeek)
-            .semantics { contentDescription = if (draft != null) "Back to workout ${draft.name}, ${plural(minutes?.toInt() ?: 0, "minute")}" else "Start a workout" },
+            .semantics { contentDescription = pill?.let { "Back to workout ${it.name}, ${plural(((currentMillis() - it.startMillis) / 60_000).toInt(), "minute")}" } ?: "Start a workout" },
         contentAlignment = Alignment.Center,
     ) {
         // The plus grows into the clock pill and folds back (C8): the glass follows the width of what is inside, and the content crosses over.
-        val last = remember { arrayOfNulls<Draft>(1) }
-        if (draft != null) last[0] = draft
+        val last = remember { arrayOfNulls<PillDraft>(1) }
+        pill?.let { last[0] = it }
         AnimatedContent(
-            draft != null,
+            hasWorkout,
             transitionSpec = {
                 if (motion) (fadeIn(Motion.quick()) togetherWith fadeOut(Motion.quick())).using(SizeTransform(clip = false) { _, _ -> Motion.pill() })
                 else EnterTransition.None togetherWith ExitTransition.None
@@ -987,8 +1045,8 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
                 val seen = model.stack.isEmpty() && flourishOn()
                 LaunchedEffect(seen, shown.lastDoneMillis, rest != null) {
                     if (seen) repeat(DOCK_BREATHS) {
-                        pulse.animateTo(0.3f, tween(900, easing = LinearEasing))
-                        pulse.animateTo(1f, tween(900, easing = LinearEasing))
+                        pulse.animateTo(0.3f, Motion.dockPulse())
+                        pulse.animateTo(1f, Motion.dockPulse())
                     } else pulse.snapTo(1f)
                 }
                 // The rest counts down as a thin ring round the dot: full at the rest's start, empty at its end (none when no rest runs).
@@ -1033,13 +1091,25 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
 
 /** How far the Workout sheet is up, 0 (closed) to 1 (open); it follows [AppModel.workoutSheet]. */
 @Composable
-fun rememberWorkoutSheetProgress(model: AppModel, motion: Boolean): androidx.compose.runtime.State<Float> {
-    val progress = remember { Animatable(0f) }
+fun rememberWorkoutSheetProgress(model: AppModel, motion: Boolean): WorkoutSheetProgress {
+    val run = remember { WorkoutSheetProgress() }
     LaunchedEffect(model.workoutSheet) {
         val target = if (model.workoutSheet) 1f else 0f
-        if (motion) progress.animateTo(target, tween(280, easing = FastOutSlowInEasing)) else progress.snapTo(target)
+        // Let go with a drag (audit round 6, L-5): it closes at the finger's speed, on a spring that takes that speed up, not from rest on a tween.
+        val release = run.release
+        run.release = null
+        if (!motion) run.progress.snapTo(target)
+        else if (release != null && target == 0f) run.progress.animateTo(0f, Motion.sheetLeave(0.002f), initialVelocity = -release)
+        else run.progress.animateTo(target, Motion.sheetMove())
     }
-    return progress.asState()
+    return run
+}
+
+/** How far the Workout sheet is up (see [rememberWorkoutSheetProgress]); [release] is the speed a drag let it go at, in sheets per second downwards, for the close that follows. */
+class WorkoutSheetProgress : androidx.compose.runtime.State<Float> {
+    val progress = Animatable(0f)
+    override val value: Float get() = progress.value
+    var release: Float? = null
 }
 
 /**
@@ -1047,7 +1117,7 @@ fun rememberWorkoutSheetProgress(model: AppModel, motion: Boolean): androidx.com
  * outside, a swipe down on its top, or Back. What is inside is [WorkoutSheetContent].
  */
 @Composable
-private fun WorkoutSheet(model: AppModel, shown: androidx.compose.runtime.State<Float>, haze: HazeState) {
+private fun WorkoutSheet(model: AppModel, shown: WorkoutSheetProgress, haze: HazeState) {
     val open = model.workoutSheet
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -1069,7 +1139,10 @@ private fun WorkoutSheet(model: AppModel, shown: androidx.compose.runtime.State<
                 model,
                 Modifier.draggable(
                     rememberDraggableState { d -> scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(0f)) } }, Orientation.Vertical,
-                    onDragStopped = { if (drag.value > height / 5f) model.workoutSheet = false else scope.launch { drag.animateTo(0f, Motion.follow()) } },
+                    onDragStopped = { v ->
+                        if (drag.value > height / 5f || v > Motion.FLICK) { shown.release = v.coerceAtLeast(0f) / height; model.workoutSheet = false }
+                        else scope.launch { drag.animateTo(0f, Motion.follow()) }
+                    },
                 ),
             )
         }
@@ -1087,8 +1160,8 @@ private fun WeekPill(model: AppModel, modifier: Modifier) {
     if (text != null) last = text
     androidx.compose.animation.AnimatedVisibility(
         text != null && model.stack.isEmpty() && !model.welcoming, modifier,
-        enter = if (motion) androidx.compose.animation.fadeIn(tween(200)) else androidx.compose.animation.EnterTransition.None,
-        exit = if (motion) androidx.compose.animation.fadeOut(tween(400)) else androidx.compose.animation.ExitTransition.None,
+        enter = if (motion) androidx.compose.animation.fadeIn(Motion.noteIn()) else androidx.compose.animation.EnterTransition.None,
+        exit = if (motion) androidx.compose.animation.fadeOut(Motion.noteOut()) else androidx.compose.animation.ExitTransition.None,
     ) {
         androidx.compose.material3.Text(
             last, Modifier.glass(PillShape, accent = LocalLook.current.orange).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { model.weekPill = null }

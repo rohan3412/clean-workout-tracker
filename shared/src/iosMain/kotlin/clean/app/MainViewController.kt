@@ -21,6 +21,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import clean.app.ios.IosHost
 import clean.app.platform.Platform
+import clean.app.ui.theme.THEMES
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectBase.OverrideInit
+import platform.Foundation.NSBundle
+import platform.UIKit.UITraitCollection
 import platform.UIKit.NSLayoutConstraint
 import platform.UIKit.UIColor
 import platform.UIKit.UIDevice
@@ -36,7 +42,7 @@ import platform.UIKit.didMoveToParentViewController
  * stack is read from the file the host wrote when the app last went to the background, as Android's saved state is.
  */
 fun MainViewController(platform: Platform): UIViewController {
-    val host = UIViewController(nibName = null, bundle = null)
+    val host = HostController(null, null)
     val compose = ComposeUIViewController { IosRoot(platform, host.view) }
     host.addChildViewController(compose)
     host.view.addSubview(compose.view)
@@ -57,6 +63,22 @@ fun MainViewController(platform: Platform): UIViewController {
     } else NSLayoutConstraint.activateConstraints(edges + fill)
     compose.didMoveToParentViewController(host)
     return host
+}
+
+/**
+ * The page colour of the default theme (Graphite) in the phone's style: what the launch screen (`LaunchBackground` in the asset catalog, the same two
+ * colours) and the first frame show until the profile's own theme is known, so nothing flashes white or black (audit round 10, P-10).
+ */
+private fun launchBackground(dark: Boolean): Color = THEMES.getValue("Graphite").let { if (dark) it.dark.page else it.light.page }
+
+/** The host's view controller: the phone's Light or Dark is read again whenever its style changes while the app is open (the "phone" theme follows it live). */
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+private class HostController @OverrideInit constructor(nibName: String?, bundle: NSBundle?) : UIViewController(nibName, bundle) {
+
+    override fun traitCollectionDidChange(previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        IosHost.readSystemDark()
+    }
 }
 
 /** The widest the app is drawn on an iPad, in points: about a large phone's width and a half, so the cards keep their proportions. */
@@ -85,7 +107,7 @@ private fun IosRoot(platform: Platform, host: UIView) {
     val systemDark = IosHost.systemDark.value
     CompositionLocalProvider(LocalSystemTheme provides if (systemDark) SystemTheme.Dark else SystemTheme.Light) {
         // Nothing is drawn until the profile's data has been read, so the first picture is a filled page and not an empty one.
-        if (model.loaded) CleanRoot(model, platform, IosHost.phoneStill.value)
-        else Box(Modifier.fillMaxSize().background(if (systemDark) Color.Black else Color.White))
+        if (model.loaded) CleanRoot(model, platform, phoneStill = false, reduceMotion = IosHost.reduceMotion.value)
+        else Box(Modifier.fillMaxSize().background(launchBackground(systemDark)))
     }
 }

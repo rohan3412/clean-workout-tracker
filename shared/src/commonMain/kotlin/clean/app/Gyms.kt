@@ -57,6 +57,8 @@ import clean.app.platform.LocalPlatform
  * [GymSheet]; [onChange] is given the new gym, empty for the main one (live) or none. Nothing is shown while gyms are switched off ([GYMS_KEY]).
  */
 private val GYM_LINE_MAX = 140.dp
+/** R-5: a gym left out of stats has room for its status words too; the name gives way, the status stays. */
+private val GYM_LINE_MAX_OUT = 300.dp
 
 /** Round 57 (the user: "users don't have to interact with the location system if they don't want to"): kv `gyms` = `off` hides every gym line,
  * chip, dot and filter and stops gyms changing the stats; what was set stays, for when it is switched on again. */
@@ -72,21 +74,19 @@ fun GymLine(model: AppModel, gym: String, live: Boolean, modifier: Modifier = Mo
     val shown = gym.ifEmpty { if (live && !ask) main.orEmpty() else "" }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        modifier.widthIn(max = GYM_LINE_MAX).clickable(onClickLabel = if (shown.isEmpty()) "Add the gym" else "Change the gym") { open = true }.minTouch().wrapContentHeight(Alignment.CenterVertically),
+        modifier.widthIn(max = if (shown in out) GYM_LINE_MAX_OUT else GYM_LINE_MAX).clickable(onClickLabel = if (shown.isEmpty()) "Add the gym" else "Change the gym") { open = true }.minTouch().wrapContentHeight(Alignment.CenterVertically),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         val accent = MaterialTheme.colorScheme.primary
         Icon(CleanIcons.Place, null, Modifier.size(16.dp), tint = if (shown.isEmpty()) accent else if (shown != main) MaterialTheme.colorScheme.tertiary else quiet)
         Text(
-            when {
-                shown.isEmpty() -> "Add gym"
-                shown in out -> "$shown  ·  left out of stats"
-                else -> shown
-            },
+            shown.ifEmpty { "Add gym" },
+            Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium, color = if (shown.isEmpty()) accent else quiet,
             fontWeight = if (shown.isEmpty()) androidx.compose.ui.text.font.FontWeight.Bold else null,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
+        if (shown.isNotEmpty() && shown in out) Text("·  left out of stats", style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1, softWrap = false)
     }
     if (open) GymSheet(model, shown, live && !ask, { open = false }, onChange)
 }

@@ -40,7 +40,7 @@ fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text("Profile") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Column(Modifier.dismissKeyboardOnTap().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 profile?.let { p ->
                     var name by remember(p.id) { mutableStateOf(p.name) }
                     var height by remember(p.id) { mutableStateOf(p.heightCm?.let(::shortNumber) ?: "") }
@@ -52,7 +52,7 @@ fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
                     OutlinedTextField(
                         height, { height = it; model.update(p.copy(heightCm = parseNumber(it))) },
                         label = { Text("Height (cm)") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Caption("Profiles")

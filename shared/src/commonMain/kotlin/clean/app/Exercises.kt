@@ -45,6 +45,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableFloatStateOf
@@ -619,7 +620,8 @@ internal fun ExerciseList(
                     for (letter in letters) {
                         val on = letter == current
                         Text(
-                            letter.toString(), fontSize = 10.sp * textScale, lineHeight = 11.sp * textScale,
+                            // R-15: sized in dp, so only Clean's own text size grows the letters, not the phone's font scale (27 of them must fit the rail).
+                            letter.toString(), fontSize = with(LocalDensity.current) { (10.dp * textScale).toSp() }, lineHeight = with(LocalDensity.current) { (11.dp * textScale).toSp() },
                             fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                             color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = if (on) Modifier.background(MaterialTheme.colorScheme.primary, CircleShape).padding(horizontal = Space.xs) else Modifier,
@@ -681,9 +683,7 @@ fun ExercisesTab(model: AppModel) {
         )
     }
     val search = rememberSearchOpener()
-    // Round 57: the Library's search answers Back only while the Library is what is on screen (not under a page opened from it).
-    search.inFront = { model.stack.isEmpty() && model.tab == Tab.Exercises && !model.workoutSheet }
-    search.backBehind = { if (model.workoutSheet) model.workoutSheet = false else if (model.stack.isNotEmpty()) model.back() else model.tab = Tab.Home }
+    // Round 57: the Library's search answers Back only while the Library is what is on screen (not under a page opened from it): `FrontBackHandler` (audit round 6, G-5).
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val searchScope = rememberCoroutineScope()
     val header: @Composable () -> Unit = {
@@ -839,8 +839,11 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     LaunchedEffect(name, pageWorkouts, loadType, bodyweights, rule) { stats = model.exerciseStats(name, pageWorkouts, loadType, bodyweights, rule) }
     // Round 49: the bar and the tabs are the page's first frame and the body comes in the next, as it did when the figures came later; with the
     // figures ready at the touch (Round 48) the whole page was built in one frame of 100 to 160 ms on the emulator.
-    var bodyNow by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; bodyNow = true }
+    // Back to the page (its saved state comes back with it): the body is there in the first frame, so a workout shrinking back onto one of its
+    // History rows finds the row (2026-12-09; it jumped instead, the rows coming a frame late).
+    var shownBefore by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf(false) }
+    var bodyNow by remember { mutableStateOf(shownBefore) }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; bodyNow = true; shownBefore = true }
     val ready = stats != null && bodyNow
     val sessions = stats?.sessions.orEmpty()
     // Each side's records, and the comparable figure (the weaker side's) that the rows and headers show; an exercise never done left and right has one.
@@ -1175,7 +1178,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             ThinBar((most.toFloat() / reps).coerceIn(0f, 1f), goalColor(), 8.dp)
                             Text(
                                 if (most >= reps) "Reached: a set of ${weight(kg)} for $most reps."
-                                else "Most reps at ${weight(kg)} or ${if (loadType == LoadType.ASSISTED) "less help" else "more"}: $most of $reps (${roundHalfUp(most * 100f / reps)}%).",
+                                else "Most reps at ${weight(kg)} or ${if (loadType == LoadType.ASSISTED) "less help" else "more"}: $most of $reps (${clean.core.percentText(roundHalfUp(most * 100f / reps))}).",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
@@ -1185,7 +1188,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             ThinBar((best / target).toFloat().coerceIn(0f, 1f), goalColor(), 8.dp)
                             Text(
                                 if (best >= target) "Reached: your best estimated 1RM is ${weight(roundHalfUp(best * 10) / 10.0)}, the goal's is ${weight(roundHalfUp(target * 10) / 10.0)}."
-                                else "Best estimated 1RM ${weight(roundHalfUp(best * 10) / 10.0)} of ${weight(roundHalfUp(target * 10) / 10.0)} (${roundHalfUp(best / target * 100)}%).",
+                                else "Best estimated 1RM ${weight(roundHalfUp(best * 10) / 10.0)} of ${weight(roundHalfUp(target * 10) / 10.0)} (${clean.core.percentText(roundHalfUp(best / target * 100))}).",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -1238,7 +1241,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                   )
                   else {
                     Choice(listOf(-1) + charts.indices + (if (hasImbalance) listOf(IMBALANCE_CHART) else emptyList()), chart, { if (it == IMBALANCE_CHART) "Imbalance" else if (it < 0) "All" else charts[it].first }) { chart = it }
-                    RangeChoice(listOf(30L, 90L, 365L, 0L), range, { if (it == 0L) "All" else if (it == 30L) "1M" else if (it == 90L) "3M" else "1Y" }) { range = it }
+                    RangeChoice(listOf(30L, 90L, 365L, 0L), range, ::rangeLabel) { range = it }
                     val (_, chartUnit, value) = charts[chart.coerceIn(charts.indices)]
                     val from = if (range == 0L) null else LocalDate.now().minusDays(range)
                     val points = chartPoints(sideProgress, from, value)
@@ -1256,6 +1259,9 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                         }.filter { it.points.size >= 2 }
                         if (lines.isEmpty()) Text("Not enough sessions in this period to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else MultiLineChart(lines, name, morph = "chart:1rm", morphLabel = "Est. 1RM")
+                    } else if (points.size == 1) {
+                        // 2026-12-10 (audit D-15): one session in the period is shown, with a way to widen the range, not only "not enough".
+                        OnePoint(chartNumber(points[0].value, isVolumeSeries(charts[chart.coerceIn(charts.indices)].first, chartUnit)), chartUnit, points[0].date, "session", if (range != 0L) ({ range = 0L }) else null)
                     } else if (points.size < 2) Text("Not enough sessions in this period to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else SplitLineChart(
                         points, chartUnit, trend = true, title = "$name · ${charts[chart.coerceIn(charts.indices)].first}",
@@ -1297,9 +1303,10 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     records.weight?.let { Cell(when (loadType) { LoadType.BODYWEIGHT -> "Most added weight"; LoadType.ASSISTED -> "Least assistance"; else -> "Heaviest weight" }, it, sided.left.weight, sided.right.weight, { r -> sign + showWeight(r.value, unit) }, unit) { r -> r.reps?.let { n -> "× $n" } } },
                     records.reps?.let { Cell("Most reps", it, sided.left.reps, sided.right.reps, { r -> r.reps.toString() }, "reps") { r -> r.weight?.let { w -> "at $sign${showWeight(w, unit)} $unit" } } },
                     records.longest?.let { Cell("Longest hold", it, sided.left.longest, sided.right.longest, { r -> shortNumber(r.value) }, "s") { r -> r.weight?.takeIf { w -> w > 0 }?.let { w -> "at $sign${showWeight(w, unit)} $unit" } } },
+                    // 2026-12-10 (audit D-16): the hero above shows this figure too; the tile is kept for now, dropping it moves the page under Round23Test and is Rohan's choice.
                     records.estimated1Rm?.let { Cell("Est. 1RM", it, sided.left.estimated1Rm, sided.right.estimated1Rm, { r -> one(r.value) }, unit) { r -> setOf(r) } },
-                    records.setVolume?.let { Cell("Best set volume", it, sided.left.setVolume, sided.right.setVolume, { r -> one(r.value) }, unit) { r -> setOf(r) } },
-                    records.sessionVolume?.let { Cell("Best session volume", it, sided.left.sessionVolume, sided.right.sessionVolume, { r -> one(r.value) }, unit) { null } },
+                    records.setVolume?.let { Cell("Best set volume", it, sided.left.setVolume, sided.right.setVolume, { r -> thousands(roundHalfUp(shown(r.value))) }, unit) { r -> setOf(r) } },
+                    records.sessionVolume?.let { Cell("Best session volume", it, sided.left.sessionVolume, sided.right.sessionVolume, { r -> thousands(roundHalfUp(shown(r.value))) }, unit) { null } },
                 )
                 Section("Records", Modifier.settleNext()) {
                     for (pair in cells.chunked(2)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -1399,7 +1406,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                 val ago = lastDay?.let { ChronoUnit.DAYS.between(it, LocalDate.now()).coerceAtLeast(0) }
                 val best = records.estimated1Rm
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    Tile("Sessions", Modifier.weight(1f).fillMaxHeight(), minHeight = 0.dp) { TileNumber(sessions.size.toString()) }
+                    Tile("Sessions", Modifier.weight(1f).fillMaxHeight(), minHeight = 0.dp) { TileNumber(thousands(sessions.size.toLong())) }
                     Tile("Last done", Modifier.weight(1f).fillMaxHeight(), minHeight = 0.dp) {
                         if (ago == null) TileNumber(NONE)
                         else if (ago == 0L) TileNumber("Today")
@@ -1424,7 +1431,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                 CompositionLocalProvider(LocalCardKey provides "page:exercise:$name:${session.date}") {
                 Section("", onClick = { model.open(Screen.WorkoutDetail(session.date)) }, spacing = Space.xs, inner = Space.s, outer = Space.xs) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        MorphText(workout?.name ?: "Workout", "title", Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 2)
+                        MorphText(shownName(workout?.name ?: ""), "title", Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(prettyDay(session.date), style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column {
@@ -1435,7 +1442,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             for ((i, set) in sets.withIndex()) {
                                 val w = set.weight
                                 val r = set.reps
-                                val estimate = if (w != null && r != null) realLoad(loadType, w, bodyweight)?.let { estimate1Rm(it, r, rule.shown(), set.rpe) } else null
+                                // 2026-12-09 (audit D-2): a warm-up is not an attempt, so no estimate beside it (as on the workout's page; see [estimateOf]).
+                                val estimate = if (w != null && r != null && set.type != SetType.WARMUP) realLoad(loadType, w, bodyweight)?.let { estimate1Rm(it, r, rule.shown(), set.rpe) } else null
                                 Row {
                                     Text(labels[i], Modifier.width(36.dp), style = small, color = typeColor(set.type), fontWeight = FontWeight.Bold)
                                     SetValuesText((if (w != null && r != null) sign else "") + setValues(set, unit), w, unit, Modifier.weight(1f), style = small)

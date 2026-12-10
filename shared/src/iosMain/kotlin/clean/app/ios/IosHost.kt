@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import platform.BackgroundTasks.BGAppRefreshTask
 import platform.BackgroundTasks.BGAppRefreshTaskRequest
@@ -33,6 +34,7 @@ import platform.Foundation.NSURLComponents
 import platform.Foundation.NSURLQueryItem
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
+import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
@@ -65,8 +67,8 @@ object IosHost {
 
     /** Raised to make the root build a new model (after a restore or a wipe, which on Android restart the process). */
     val generation = mutableIntStateOf(0)
-    /** The phone's "Reduce motion", read each time the app comes to the front. */
-    val phoneStill = mutableStateOf(false)
+    /** The phone's "Reduce motion": read each time the app comes to the front and whenever the switch is turned (audit round 6, L-14); movement goes, fades stay (`CleanRoot`). */
+    val reduceMotion = mutableStateOf(false)
     /** Whether the phone itself is in dark mode, whatever the window is overridden to. */
     val systemDark = mutableStateOf(false)
 
@@ -79,17 +81,30 @@ object IosHost {
 
     /** Called by the Swift app delegate before the app has finished launching: the notification delegate and the background task have to be there by then. */
     fun didFinishLaunching() {
+        // Read before any view exists, so the first frame is already the phone's own style (audit round 10, P-10).
+        readSystemDark()
+        // The CI's screenshot tour (debug builds only, audit round 10, P-1): a sample profile before the model is built, then the page asked for.
+        if (IosTour.requested(platform.isDebuggable)) {
+            IosTour.seed()
+            IosTour.action()?.let { pendingAction = it }
+        }
         Fs.delete(Fs.join(Fs.tmp, "picked"))
         notifications.install()
         registerBackgroundTask()
         val center = NSNotificationCenter.defaultCenter
         center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { didBecomeActive() }
         center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { didEnterBackground() }
+        center.addObserverForName(UIAccessibilityReduceMotionStatusDidChangeNotification, null, NSOperationQueue.mainQueue) { reduceMotion.value = UIAccessibilityIsReduceMotionEnabled() }
+    }
+
+    /** Reads whether the phone is in dark mode now; the host's trait change calls it too (audit round 10, P-10). */
+    fun readSystemDark() {
+        systemDark.value = UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyle.UIUserInterfaceStyleDark
     }
 
     private fun didBecomeActive() {
-        phoneStill.value = UIAccessibilityIsReduceMotionEnabled()
-        systemDark.value = UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyle.UIUserInterfaceStyleDark
+        reduceMotion.value = UIAccessibilityIsReduceMotionEnabled()
+        readSystemDark()
         notifications.refreshPermission()
         model?.onStarted()
     }
@@ -98,14 +113,22 @@ object IosHost {
         // What Android keeps in the saved state for a process the phone kills behind the app.
         IosSavedState.save(handle?.get<ArrayList<String>>(STACK_KEY))
         model?.onStopped()
-        val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("clean.autobackup") {}
-        scope.launch {
+        // 2026-12-09: the expiration handler ends the task (iOS ends an app that lets the time run out with the task still open); both ends run on the main thread, so it is ended once.
+        var task = UIBackgroundTaskInvalid
+        var work: Job? = null
+        fun endTask() {
+            if (task == UIBackgroundTaskInvalid) return
+            UIApplication.sharedApplication.endBackgroundTask(task)
+            task = UIBackgroundTaskInvalid
+        }
+        task = UIApplication.sharedApplication.beginBackgroundTaskWithName("clean.autobackup") { work?.cancel(); endTask() }
+        work = scope.launch {
             try {
                 val (freq, due) = IosAutoBackup.due()
                 if (due) IosAutoBackup.run(platform.appVersionName.orEmpty())
                 scheduleBackgroundBackup(freq)
             } finally {
-                if (task != UIBackgroundTaskInvalid) onMain { UIApplication.sharedApplication.endBackgroundTask(task) }
+                onMain { endTask() }
             }
         }
     }
@@ -273,12 +296,24 @@ object IosHost {
 
     private fun registerBackgroundTask() {
         BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(BACKUP_TASK, null) { task ->
-            val job = scope.launch {
-                val ok = IosAutoBackup.run(platform.appVersionName.orEmpty())
-                scheduleBackgroundBackup(IosAutoBackup.due().first)
+            // 2026-12-09: the task is completed on every way out, and by the expiration handler too (the backup is blocking work that does not
+            // notice a cancel, so waiting for the coroutine to finish would never complete the task in time); completed once, on the main thread.
+            var completed = false
+            fun complete(ok: Boolean) = onMain {
+                if (completed) return@onMain
+                completed = true
                 task?.setTaskCompletedWithSuccess(ok)
             }
-            task?.expirationHandler = { job.cancel() }
+            val job = scope.launch {
+                var ok = false
+                try {
+                    ok = IosAutoBackup.run(platform.appVersionName.orEmpty())
+                    scheduleBackgroundBackup(IosAutoBackup.due().first)
+                } finally {
+                    complete(ok && isActive)
+                }
+            }
+            task?.expirationHandler = { job.cancel(); complete(false) }
         }
     }
 

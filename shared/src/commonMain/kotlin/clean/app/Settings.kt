@@ -28,7 +28,6 @@ import clean.app.ui.theme.cardShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
@@ -228,7 +227,7 @@ fun SettingsScreen(model: AppModel) {
 
     // Round 37: a main page of nine rows, each with what it is set to now; each opens one short page, with jump chips when it has three groups or more.
     var page by remember { mutableStateOf(model.settingsPage.also { model.settingsPage = null }) }
-    BackHandler(enabled = page != null) { page = null }
+    FrontBackHandler(enabled = page != null) { page = null }
     val motion = LocalMotion.current
     val openPage: (String) -> Unit = { page = it }
     val now = rememberSettingsNow(model)
@@ -249,7 +248,7 @@ fun SettingsScreen(model: AppModel) {
         val request = shine?.takeIf { it.first == key }?.second
         CompositionLocalProvider(LocalHeadingShine provides request) { SettingsFlash(highlight == key, { if (highlight == key) highlight = null }, content) }
     }
-    Scaffold(containerColor = pageContainer(), topBar = { BackBar(page ?: "Settings", { if (page != null) page = null else model.back() }, barActions) }) { padding ->
+    Scaffold(containerColor = pageContainer(), topBar = { BackBar(page?.let { pageTitle(it, platform.hasHealth) } ?: "Settings", { if (page != null) page = null else model.back() }, barActions) }) { padding ->
         // The list and its pages swap like pages do: into a page is a step in, back to the list is a step out. The outgoing page keeps showing what it showed.
         AnimatedContent(
             page,
@@ -341,7 +340,7 @@ fun SettingsScreen(model: AppModel) {
                         for (place in found) {
                             val value = now.valueOf(place)
                             SettingsRow(
-                                place.title, Modifier.testTag("result ${place.key}"), summary = "${place.page} › ${place.group}" + (value?.let { " · $it" } ?: ""), chevron = true,
+                                place.title, Modifier.testTag("result ${place.key}"), summary = "${pageTitle(place.page, platform.hasHealth)} › ${place.group}" + (value?.let { " · $it" } ?: ""), chevron = true,
                                 onClick = { jump = place.key; search.close(); openPage(place.page) },
                             )
                         }
@@ -353,7 +352,7 @@ fun SettingsScreen(model: AppModel) {
                     for (id in group) {
                         val info = settingsPageDef(id)!!
                         SettingsRow(
-                            id, Modifier.settleNext().testTag("page $id"), summary = now.page(id), summaryLines = 1, onClick = { openPage(id) }, chevron = true, titleWeight = FontWeight.SemiBold,
+                            pageTitle(id, platform.hasHealth), Modifier.settleNext().testTag("page $id"), summary = now.page(id), summaryLines = 1, onClick = { openPage(id) }, chevron = true, titleWeight = FontWeight.SemiBold,
                             leading = {
                                 Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), cardShape()), contentAlignment = Alignment.Center) {
                                     Icon(info.icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
@@ -790,7 +789,7 @@ fun SettingsScreen(model: AppModel) {
             "s-tips" -> section("s-tips") {
                 SettingsGroup("Tips", Modifier.settleNext()) {
                     ActionRow("Take the tour", { model.startTour() })
-                    for (tip in TIPS) NoteRow(tip)
+                    for (tip in aboutTips(platform.apple)) NoteRow(tip)
                 }
             }
             else -> {}
@@ -1258,7 +1257,7 @@ const val SOURCE_URL = "https://github.com/rohan3412/clean-workout-tracker"
 /** Where donations go (GitHub Sponsors); shown as text, like [SOURCE_URL]. */
 const val SPONSOR_URL = "https://github.com/sponsors/rohan3412"
 
-private val TIPS = listOf(
+fun aboutTips(apple: Boolean) = listOf(
     "Tap a set's Previous to copy last time's weight and reps into it.",
     "Tap the PR badge on a ticked set to see the best it beat.",
     "Hold an exercise's name in a workout, then drag it to move it.",
@@ -1269,7 +1268,7 @@ private val TIPS = listOf(
     "Swipe the figure sideways to go between Balance, Fatigue and Strength.",
     "Open the arrow on a muscle's row for its heads.",
     "Tap the ring on the Home tab for Trophies.",
-    "clean://start, clean://start?template=Name and clean://open?tab=history open the app from a link, and the launcher icon's shortcuts start a workout.",
+    "clean://start, clean://start?template=Name and clean://open?tab=history open the app from a link, and ${if (apple) "the Home Screen quick actions (hold the icon) start a workout." else "the launcher icon's shortcuts start a workout."}",
 )
 
 /** E16: the dock (bar and plus) as it would look in the held theme, for as long as the press lasts. It takes no touch. */

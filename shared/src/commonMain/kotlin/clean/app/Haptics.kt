@@ -18,8 +18,10 @@ enum class Haptic(
     Tick(0),
     /** A notch on a dial that is a little firmer than the steps around it: a whole kilo on the weigh-in ruler. */
     Detent(1),
-    /** Something was done or saved: a set ticked, a weigh-in saved, a rest over. */
+    /** Something was done or saved: a weigh-in saved, a rest over. */
     Confirm(2),
+    /** A set ticked, the most frequent buzz of a workout (audit round 10, P-8). Android plays [Confirm]'s click; the iPhone a short impact, as a view snapping into place, not the two pulses of a finished task. */
+    Set(2),
     /** A moment to be proud of: a PR, a badge, a finished workout. */
     Heavy(3),
     /** Something was taken back or refused: an Undo. */

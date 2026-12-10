@@ -53,6 +53,7 @@ class Repo(private val db: CleanDb) {
         dao.deleteTemplates(id)
         dao.remove("draft:$id")
         dao.remove("draft:rest:$id")
+        dao.remove("draft:finished:$id")
         dao.remove(correctionKey(id))
         dao.remove(correctionFromKey(id))
         dao.remove(renameLogKey(id))

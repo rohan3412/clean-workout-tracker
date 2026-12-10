@@ -47,7 +47,7 @@ until you use it, then it feels exactly right in the hand.
    to see where it came from.
 7. **Never lose a good feature to a redesign.** A redesign changes how things look and where they sit, not what the app
    can do. Anything removed is removed on purpose, by the user's word.
-8. **Familiar, then distinctive.** Navigation and controls behave like Android's; identity lives in the material, the
+8. **Familiar, then distinctive.** Navigation and controls behave like the platform's (Android's on Android, iOS's on the iPhone, with the same look); identity lives in the material, the
    type of the numbers, the calendar and the moments.
 
 ## Levels of expression

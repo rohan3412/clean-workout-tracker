@@ -80,8 +80,11 @@ object RestAlert {
     private fun accentNow(context: Context): Int =
         runCatching { runBlocking { accentOf(CleanDb.open(context).dao()) } }.getOrElse { TodayColours.of(null).accent }
 
-    /** The colour of the rest's timer right now. */
-    internal fun colourNow(context: Context, end: Long): Int = restColour(end, System.currentTimeMillis(), accentNow(context))
+    /**
+     * The colour of the rest's timer right now. The app passes the look's accent in [accent] (2026-12-09: it posts from the main thread, where the
+     * database read below blocked it); the receivers, on their own threads with the app gone, pass none and read it.
+     */
+    internal fun colourNow(context: Context, end: Long, accent: Int? = null): Int = restColour(end, System.currentTimeMillis(), accent ?: accentNow(context))
 
     /** An alarm; it carries what the notification posted again at that moment needs, for when the app is gone. */
     private fun alarmFor(
@@ -132,7 +135,7 @@ object RestAlert {
      * [total] the rest's length in seconds and [next] the next set in words; the buttons carry them for when the app is gone.
      * With [inWorkoutNotice] no notification of its own is shown, only the alarms.
      */
-    fun schedule(context: Context, end: Long, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false) {
+    fun schedule(context: Context, end: Long, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false, accent: Int? = null) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         val now = System.currentTimeMillis()
         set(alarms, maxOf(now, end - 5000), alarmFor(context, COUNTDOWN, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice))
@@ -141,7 +144,7 @@ object RestAlert {
         if (end - 15_000 > now) set(alarms, end - 15_000, alarmFor(context, AMBER, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice))
         else alarmFor(context, AMBER, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
         // With the workout notification on, it carries the countdown and the buttons itself (WorkoutNotice), so there is only one notification.
-        if (inWorkoutNotice) context.getSystemService(NotificationManager::class.java).cancel(RUNNING_ID) else post(context, end, key, total, next)
+        if (inWorkoutNotice) context.getSystemService(NotificationManager::class.java).cancel(RUNNING_ID) else post(context, end, key, total, next, accent)
     }
 
     /**
@@ -149,13 +152,13 @@ object RestAlert {
      * layout is the larger form (countdown, how far the rest has gone, the next set), the one form since 1.1.0; the collapsed view is one line.
      * The bar is set when this is posted and when the rest changes, never every second.
      */
-    internal fun post(context: Context, end: Long, key: String?, total: Int, next: String?) {
+    internal fun post(context: Context, end: Long, key: String?, total: Int, next: String?, accent: Int? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         channels(context)
         val left = (end - System.currentTimeMillis()).coerceAtLeast(0)
         if (Build.VERSION.SDK_INT >= 36) {
-            manager.notify(RUNNING_ID, liveUpdate(context, QUIET_CHANNEL, "Rest", next, end, total, key, next).build())
+            manager.notify(RUNNING_ID, liveUpdate(context, QUIET_CHANNEL, "Rest", next, end, total, key, next, accent).build())
             return
         }
         // The collapsed view is the one-line form, since the shade shows a silent notification collapsed and the larger
@@ -174,7 +177,7 @@ object RestAlert {
         manager.notify(
             RUNNING_ID,
             builder(context, QUIET_CHANNEL).setSmallIcon(restIcon(end, System.currentTimeMillis())).setContentTitle("Rest").setContentText(next).setCustomContentView(small).setCustomBigContentView(large).setStyle(Notification.DecoratedCustomViewStyle())
-                .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setColor(colourNow(context, end))
+                .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setColor(colourNow(context, end, accent))
                 .addAction(button(context, "+$MORE s", ADD, end, key, total, next)).addAction(button(context, "Skip", SKIP, end, key, total, next)).build(),
         )
     }
@@ -188,13 +191,13 @@ object RestAlert {
      * POST_PROMOTED_NOTIFICATIONS permission (in the manifest, granted on install; the user can turn Live Updates off for the app in Settings,
      * and then it is an ordinary notification). As before, only while the app is behind or the screen is off.
      */
-    internal fun liveUpdate(context: Context, channel: String, title: String, text: String?, end: Long, total: Int, key: String?, next: String?): Notification.Builder {
+    internal fun liveUpdate(context: Context, channel: String, title: String, text: String?, end: Long, total: Int, key: String?, next: String?, accent: Int? = null): Notification.Builder {
         val builder = builder(context, channel).setContentTitle(title).setContentText(text)
             .setWhen(end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(button(context, "+$MORE s", ADD, end, key, total, next)).addAction(button(context, "Skip", SKIP, end, key, total, next))
         // Never colorized (Android will not promote a colorized notification): the colour only tints the icon and the time, and may or may not reach the status-bar chip.
-        builder.setColor(colourNow(context, end)).setSmallIcon(restIcon(end, System.currentTimeMillis()))
+        builder.setColor(colourNow(context, end, accent)).setSmallIcon(restIcon(end, System.currentTimeMillis()))
         if (Build.VERSION.SDK_INT >= 36) builder.setRequestPromotedOngoing(true)
         return builder
     }

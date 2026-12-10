@@ -263,6 +263,8 @@ abstract class CleanDb : RoomDatabase() {
         val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9)
 
         private val lock = SynchronizedObject()
+        // 2026-12-09: read outside the lock (double-checked) from Main, Default and the widget and receiver threads, so it is published with @Volatile.
+        @kotlin.concurrent.Volatile
         private var instance: CleanDb? = null
 
         /** Closes the shared database and forgets it, before its file is replaced or deleted (Backup.kt); the app is restarted after. */

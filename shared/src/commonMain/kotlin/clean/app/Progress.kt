@@ -1,6 +1,10 @@
 package clean.app
 
 import androidx.compose.ui.layout.onSizeChanged
+import clean.core.ChartPoint
+import clean.core.periodWords
+import clean.core.trainingDays
+import clean.core.trendHeadline
 import clean.core.DayRange
 import clean.core.time.*
 import kotlinx.datetime.Month
@@ -14,7 +18,6 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.layout.Layout
@@ -101,10 +104,10 @@ private val SHORT_DAY = LocalePattern("d MMM")
 
 /** A page in miniature: its name, a little of what is on it, and the whole card opens it (nothing inside takes a tap of its own). */
 @Composable
-private fun MiniPage(title: String, value: String, modifier: Modifier, key: String, onClick: () -> Unit, dip: Float = 0.98f, content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalCardKey provides key) {
+internal fun MiniPage(title: String, value: String, modifier: Modifier, key: String, onClick: () -> Unit, dip: Float = 0.98f, onPress: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalCardKey provides key) {
     val fill = cardFill()
     val pressed = remember { androidx.compose.runtime.mutableStateOf(false) }
-    Card(modifier.cardDepth(cardShape()).then(if (frostOn()) Modifier.frosted(cardShape(), fill) else Modifier).clip(cardShape()).pressable(dip = dip, pressed = pressed, onClick = cardTap(onClick)), shape = cardShape(), colors = CardDefaults.cardColors(containerColor = if (frostOn()) androidx.compose.ui.graphics.Color.Transparent else fill)) {
+    Card(modifier.cardDepth(cardShape()).then(if (frostOn()) Modifier.frosted(cardShape(), fill) else Modifier).clip(cardShape()).then(if (onPress != null) Modifier.onPressStart(onPress) else Modifier).pressable(dip = dip, pressed = pressed, onClick = cardTap(onClick)), shape = cardShape(), colors = CardDefaults.cardColors(containerColor = if (frostOn()) androidx.compose.ui.graphics.Color.Transparent else fill)) {
         Column(Modifier.opensInto(null, fill, frosted = frostOn()).litEdge(cardShape(), brightNow = { pressed.value }).padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                 SectionTitle(title, role = "title")
@@ -213,8 +216,8 @@ fun ProgressTab(model: AppModel) {
         item { Title("Progress") }
         item {
             // The two stand as tall as each other; the figure sets the height and the rows take what room there is.
-            Twins(Modifier.fillMaxWidth().padding(horizontal = Space.m), 8.dp) {
-                MiniPage("History", workouts.size.toString(), Modifier, "progress:history", { model.open(Screen.History) }) {
+            Twins(Modifier.fillMaxWidth().padding(horizontal = Space.l), Space.s) {
+                MiniPage("History", thousands(workouts.size.toLong()), Modifier, "progress:history", { model.open(Screen.History) }) {
                     if (workouts.isEmpty()) Text("No workouts yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else HistoryRows(model) { rowPeek = it }
                 }
@@ -252,22 +255,26 @@ private fun endName(period: StatsPeriod, b: VolumeBucket): String = when {
 
 /** Volume per bucket as bars; the bucket holding today in the accent, the others in a quieter tone of it, the days to come only a faint stub. */
 @Composable
-private fun VolumeBars(model: AppModel, buckets: List<VolumeBucket>, spoken: String, high: BarHigh?, onProgress: Boolean) {
+private fun VolumeBars(model: AppModel, period: StatsPeriod, buckets: List<VolumeBucket>, spoken: String, high: BarHigh?, onProgress: Boolean) {
     val color = MaterialTheme.colorScheme.primary
     val quiet = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
     val faint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    // Another period stretches the bars: each grows or shrinks to its new height while it slides into its new slot (Motion.STRETCH).
+    // Another period zooms (BarZoom.kt): a longer one squeezes the old bars into the bar that holds them while the others come in from the sides, a shorter one
+    // spreads the bars out of the bar that held the new range. The same period with other numbers still slides each bar to its new height and slot.
     val motion = LocalMotion.current
     var settled by remember { mutableStateOf(buckets) }
+    var settledPeriod by remember { mutableStateOf(period) }
     var running by remember { mutableStateOf<List<VolumeBucket>?>(null) }
     val progress = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(buckets, motion) {
-        if (buckets == settled || !motion) { settled = buckets; return@LaunchedEffect }
+        if (buckets == settled || !motion) { settled = buckets; settledPeriod = period; return@LaunchedEffect }
         running = buckets
         progress.snapTo(0f)
         progress.animateTo(1f, Motion.bars())
         settled = buckets
+        settledPeriod = period
     }
+    val zoom = zoomsOut(settledPeriod, period)
     val before = if (motion && buckets != settled) settled else null
     val t = if (before != null && running != buckets) 0f else progress.value
     // Round 15 (5): a bar that has become the all-time high since the user last saw the bars gets a thin accent cap that glints once as they come into view.
@@ -288,30 +295,22 @@ private fun VolumeBars(model: AppModel, buckets: List<VolumeBucket>, spoken: Str
             onEnd = { held = null },
         ).drawWithCache {
             val stub = 3.dp.toPx()
-            fun height(list: List<VolumeBucket>, i: Int): Float {
-                val b = list.getOrNull(i) ?: return 0f
-                val max = list.maxOf { it.volume }
-                return if (b.future || b.volume <= 0.0 || max <= 0.0) stub else maxOf(stub, (b.volume / max).toFloat() * size.height)
-            }
-            fun slot(list: List<VolumeBucket>) = size.width / list.size
-            fun gap(list: List<VolumeBucket>) = slot(list) * if (list.size > 14) 0.25f else 0.3f
-            fun mix(a: Float, b: Float) = a + (b - a) * t
             onDrawBehind {
-                val old = before ?: buckets
-                for (i in 0 until maxOf(old.size, buckets.size)) {
-                    val now = buckets.getOrNull(i)
-                    val b = now ?: old[i]
-                    // A bar with no place on one side starts from, or goes down to, nothing, at the slot it would have.
-                    val h = mix(if (before == null) height(buckets, i) else height(old, i), height(buckets, i))
-                    val s = mix(slot(old), slot(buckets))
-                    val g = mix(gap(old), gap(buckets))
+                val frames = when {
+                    before == null -> restFrames(buckets, size.width, size.height, stub)
+                    zoom != null -> zoomFrames(before, buckets, zoom, t, size.width, size.height, stub)
+                    else -> slideFrames(before, buckets, t, size.width, size.height, stub)
+                }
+                for (f in frames) {
+                    val b = f.bucket
                     val tone = when {
                         b.current -> color
                         b.future || b.volume <= 0.0 -> faint
                         else -> quiet
                     }
-                    drawRect(tone, Offset(i * s + g / 2, size.height - h), Size((s - g).coerceAtLeast(0f), h))
-                    if (high != null && high.index == i && before == null) drawCapGlint(Offset(i * s + g / 2, size.height - h), Size((s - g).coerceAtLeast(0f), 3.dp.toPx()), color, glint())
+                    if (f.alpha <= 0f || f.h <= 0f) continue
+                    drawRect(tone.copy(alpha = tone.alpha * f.alpha), Offset(f.x, size.height - f.h), Size(f.w, f.h))
+                    if (high != null && high.index == f.index && before == null) drawCapGlint(Offset(f.x, size.height - f.h), Size(f.w, 3.dp.toPx()), color, glint())
                 }
             }
         },
@@ -366,16 +365,9 @@ private fun StatNumber(label: String, value: String, modifier: Modifier) {
     }
 }
 
-/** A row that opens a page, hairline under it; with a key it grows into its page. */
-@Composable
-private fun StatRow(title: String, value: String, key: String, last: Boolean = false, onPress: (() -> Unit)? = null, onClick: () -> Unit) {
-    NavRow(title, value, onClick, key, onPress)
-    if (!last) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-}
-
 /**
  * Progress's statistics, laid out on the page with no card (1.1.0, D2): a period (Week, Month, Year, All; kept), the four numbers in one row,
- * one sentence against the same elapsed part of the period before, the volume bars, then the rows that open the pages of statistics.
+ * one sentence against the same elapsed part of the period before, the volume bars, then the tiles that open the pages of statistics.
  */
 @Composable
 private fun StatisticsSection(model: AppModel) {
@@ -407,18 +399,27 @@ private fun StatisticsSection(model: AppModel) {
             buckets, allTimeHigh(buckets, perDay),
         )
     }
-    val monday = weekStart(today).toString()
-    val month = today.toString().take(7)
     val now = figures.now
     val old = figures.before
     val against = previousName(period, today)
     val years = remember(workouts) { clean.core.yearsWithWorkouts(workouts) }
-    val pbs = remember(workouts, prs, month) { workouts.filter { it.day.startsWith(month) }.sumOf { w -> recordCount(w, prs[w.date].orEmpty()) } }
+    // 2026-12-10 (audit D-7): the rows under the period control follow it: records won in the period, the days trained in it (or the date training began, for All),
+    // and how the workouts a week are moving (over the last year, the span Trends opens with; a trend needs more than one week).
+    val range = remember(period, today, workouts) { periodRange(period, today, workouts.firstOrNull()?.let { LocalDate.parse(it.day) }) }
+    val pbs = remember(workouts, prs, range) { workouts.filter { LocalDate.parse(it.day) in range }.sumOf { w -> recordCount(w, prs[w.date].orEmpty()) } }
+    val weekTotals by model.weekTotals.collectAsState()
+    val trend = remember(weekTotals, today) {
+        val since = today.minusDays(365)
+        val points = weekTotals.filter { it.monday >= since }.map { ChartPoint(it.monday, it.workouts.toDouble()) }
+        if (points.size < 3) null else trendOf(points, partialLast = isRunningWeek(points.last().date, today))?.let { (slope, _) -> trendHeadline(slope) }
+    }
+    val daysTrained = remember(workouts, range) { trainingDays(workouts, range) }
+    val first = workouts.firstOrNull()?.let { LocalDate.parse(it.day) }
     PageSection("Statistics", big = true) {
         Segmented(StatsPeriod.entries, period, { it.label }) { chosen = it.label }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             StatNumber("Workouts", now.workouts.toString(), Modifier.weight(1f))
-            StatNumber("Volume, $unit", model.volume(now.volume).substringBeforeLast(' '), Modifier.weight(1.3f))
+            StatNumber("Volume, $unit", model.volume(now.volume).substringBeforeLast(clean.core.NBSP), Modifier.weight(1.3f))
             StatNumber("Time trained", duration(now.seconds), Modifier.weight(1.2f))
             StatNumber("Sets", shortNumber(now.sets), Modifier.weight(0.9f))
         }
@@ -433,7 +434,7 @@ private fun StatisticsSection(model: AppModel) {
                     "Volume lifted, ${buckets.size} bars, " + (busiest?.takeIf { it.volume > 0 }?.let { "busiest ${bucketName(it)}, ${model.volume(it.volume)}" } ?: "none lifted")
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    VolumeBars(model, buckets, spoken, figures.high, model.tab == Tab.Progress && model.stack.isEmpty())
+                    VolumeBars(model, period, buckets, spoken, figures.high, model.tab == Tab.Progress && model.stack.isEmpty())
                     Row(Modifier.fillMaxWidth().clearAndSetSemantics { }, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(endName(period, buckets.first()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (buckets.size > 1) Text(endName(period, buckets.last()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -441,16 +442,7 @@ private fun StatisticsSection(model: AppModel) {
                 }
             }
         }
-        // The pages of statistics: hairline-separated rows, each with its headline at the right.
-        Column {
-            // Round 51: Personal bests and a year's review start their work as the finger lands (`PageWork.kt`).
-            StatRow("Personal bests", "${shortNumber(pbs)} this month", "progress:stat:bests", onPress = { model.warm(Screen.PersonalBests) }) { model.open(Screen.PersonalBests) }
-            StatRow("Trends", "${workouts.count { it.day >= monday }} this week", "progress:stat:trends") { model.open(Screen.Trends) }
-            StatRow("Explore", "by gym, date, exercise", "progress:stat:explore") { model.open(Screen.Explore) }
-            StatRow("Trophies", "${consistency?.streak?.length ?: 0}-week streak", "progress:stat:trophies") { model.open(Screen.Trophies) }
-            StatRow("Calendar", "${workouts.count { it.day.startsWith(month) }} this month", "progress:stat:calendar", last = years.isEmpty()) { model.open(Screen.Calendar()) }
-            // Any year with a workout, newest first: its page has the other years as chips.
-            if (years.isNotEmpty()) StatRow("Year in review", years.first().toString(), "progress:stat:years", last = true, onPress = { model.warm(Screen.YearReview(years.first())) }) { model.open(Screen.YearReview(years.first())) }
-        }
+        // The pages of statistics: tiles with a live preview of their page (ProgressTiles.kt), each growing into its page.
+        StatTiles(model, period, TileFigures(pbs, trend, daysTrained, first, years, consistency, range))
     }
 }

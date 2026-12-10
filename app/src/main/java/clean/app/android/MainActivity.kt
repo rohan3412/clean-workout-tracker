@@ -57,7 +57,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         widgetAction = actionOf(intent); sharedFile = fileOf(intent)
     }
 
-    private val platform by lazy { AndroidPlatform(application) }
+    private val platform get() = (application as CleanApplication).platform
     private val model: AppModel by viewModels {
         viewModelFactory { initializer { AppModel(platform, createSavedStateHandle()) } }
     }
@@ -94,6 +94,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }.getOrDefault(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 2026-12-09: edge-to-edge before the first layout (the effect below only follows the app's theme later), so the first pass is not measured inside the system bars.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         platform.activity = this
         // Nothing is drawn until the profile's data has been read (ten seconds at the very most), so the
@@ -142,9 +144,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     },
                 )
             }
-            // Status and navigation bar icons have to follow the app's theme, not the phone's.
+            // Status and navigation bar icons have to follow the app's theme, not the phone's. The light style's second colour is the scrim where the
+            // navigation icons cannot be dark (Android 8.0): without one the white buttons sat on a light page.
             LaunchedEffect(dark) {
-                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, 0x801B1B1B.toInt())
                 enableEdgeToEdge(style, style)
             }
             CleanRoot(model, platform, phoneStill)

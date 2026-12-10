@@ -60,11 +60,11 @@ class Round47Test {
         assertEquals(165.0, secondsPerSet(history, "Push"))
         // A workout left open (2 h for 2 sets) and one under a minute are left out.
         assertNull(secondsPerSet(listOf(w("2026-11-09", "Open", 7200, 2), w("2026-11-10", "Short", 30, 3)), "Open"))
-        assertEquals("about 25 min left", timeLeftWords(8, 180.0))
-        assertEquals("about 7 min left", timeLeftWords(4, 100.0))
-        assertEquals("under 5 min left", timeLeftWords(1, 180.0))
-        assertEquals("about 1 h 10 min left", timeLeftWords(23, 180.0))
-        assertEquals("about 1 h left", timeLeftWords(20, 180.0))
+        assertEquals("about 25${NBSP}min left", timeLeftWords(8, 180.0))
+        assertEquals("about 7${NBSP}min left", timeLeftWords(4, 100.0))
+        assertEquals("under 5${NBSP}min left", timeLeftWords(1, 180.0))
+        assertEquals("about 1${NBSP}h${NBSP}10${NBSP}min left", timeLeftWords(23, 180.0))
+        assertEquals("about 1${NBSP}h left", timeLeftWords(20, 180.0))
         assertNull(timeLeftWords(0, 180.0))
         assertNull(timeLeftWords(5, null))
     }

@@ -5,6 +5,7 @@ import android.app.Application
 import java.io.File
 import kotlin.concurrent.thread
 import androidx.work.Configuration
+import clean.app.android.AndroidPlatform
 
 /**
  * The application (Round 47, the user's pick "lighter start-up"). Its one job is to let WorkManager start the first time it is needed (the scheduled
@@ -14,6 +15,13 @@ import androidx.work.Configuration
  * the phone's own emoji font is used instead.
  */
 class CleanApplication : Application(), Configuration.Provider {
+    /**
+     * The one [AndroidPlatform] of the process (2026-12-09). The ViewModel's factory runs once, so a platform made per Activity left the model with the
+     * first Activity's instance, whose `activity` was cleared when that Activity was destroyed (a turn to the full-screen chart, a font-size change):
+     * the model's haptics went quiet and the photo lock could no longer be asked for. Each Activity now attaches itself to this instance.
+     */
+    val platform: AndroidPlatform by lazy { AndroidPlatform(this) }
+
     override fun onCreate() {
         super.onCreate()
         // The exercise animations were taken out of the app (Round 61): any imported earlier are deleted.

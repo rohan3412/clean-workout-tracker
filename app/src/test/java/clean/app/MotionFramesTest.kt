@@ -13,6 +13,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -598,6 +600,17 @@ class MotionFramesTest {
         val stillMoving = atEnd.indices.count { diff(atEnd[it], rest[it]) > 12 }
         println("$name open: $stillMoving pixels differ between the last frame of the move and rest")
         assertTrue("$name open: $stillMoving pixels still differ after the move", stillMoving * 1000 < atEnd.size)
+        // The page's own work off the main thread (a workout's "Compared with last time") ends in real time, which the test's clock outruns:
+        // on a phone it is in before the move ends; here it is waited for, so the frame before Back is the page complete.
+        for (i in 0 until 200) {
+            if (model.pagesUnderWay.isEmpty() && i >= 4) break
+            Thread.sleep(25)
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        assertTrue("$name: page work still under way: ${model.pagesUnderWay}", model.pagesUnderWay.isEmpty())
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
         val backFrames = mutableListOf<Bitmap>()
         val back = trail({ model.back() }, backFrames)
         onTheClock("$name back", back, false)
@@ -1779,5 +1792,197 @@ class MotionFramesTest {
 
     /** Idea 10: Home's 1RM tile's chart travels into the exercise's Charts tab (its 1RM line), and back. */
     @Test fun oneRmTileChartTravelsToTheExercisePage() = cardMorph("onerm-tile", Tab.Home, "home:onerm0", chart = "chart:1rm")
+
+    // ---- Audit round 6, F: motion that follows the finger (not run on a device) ----
+
+    /** A card tapped open and stepped until its container has grown [until] of the way; returns the card's key's container. */
+    private fun openUntil(key: String, until: Float): MorphClip {
+        compose.runOnIdle { model.tab = Tab.Progress }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        scrollTo(key)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(3000)
+        val clip = MorphProbe.clip!!
+        compose.runOnIdle { compose.onNodeWithTag("card:$key", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(8f, 8f)) } }
+        var n = 0
+        while (clip.grown < until && n++ < 60) { compose.mainClock.advanceTimeBy(16); frame() }
+        return clip
+    }
+
+    /**
+     * L-4: Back in the middle of a card's morph turns it round where it is: the container carries on from the share of the way it had made (no jump), only ever
+     * shrinks, and is home in about that share of the 500 ms (not a full 500 ms tween from the turning point, which stopped dead and crawled back).
+     */
+    @Test fun backAtHalfwayThroughACardMorphRetracesFromWhereItIs() {
+        val scenario = launch(null, lastFirst = true)
+        val key = "progress:stat:trends"
+        val clip = openUntil(key, 0.5f)
+        val at = clip.grown
+        assertTrue("the card opened to $at before Back", at in 0.45f..0.8f)
+        val grown = mutableListOf(at)
+        compose.runOnIdle { model.back() }
+        var t = 0
+        while (t < 640) { compose.mainClock.advanceTimeBy(16); frame(); grown += clip.grown; t += 16 }
+        compose.mainClock.advanceTimeBy(3000)
+        compose.mainClock.autoAdvance = true
+        // (the frame in which Back is asked for still draws the opening: the turning point is the highest the container gets)
+        val turn = grown.indices.maxByOrNull { grown[it] }!!
+        val peak = grown[turn]
+        val home = (grown.indexOfFirst { it <= 0.01f } - turn) * 16
+        println("BACK AT $at: container $grown, turned at ${peak} (frame $turn), home $home ms later")
+        assertTrue("Back leaves the page", model.stack.isEmpty())
+        assertTrue("the turning point is where the container was, not a jump: $at then $peak", peak - at < 0.2f)
+        assertTrue("the container only ever shrinks on the way back: $grown", grown.drop(turn).zipWithNext().all { (a, b) -> b <= a + 0.002f })
+        assertTrue("it leaves at speed, with no stop at the turning point: ${grown.drop(turn).take(4)}", grown[turn] - grown[turn + 2] > 0.1f)
+        assertTrue("home $home ms after the turn, the opening had made $peak of the way (a retrace takes at most that share of 500 ms and a frame or two; a whole 500 ms tween is what it was)", home in 1..((peak * Motion.CARD_TO_PAGE).toInt() + 32))
+        scenario.close()
+    }
+
+    /** L-4: a whole change is the whole clock (the retrace does not leak into the next change). */
+    @Test fun aFreshBackAfterTheMorphHasSettledStillTakesTheWholeClock() {
+        val scenario = launch(null, lastFirst = true)
+        val key = "progress:stat:trends"
+        val clip = openUntil(key, 0.5f)
+        compose.runOnIdle { model.back() }
+        repeat(60) { compose.mainClock.advanceTimeBy(16); frame() }
+        compose.mainClock.advanceTimeBy(3000)
+        assertEquals("the clock is whole again", 1f, Motion.clockShare, 0f)
+        compose.runOnIdle { compose.onNodeWithTag("card:$key", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(8f, 8f)) } }
+        repeat(60) { compose.mainClock.advanceTimeBy(16); frame() }
+        compose.mainClock.advanceTimeBy(3000)
+        frame()
+        assertTrue("open", model.stack.isNotEmpty() && clip.grown > 0.99f)
+        val grown = mutableListOf(clip.grown)
+        compose.runOnIdle { model.back() }
+        var t = 0
+        while (t < 640) { compose.mainClock.advanceTimeBy(16); frame(); grown += clip.grown; t += 16 }
+        compose.mainClock.autoAdvance = true
+        val home = grown.indexOfFirst { it <= 0.01f } * 16
+        assertTrue("a whole Back takes the whole clock, home at $home ms", home in (Motion.CARD_TO_PAGE - 200)..(Motion.CARD_TO_PAGE + 64))
+        scenario.close()
+    }
+
+    /**
+     * L-3 / G-4: the back gesture shrinks the page on top as it is dragged (the shrink was read when the page was composed, so a page already on screen never
+     * shrank), and once let go the page does not swell back to full size while it shrinks into its card: its shrink melts away with the container's growth.
+     */
+    @Test fun theBackGestureShrinksThePageAndLettingGoNeverSwellsItBack() {
+        val scenario = launch(null, lastFirst = true)
+        val key = "progress:stat:trends"
+        val clip = openUntil(key, 0.999f)
+        compose.mainClock.advanceTimeBy(1000); frame()
+        val whole = compose.onNodeWithTag("page:Trends", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+        MorphProbe.backScale = 1f
+        val edge = androidx.activity.BackEventCompat.EDGE_LEFT
+        scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackStarted(androidx.activity.BackEventCompat(0f, 1000f, 0f, edge)) }
+        compose.mainClock.advanceTimeBy(16); frame()
+        scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackProgressed(androidx.activity.BackEventCompat(100f, 1000f, 0.5f, edge)) }
+        compose.mainClock.advanceTimeBy(16); compose.mainClock.advanceTimeBy(16); frame()
+        val dragged = compose.onNodeWithTag("page:Trends", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+        assertEquals("the page is 4 % smaller at half the gesture (its width $whole -> $dragged)", 0.96f, dragged / whole, 0.01f)
+        assertEquals("the layer's scale", 0.96f, MorphProbe.backScale, 0.001f)
+        scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackProgressed(androidx.activity.BackEventCompat(200f, 1000f, 1f, edge)) }
+        compose.mainClock.advanceTimeBy(16); compose.mainClock.advanceTimeBy(16); frame()
+        val letGo = MorphProbe.backScale
+        assertEquals("the page is 8 % smaller when the gesture is complete", 0.92f, letGo, 0.001f)
+        val scales = mutableListOf(letGo)
+        val grown = mutableListOf(clip.grown)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        var t = 0
+        while (t < 640) { compose.mainClock.advanceTimeBy(16); frame(); scales += MorphProbe.backScale; grown += clip.grown; t += 16 }
+        compose.mainClock.advanceTimeBy(3000)
+        compose.mainClock.autoAdvance = true
+        println("BACK SWIPE: scale ${scales.map { (it * 1000).roundToInt() }} container ${grown.map { (it * 100).roundToInt() }}")
+        assertTrue("Back left the page", model.stack.isEmpty())
+        // At no moment is the page bigger than the container's growth allows: k = 1 - 0.08 * grown (the old 180 ms tween took it to full size in a third of the time).
+        for (i in scales.indices) assertTrue("frame $i: the page is at ${scales[i]} while the container has grown ${grown[i]}", scales[i] <= 1f - 0.08f * grown[i] + 0.012f)
+        assertTrue("the page keeps its shrink in the first frames after the release: ${scales.take(4)}", scales.take(4).all { it < 0.935f })
+        scenario.close()
+    }
+
+    /** G-5: a Back handler in content that is not in front (History's open search under a workout's page) does not take Back from the page on top. */
+    @Test fun aBackHandlerUnderTheTopPageDoesNotFire() {
+        val scenario = launch()
+        compose.runOnIdle { model.open(Screen.History) }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(2_000); compose.waitForIdle()
+        compose.onNodeWithContentDescription("Search history", useUnmergedTree = true).performClick()
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(1_000); compose.waitForIdle()
+        // (a field with nothing typed closes when focus leaves it, so something is typed, as a search that is worth keeping has)
+        compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onFirst().performTextInput("Pull")
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(500); compose.waitForIdle()
+        assertTrue("the search is out", compose.onAllNodes(androidx.compose.ui.test.hasTestTag("search field"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        compose.runOnIdle { model.open(Screen.WorkoutDetail(latest(null))) }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(2_000); compose.waitForIdle()
+        assertEquals(2, model.stack.size)
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(2_000); compose.waitForIdle()
+        assertEquals("Back closed the page on top", listOf<Screen>(Screen.History), model.stack.toList())
+        assertTrue("and left History's search as it was", compose.onAllNodes(androidx.compose.ui.test.hasTestTag("search field"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        // On History again the same Back is the search's.
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(2_000); compose.waitForIdle()
+        assertEquals("the search took the Back it is in front for", listOf<Screen>(Screen.History), model.stack.toList())
+        assertTrue("the search closed", compose.onAllNodes(androidx.compose.ui.test.hasTestTag("search field"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        scenario.close()
+    }
+
+    /** L-5: the Workout sheet flicked shut carries on down at the finger's speed (it did not close on a flick at all, and a tween from rest paused before it left). */
+    @Test fun aFlungWorkoutSheetKeepsMovingDown() {
+        val scenario = launch()
+        compose.runOnIdle { model.tab = Tab.Home; model.openWorkoutSheet() }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(1_500); compose.waitForIdle()
+        val pane = androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.PaneTitle)
+        val top0 = compose.onNode(pane, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        compose.mainClock.autoAdvance = false
+        val x = 200f
+        val y = top0 + 24f
+        compose.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(x, y)) }
+        // 40 px every 8 ms: 5000 px/s, a flick, over a distance (120 px) that is under the sheet's fifth.
+        var ypos = y
+        repeat(3) { ypos += 40f; compose.onRoot().performTouchInput { moveTo(androidx.compose.ui.geometry.Offset(x, ypos)) }; compose.mainClock.advanceTimeBy(8) }
+        compose.onRoot().performTouchInput { up() }
+        val tops = mutableListOf<Float>()
+        // (a sheet below the screen has no bounds on it left)
+        fun top(): Float = compose.onAllNodes(pane, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top?.takeIf { it > 0f } ?: Float.MAX_VALUE
+        tops += top()
+        repeat(40) { compose.mainClock.advanceTimeBy(16); tops += top() }
+        compose.mainClock.autoAdvance = true
+        println("FLUNG SHEET tops $tops")
+        assertTrue("the flick closed the sheet", !model.workoutSheet)
+        val steps = tops.zipWithNext { a, b -> if (b == Float.MAX_VALUE) 1000f else b - a }
+        // (the drag itself shows on the first frames after the release; from the first frame it moves, it moves at the finger's speed, not from rest)
+        val moving = steps.dropWhile { it < 1f }
+        assertTrue("it moves at the finger's speed from its first frame, not from rest: ${moving.take(4)}", moving.take(3).all { it >= 20f })
+        assertTrue("it never turns back up: $steps", steps.all { it >= -0.5f })
+        assertTrue("and it is gone: ${tops.takeLast(3)}", tops.last() == Float.MAX_VALUE)
+        scenario.close()
+    }
+
+    /** L-5: a `Sheet` (a window of its own) flicked shut slides on down at the finger's speed before it goes; it did not close on release by blinking out where the finger left it. */
+    @Test fun aFlungSheetSlidesOffInsteadOfBlinkingOutInPlace() {
+        val scenario = launch()
+        compose.runOnIdle { model.putDraft(runningDraft()); model.clash = Clash("Pull") { } }
+        compose.waitForIdle(); compose.mainClock.advanceTimeBy(1_500); compose.waitForIdle()
+        val handle = androidx.compose.ui.test.hasContentDescription("Drag down to close")
+        fun top(): Float? = compose.onAllNodes(handle, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        assertTrue("the sheet is up", top() != null)
+        compose.mainClock.autoAdvance = false
+        compose.onNode(handle, useUnmergedTree = true).performTouchInput { down(androidx.compose.ui.geometry.Offset(center.x, center.y)) }
+        repeat(3) { compose.onNode(handle, useUnmergedTree = true).performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, 30f)) }; compose.mainClock.advanceTimeBy(8) }
+        compose.onNode(handle, useUnmergedTree = true).performTouchInput { up() }
+        val tops = mutableListOf<Float?>(top())
+        repeat(40) { compose.mainClock.advanceTimeBy(16); tops += top() }
+        compose.mainClock.autoAdvance = true
+        println("FLUNG PLAIN SHEET tops $tops")
+        val seen = tops.filterNotNull()
+        val steps = seen.zipWithNext { a, b -> b - a }
+        assertTrue("it never turns back up: $steps", steps.all { it >= -0.5f })
+        assertTrue("it slid on down after the release, past where the finger left it (${seen.firstOrNull()} to ${seen.lastOrNull()})", seen.last() - seen.first() > 100f)
+        assertTrue("the sheet was dismissed", model.clash == null)
+        scenario.close()
+    }
 }
 private fun <T> List<T>.step(n: Int) = filterIndexed { i, _ -> i % n == 0 }

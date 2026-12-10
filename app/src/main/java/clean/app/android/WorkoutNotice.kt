@@ -39,14 +39,14 @@ object WorkoutNotice {
                 .setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setOnlyAlertOnce(true)
         if (rest != null && android.os.Build.VERSION.SDK_INT >= 36) {
             // Round 55: on Android 16 and later the rest is a Live Update, a counting-down chip in the status bar (RestAlert.liveUpdate).
-            manager.notify(ID, RestAlert.liveUpdate(context, CHANNEL, name.ifBlank { "Workout" }, listOfNotNull("Rest", rest.next).joinToString(" · "), rest.end, rest.total, rest.key, rest.next)
+            manager.notify(ID, RestAlert.liveUpdate(context, CHANNEL, name.ifBlank { "Workout" }, listOfNotNull("Rest", rest.next).joinToString(" · "), rest.end, rest.total, rest.key, rest.next, rest.accent)
                 .setContentIntent(PendingIntent.getActivity(context, 4, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
             return
         }
         if (rest != null) {
             // The chronometer counts down to the end of the rest, as the rest notification's own does.
             builder.setContentText(listOfNotNull("Rest", rest.next).joinToString(" · "))
-                .setWhen(rest.end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).setColor(RestAlert.colourNow(context, rest.end))
+                .setWhen(rest.end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).setColor(RestAlert.colourNow(context, rest.end, rest.accent))
                 .setSmallIcon(RestAlert.restIcon(rest.end, System.currentTimeMillis()))
                 .addAction(RestAlert.button(context, "+${RestAlert.MORE} s", RestAlert.ADD, rest.end, rest.key, rest.total, rest.next))
                 .addAction(RestAlert.button(context, "Skip", RestAlert.SKIP, rest.end, rest.key, rest.total, rest.next))

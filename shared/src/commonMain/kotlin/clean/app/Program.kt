@@ -3,6 +3,7 @@ package clean.app
 import kotlinx.datetime.isoDayNumber
 import clean.core.time.*
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -314,24 +315,32 @@ private fun rememberUpNextSlide(model: AppModel, name: String, count: Int): UpNe
     return UpNextSlide(held, from) { progress.value }
 }
 
-/** The two names of the slide, drawn over the one that holds the place: the old up and out, the new up from below; nothing else moves. */
+/** The two names of the slide, drawn over the one that holds the place: the old up and out, the new up from below; nothing else moves. They wrap as the resting name does (R-12), so the slide moves the lines that will rest there. */
 @Composable
 private fun UpNextSlide(old: String, new: String, progress: () -> Float) {
     val style = MaterialTheme.typography.headlineSmall
     Box(Modifier.drawWithContent { clipRect(-10000f, 0f, 10000f, size.height) { this@drawWithContent.drawContent() } }) {
-        Text(old, Modifier.graphicsLayer { val p = progress(); alpha = 1f - p; translationY = -size.height * p }, style = style, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-        Text(new, Modifier.graphicsLayer { val p = progress(); alpha = p; translationY = size.height * (1f - p) }, style = style, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(old, Modifier.fillMaxWidth().graphicsLayer { val p = progress(); alpha = 1f - p; translationY = -size.height * p }, style = style, fontWeight = FontWeight.Bold)
+        Text(new, Modifier.fillMaxWidth().graphicsLayer { val p = progress(); alpha = p; translationY = size.height * (1f - p) }, style = style, fontWeight = FontWeight.Bold)
     }
 }
 
-/** The small round button at the right of Start: the card's fill with its lit edge and two arrows; a tap passes this template over. */
+/**
+ * The small round button at the right of Start: a 44 dp disc in a 48 dp touch area, two arrows; a tap passes this template over. In Dark the disc is the tile
+ * (its fill and lit edge); in Light the tile is the card's own white, so the disc takes the fill of the Weight tile's add disc (audit L-12).
+ */
 @Composable
 private fun PickAnother(onClick: () -> Unit) {
+    val dark = clean.app.ui.theme.LocalLook.current.dark
     Box(
-        Modifier.size(44.dp).clip(CircleShape).tile(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Pick another" },
+        Modifier.minTouch().clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).semantics { contentDescription = "Pick another" },
         contentAlignment = Alignment.Center,
-    ) { Icon(CleanIcons.Cycle, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).then(if (dark) Modifier.tile(CircleShape) else Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(CleanIcons.Cycle, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
 }
 
 /**

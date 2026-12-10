@@ -20,7 +20,7 @@ class OneLookTest {
         // A title-medium bold line is a section title unless it is one of these names or numbers, which have their own place.
         val allowed = mapOf(
             "Common.kt" to 1,     // SectionTitle itself
-            "Active.kt" to 3,     // an exercise's name in a workout, in the accent and draggable, and in the practice workout; the value in a number box
+            "Active.kt" to 2,     // an exercise's name in a workout, in the accent and draggable, and in the practice workout (a number box's value is set through FitScale, audit round 2)
             "Workouts.kt" to 2,   // a workout card's name, as the card's title and as the row the History card's row travels from
             "Share.kt" to 1,      // a figure on the share picture
             "Photos.kt" to 2,     // captions over a full-screen photo and a comparison
@@ -52,6 +52,17 @@ class OneLookTest {
         }
         for ((name, text) in sources) Regex("""(spacing|inner|outer)(: Dp)? = (\d+)\.dp""").findAll(text)
             .filter { it.groupValues[3].toInt() in 2..32 }.forEach { found += "$name: ${it.value}" }
+        assertEquals(emptyList<String>(), found)
+    }
+
+    @Test
+    fun `no screen types a duration or a spring`() {
+        // Audit round 6 (L-13): every duration, curve and damping is a name in Motion.kt, so the look of motion is changed in one place. SpeedCheck's fling is a
+        // measuring tool (its distance must stay the same whatever the app's motion is), not something a user sees.
+        val root = listOf(File("../shared/src"), File("shared/src")).first { it.exists() }
+        val typed = Regex("""tween\(\s*\d|dampingRatio\s*=\s*\d|keyframes\s*\{""")
+        val found = root.walkTopDown().filter { it.extension == "kt" && it.name != "Motion.kt" && it.name != "SpeedCheck.kt" }
+            .flatMap { f -> f.readLines().withIndex().filter { typed.containsMatchIn(it.value) }.map { "${f.name}:${it.index + 1}: ${it.value.trim().take(90)}" } }.toList()
         assertEquals(emptyList<String>(), found)
     }
 }
