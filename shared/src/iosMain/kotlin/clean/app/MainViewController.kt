@@ -72,9 +72,13 @@ fun MainViewController(platform: Platform): UIViewController {
     return host
 }
 
+/** Kotlin/Native cannot make an `object` of an Objective-C class, so the delegate is one instance kept here for the app's life (a scroll view holds its delegate weakly). */
+@OptIn(ExperimentalForeignApi::class)
+private val statusBarTap = StatusBarTap()
+
 /** Tells the model to scroll up when the system's status-bar tap reaches the scroll view below; the view itself never moves (audit round 11, P-11). */
 @OptIn(ExperimentalForeignApi::class)
-private object StatusBarTap : NSObject(), UIScrollViewDelegateProtocol {
+private class StatusBarTap : NSObject(), UIScrollViewDelegateProtocol {
     override fun scrollViewShouldScrollToTop(scrollView: UIScrollView): Boolean {
         IosHost.scrollToTop()
         return false
@@ -92,7 +96,7 @@ private fun statusBarTapScrollView(): UIScrollView = UIScrollView(frame = CGRect
     setContentOffset(CGPointMake(0.0, 1.0))
     showsVerticalScrollIndicator = false
     backgroundColor = UIColor.clearColor
-    delegate = StatusBarTap
+    delegate = statusBarTap
 }
 
 /**

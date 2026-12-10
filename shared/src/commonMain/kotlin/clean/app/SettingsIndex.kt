@@ -30,6 +30,7 @@ val SETTINGS_INDEX = listOf(
     SettingPlace(PAGE_TRAINING, "Weekly target", "weekly target streak workouts per week goal program current split up next rotate rotation folder template good week", "s-consistency"),
     SettingPlace(PAGE_TRAINING, "Program", "weekly plan templates rest days", "s-consistency", "Weekly target"),
     SettingPlace(PAGE_TRAINING, "Current split", "rotate up next one folder", "s-consistency", "Weekly target"),
+    SettingPlace(PAGE_TRAINING, "Program PRs", "program split pr personal record fair compare slot template era badge outlined", "s-consistency", "Weekly target"),
     SettingPlace(PAGE_TRAINING, "Estimated 1RM", "one rep max formula epley brzycki hybrid rep limit xrm e1rm rpe factor", "s-onerm"),
     SettingPlace(PAGE_TRAINING, "Weekly sets per muscle", "volume target range set targets", "s-weeksets"),
     SettingPlace(PAGE_LOOK, "Mode", "dark light phone system follow night day", "ap-mode"),

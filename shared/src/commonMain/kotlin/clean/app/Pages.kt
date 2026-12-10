@@ -794,6 +794,7 @@ fun SummaryScreen(model: AppModel, date: String) {
     val settings by model.settings.collectAsState()
     val bodyweights by model.bodyweights.collectAsState()
     val allPrs by model.prs.collectAsState()
+    val programKinds = model.programPrs.collectAsState().value.kinds[date].orEmpty()
     val rule by model.oneRm.collectAsState()
     val workout = model.allWorkouts.collectAsState().value.firstOrNull { it.date == date }
     val scaleColours = LocalLook.current.scale
@@ -972,7 +973,7 @@ fun SummaryScreen(model: AppModel, date: String) {
             item {
                 Section("Exercises") {
                     val sets = allPrs[workout.date].orEmpty()
-                    for (card in workoutCards(model, workout)) WorkoutCardSets(model, workout, card, sets, bodyweights, rule, Modifier.padding(vertical = Space.xs))
+                    for (card in workoutCards(model, workout)) WorkoutCardSets(model, workout, card, sets, bodyweights, rule, Modifier.padding(vertical = Space.xs), program = programKinds)
                 }
             }
             if (prs.isNotEmpty()) item { Section("PRs") { for (row in prs) PrLine(model, row, rolls[prRollId(row)]) { model.open(Screen.ExerciseDetail(row.exercise)) } } }
@@ -985,7 +986,7 @@ fun SummaryScreen(model: AppModel, date: String) {
                     for ((at, block) in paired) {
                         val open = { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }
                         Text(block.exercise, Modifier.fillMaxWidth().clickable(onClick = open), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        RoundRows(model, block, allPrs[workout.date].orEmpty().drop(firstSet[at]).take(block.sets.size), onOpen = open)
+                        RoundRows(model, block, allPrs[workout.date].orEmpty().drop(firstSet[at]).take(block.sets.size), program = programKinds.drop(firstSet[at]).take(block.sets.size), onOpen = open)
                         val lag = imbalanceOf(block, workout.date, rule, model.loadTypeOf(block.exercise), bodyweights::at)
                         if (lag != null) Text(lag.sentence(block.exercise), Modifier.fillMaxWidth().clickable(onClick = open), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

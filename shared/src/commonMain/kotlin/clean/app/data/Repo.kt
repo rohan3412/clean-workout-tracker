@@ -2,7 +2,13 @@ package clean.app.data
 
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import clean.core.DateCutoff
 import clean.core.ForeignWeight
+import clean.core.ImportFrom
+import clean.core.cutByDate
+import clean.core.importCutoff
+import clean.core.newestDate
+import kotlinx.datetime.LocalDate
 import clean.core.ImportFile
 import clean.core.ImportSource
 import clean.core.MeasurementEntry
@@ -33,8 +39,33 @@ class WorkoutImport(
     val label: String = "", val newExercises: Int = 0, val skipped: Map<String, Int> = emptyMap(), val weights: List<ForeignWeight> = emptyList(),
     /** The new workouts dated on a day their month does not have, as written in the file (read as the month's last day, kept as written). */
     val impossible: List<String> = emptyList(),
+    /** The start of the newest workout already stored (for "since my last workout here"), and the exercise names in [rows] this profile has not logged. */
+    val newestStored: String? = null, val newNames: Set<String> = emptySet(),
 )
-class MeasurementImport(val files: List<MeasurementFile>, val newEntries: List<MeasurementEntity>, val alreadyThere: Int)
+/** [newestStored] maps a file name to the date of its newest stored entry, for "since my last entry here". */
+class MeasurementImport(val files: List<MeasurementFile>, val newEntries: List<MeasurementEntity>, val alreadyThere: Int, val newestStored: Map<String, String> = emptyMap())
+
+/**
+ * [import] cut to the workouts [choice] keeps as of [today] (import from a date): whole workouts by their start, weigh-ins by their own date, rows as they
+ * were read. "All" gives [import] itself.
+ */
+fun WorkoutImport.cutTo(choice: ImportFrom, today: LocalDate, picked: LocalDate?): WorkoutImport {
+    val cutoff = importCutoff(choice, today, picked, newestStored) ?: return this
+    val kept = cutByDate(rows, cutoff) { it.date }
+    val dates = kept.map { it.date }.distinct()
+    return WorkoutImport(
+        kept, dates.size, alreadyThere, dates.minOrNull(), dates.maxOrNull(), label, kept.map { it.exerciseName }.filter { it in newNames }.distinct().size,
+        skipped, cutByDate(weights, cutoff) { it.date }, impossibleDates(dates), newestStored, newNames,
+    )
+}
+
+/** [import] with only the entries [choice] keeps; "since my last" is judged per file, against that file's newest stored entry. */
+fun MeasurementImport.cutTo(choice: ImportFrom, today: LocalDate, picked: LocalDate?): MeasurementImport {
+    if (choice == ImportFrom.ALL) return this
+    val cutoffs = HashMap<String, DateCutoff?>()
+    val kept = newEntries.filter { e -> cutoffs.getOrPut(e.file) { importCutoff(choice, today, picked, newestStored[e.file]) }?.keeps(e.date) ?: true }
+    return MeasurementImport(files, kept, alreadyThere, newestStored)
+}
 
 class Repo(private val db: CleanDb) {
     val dao = db.dao()
@@ -60,7 +91,7 @@ class Repo(private val db: CleanDb) {
         dao.remove(isoFixKey(id))
         dao.remove("isofix.done:$id")
         dao.remove("isofix.hidden:$id")
-        for (base in listOf("goal.week", "program", "reward.seen", "target.sets", "deload.snooze", "home.cards", "profile.cards", "home.lift", "goal.weight", "welcome", "figure", "tpl.colors", "tpl.colors.scope") + Muscle.entries.map { "target.${it.name}" }) dao.remove("$base:$id")
+        for (base in listOf("goal.week", "program", "program.eras", "reward.seen", "target.sets", "deload.snooze", "home.cards", "profile.cards", "home.lift", "goal.weight", "welcome", "figure", "tpl.colors", "tpl.colors.scope") + Muscle.entries.map { "target.${it.name}" }) dao.remove("$base:$id")
         dao.removePrefix("prog:$id:")
         dao.removePrefix("sides:$id:")
         dao.removePrefix("tag:$id:")
@@ -92,10 +123,11 @@ class Repo(private val db: CleanDb) {
         val known = stored.mapTo(HashSet()) { it.exerciseName }
         // A weigh-in is skipped when its day has one already.
         val weighed = dao.measurementsNow(profileId).filter { it.file == "weight.csv" }.mapTo(HashSet()) { it.date.take(10) }
+        val newNames = fresh.map { it.exerciseName }.filter { it !in known }.toSet()
         return WorkoutImport(
             fresh, dates.size, rows.map { it.date }.distinct().size - dates.size, dates.minOrNull(), dates.maxOrNull(),
-            label, fresh.map { it.exerciseName }.filter { it !in known }.distinct().size, skipped, weights.filter { it.date.take(10) !in weighed }.distinctBy { it.date.take(10) },
-            impossibleDates(dates),
+            label, newNames.size, skipped, weights.filter { it.date.take(10) !in weighed }.distinctBy { it.date.take(10) },
+            impossibleDates(dates), newestDate(have), newNames,
         )
     }
 
@@ -112,9 +144,10 @@ class Repo(private val db: CleanDb) {
         if (names.isEmpty()) return import
         val known = dao.rowsNow(profileId).mapTo(HashSet()) { it.exerciseName }
         val rows = import.rows.map { row -> names[row.exerciseName]?.let { row.copy(exerciseName = it) } ?: row }
+        val newNames = rows.map { it.exerciseName }.filter { it !in known }.toSet()
         return WorkoutImport(
             rows, import.workouts, import.alreadyThere, import.from, import.to, import.label,
-            rows.map { it.exerciseName }.filter { it !in known }.distinct().size, import.skipped, import.weights, import.impossible,
+            newNames.size, import.skipped, import.weights, import.impossible, import.newestStored, newNames,
         )
     }
 
@@ -432,7 +465,8 @@ class Repo(private val db: CleanDb) {
         val have = dao.measurementsNow(profileId).mapTo(HashSet()) { it.file to it.date }
         val all = files.flatMap { f -> f.entries.map { MeasurementEntity(profileId = profileId, file = f.name, date = it.date, value = it.value) } }
         val fresh = all.filter { (it.file to it.date) !in have }
-        return MeasurementImport(files, fresh, all.size - fresh.size)
+        val newest = dao.measurementsNow(profileId).groupBy { it.file }.mapNotNull { (file, stored) -> newestDate(stored.map { it.date })?.let { file to it } }.toMap()
+        return MeasurementImport(files, fresh, all.size - fresh.size, newest)
     }
 
     suspend fun commit(profileId: Long, import: MeasurementImport) = db.withTransaction {

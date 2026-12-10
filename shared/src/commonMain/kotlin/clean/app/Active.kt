@@ -1476,6 +1476,19 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
             // no badge, gold wash or edge and nothing chimes; Finish and the workout's page still show every record.
             val showPrs = model.flag("workout.prs")
             val live = if (showPrs) earned else emptyMap()
+            // Program PRs (2026-12-10): the ticked sets of a card of a workout that follows its template of the program, judged against that slot's bests; quiet, no chime.
+            // Off with the switch (programDraft is null), on the Correct page, and with "Show PRs during a workout" off, like the overall badges.
+            val programPrs by model.programPrs.collectAsState()
+            val liveDraft = owner.draft
+            val programLive = remember(liveDraft, programPrs, earned, showPrs, correcting) {
+                val pd = if (!showPrs || correcting) null else model.programDraft(liveDraft)
+                val slot = pd?.slots?.getOrNull(liveDraft?.blocks?.indexOfFirst { it.id == block.id } ?: -1)
+                if (pd == null || slot == null) emptyMap()
+                else liveRecords(block, contexts, bodyweight, rule, judge = { name, c, sets, sides ->
+                    if (name != block.exercise || c.loadType == LoadType.CARDIO) sets.map { emptySet() }
+                    else clean.core.liveProgramKinds(programPrs, pd.template, slot, sets, sides, c.loadType, bodyweight, rule)
+                })
+            }
             // A set ticked now that earns a new estimated 1RM gets a chime and a heavy buzz, once (once per round when either half does);
             // those that had already earned one when the card appeared are not celebrated again (read from what was earned, so switching the
             // setting on mid-workout does not celebrate old ones).
@@ -1656,6 +1669,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                 left = leftHalf, right = rightHalf,
                                 // One badge row for the round: each kind once, with the side or sides that earned it.
                                 records = sidesOf(live[index].orEmpty(), rightAt?.let { live[it] }.orEmpty()),
+                                program = programLive[index].orEmpty() + rightAt?.let { programLive[it] }.orEmpty(),
                                 onRecord = {
                                     model.message = listOfNotNull(
                                         records.weight?.let { "Best weight before: ${showWeight(it.value, unit)} $unit × ${it.reps}" },
@@ -1704,6 +1718,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             hintWeight = hintWeight,
                             hintReps = hintReps,
                             record = live[index].orEmpty(),
+                            program = programLive[index].orEmpty(),
                             beatsLast = item.type != SetType.WARMUP && (loadType == LoadType.NORMAL || loadType == LoadType.BODYWEIGHT) &&
                                 beatsLastReps(parseNumber(item.weight)?.let { toKg(it, unit) }, item.reps.toIntOrNull(), before),
                             beatsBest = !item.done && (loadType == LoadType.NORMAL || loadType == LoadType.BODYWEIGHT) &&
@@ -1994,7 +2009,11 @@ fun ProgressionDialog(model: AppModel, exercise: String, unit: String, sessions:
  * workout. By position in [block]. Cardio earns none. In a left and right card each half is judged
  * against its own side's history.
  */
-private fun liveRecords(block: DraftBlock, contexts: Map<String, SetContext>, bodyweight: Double?, rule: OneRm, seasoned: Boolean = false): Map<Int, Set<PrKind>> {
+private fun liveRecords(
+    block: DraftBlock, contexts: Map<String, SetContext>, bodyweight: Double?, rule: OneRm, seasoned: Boolean = false,
+    /** Program PRs (2026-12-10): judges the sets of a variation by something other than its own history (its slot's); given the variation's name. */
+    judge: ((String, SetContext, List<PrSet>, List<Side?>) -> List<Set<PrKind>>)? = null,
+): Map<Int, Set<PrKind>> {
     val kinds = HashMap<Int, Set<PrKind>>()
     val sides = HashMap<Int, Side>()
     if (block.paired) for ((left, right) in sidePairs(block.items.map { it is DraftSet })) {
@@ -2013,7 +2032,9 @@ private fun liveRecords(block: DraftBlock, contexts: Map<String, SetContext>, bo
         }
         // Round 55: a seasoned lifter's first session of an exercise (or variation) is grey, as it will be saved (prsOf).
         val firstSession = seasoned && c.sessions.isEmpty()
-        c.bests.judge(sets, mine.map { sides[it.index] }, c.loadType, bodyweight, rule, commit = false).forEachIndexed { i, set -> kinds[mine[i].index] = if (firstSession) set.asFirstSession() else set }
+        val sideList = mine.map { sides[it.index] }
+        val judged = judge?.invoke(name, c, sets, sideList) ?: c.bests.judge(sets, sideList, c.loadType, bodyweight, rule, commit = false)
+        judged.forEachIndexed { i, set -> kinds[mine[i].index] = if (firstSession && judge == null) set.asFirstSession() else set }
     }
     return kinds
 }
@@ -2033,6 +2054,8 @@ private fun SetRow(
     hintReps: String,
     /** What the set has earned, once ticked. */
     record: Set<PrKind>,
+    /** Program PRs (2026-12-10): the kinds it has earned against its slot of the template, once ticked; a quiet outlined badge, or the combined one with a record. */
+    program: Set<PrKind> = emptySet(),
     /** E3: the weight typed is above the exercise's best, so the number tints in the accent while it is typed. */
     beatsBest: Boolean,
     /** Round 17 (17): the set as it is ticked has more reps than last time's same set at the same weight or more: a ▲ floats up from it when it is ticked. */
@@ -2153,8 +2176,8 @@ private fun SetRow(
                     Icon(CleanIcons.TimerLine, "Time this set", tint = if (timerRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            AnimatedVisibility(record.isNotEmpty(), enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
-                PrBadges(record, Modifier.clickable(onClick = onRecord), landing = landing)
+            AnimatedVisibility(record.isNotEmpty() || program.isNotEmpty(), enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
+                PrBadges(record, Modifier.clickable(onClick = onRecord), landing = landing, program = program)
             }
         }
         // What each box holds, in words: its set, which box, the value and its unit.
@@ -2538,6 +2561,8 @@ private class Half(
 private fun PairRow(
     label: String, spoken: String, type: SetType?, rpe: String, unit: String, loadType: LoadType,
     left: Half, right: Half?, records: List<Pair<PrKind, Set<Side>>>, onRecord: () -> Unit,
+    /** Program PRs of the round's halves (2026-12-10), as [records] but without sides. */
+    program: Set<PrKind> = emptySet(),
     variations: List<Pair<String, String>>, onVariation: (String) -> Unit, onPlates: (() -> Unit)?, onType: (SetType) -> Unit, onHalfType: (Boolean, SetType) -> Unit, onRemove: () -> Unit,
     /** Non-zero when the round has just come into the card: its gap opens and it slides in. */
     arrival: Int = 0,
@@ -2604,11 +2629,11 @@ private fun PairRow(
                 if (right != null) SideHalf(right, unit, loadType, Modifier.weight(1f)) { askSide(Side.RIGHT) } else Spacer(Modifier.weight(1f))
             }
         }
-        AnimatedVisibility(records.isNotEmpty(), enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
+        AnimatedVisibility(records.isNotEmpty() || program.isNotEmpty(), enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
             PrBadges(
                 records.mapTo(HashSet()) { it.first }, Modifier.padding(start = 56.dp, end = Space.m, bottom = Space.xs).clickable(onClick = onRecord),
                 sides = records.toMap(),
-                landing = landing,
+                landing = landing, program = program,
             )
         }
       }

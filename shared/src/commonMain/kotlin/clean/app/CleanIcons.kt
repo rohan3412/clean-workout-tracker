@@ -40,6 +40,8 @@ object CleanIcons {
     /** The tab bar's icons: a house, a line rising along its axes, a list with bullets, a person. */
     val TabHome = line("TabHome", "M3.5 11 L12 3.8 L20.5 11", "M5.8 9.4 V19.8 H18.2 V9.4", "M10 19.8 V14.2 H14 V19.8")
     val TabProgress = line("TabProgress", "M4 4 V20 H20", "M7.5 15.5 L11 11.5 L14 13.8 L19 7.5", "M15.5 7.5 H19 V11")
+    /** The small mark on a program PR's badge (2026-12-10): a short list, a template's order. */
+    val ProgramMark = line("ProgramMark", "M5 7 H19", "M5 12 H15", "M5 17 H11")
     val TabList = line("TabList", "M9.5 7 H20", "M9.5 12 H20", "M9.5 17 H20", "M4.4 7 H4.6", "M4.4 12 H4.6", "M4.4 17 H4.6")
     val TabPerson = line("TabPerson", "M12 4.5 a3.6 3.6 0 1 0 0 7.2 a3.6 3.6 0 1 0 0 -7.2", "M5 20 C5 16.2 8 14.2 12 14.2 C16 14.2 19 16.2 19 20")
 
