@@ -182,7 +182,7 @@ class SettingsNow(
             "RPE on the number pad · ${word("workout.rpe", true)}", "Show the next set · ${word("workout.highlight", true)}", "Shrink finished exercises · ${word("workout.compact", true)}",
             "Workout on the lock screen · ${word("workout.notif", true)}",
         )
-        "s-consistency" -> listOf("Weekly target · $goal a week", "Current split · ${word("split.on", false)}", "Program PRs · ${word("program.prs", true)}")
+        "s-consistency" -> listOf("Weekly target · $goal a week", "Current split · ${word("split.on", false)}", "Program PRs · ${word("program.prs", true)}", "Previous from the same slot · ${word("program.slot", true)}")
         "s-onerm" -> listOf("Formula · $formula", "Most reps it is used for · ${oneRm.maxReps}", "Factor in RPE · ${word("onerm.rpe", false)}")
         "ap-black" -> listOf("Background · $background", "Pure black background · ${word(clean.core.LOOK_BLACK_KEY, false)}")
         "ap-blur" -> listOf("Blur photos · ${word("photos.blur", false)}", "Lock photos · ${word("photos.lock", false)}")

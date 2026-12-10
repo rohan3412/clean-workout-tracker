@@ -1,6 +1,11 @@
 package clean.app
 
 import clean.core.Bodyweights
+import clean.core.EraEntry
+import clean.core.EraSummary
+import clean.core.SlotTemplate
+import clean.core.eraSummaries
+import clean.core.programEras
 import clean.core.Head
 import clean.core.MuscleBreakdown
 import clean.core.Muscle
@@ -262,3 +267,24 @@ fun AppModel.homeLiftsNow(workouts: List<Workout>, settings: Any?, bodyweights: 
 
 suspend fun AppModel.homeLiftsLater(workouts: List<Workout>, settings: Any?, bodyweights: Bodyweights, rule: OneRm): HomeLifts =
     pageLater(HOME_LIFTS_KEY, listOf(workouts, settings, bodyweights, rule), ::homeLiftsFresh) { makeHomeLifts(workouts, bodyweights, rule) }
+
+/*
+ * Program PRs, stage B (2026-12-10): the Program page's eras (the running one and the past ones), each worked out like the running era's program PRs, off the main
+ * thread from the touch on the Progress tile, kept while the history, the program and the templates are the same.
+ */
+const val PROGRAM_ERAS_KEY = "program:eras"
+
+/** The eras of the Program page, newest last as [programEras] gives them, with their figures. */
+class ProgramErasFigures(val eras: List<EraSummary>)
+
+private fun programErasInputs(workouts: List<Workout>, entries: List<EraEntry>, live: EraEntry?, templates: List<Template>, rule: OneRm, bodyweights: Bodyweights, settings: Any?, day: String) =
+    listOf(workouts, entries, live, templates, rule, bodyweights, settings)
+
+private fun AppModel.makeProgramEras(workouts: List<Workout>, entries: List<EraEntry>, live: EraEntry?, templates: List<Template>, rule: OneRm, bodyweights: Bodyweights, day: String) =
+    ProgramErasFigures(eraSummaries(workouts, programEras(entries, live, workouts, day), templates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, rule, ::loadTypeOf, bodyweights::at))
+
+fun AppModel.programErasReady(workouts: List<Workout>, entries: List<EraEntry>, live: EraEntry?, templates: List<Template>, rule: OneRm, bodyweights: Bodyweights, settings: Any?, day: String): ProgramErasFigures? =
+    pageKept(PROGRAM_ERAS_KEY, programErasInputs(workouts, entries, live, templates, rule, bodyweights, settings, day))
+
+suspend fun AppModel.programErasLater(workouts: List<Workout>, entries: List<EraEntry>, live: EraEntry?, templates: List<Template>, rule: OneRm, bodyweights: Bodyweights, settings: Any?, day: String): ProgramErasFigures =
+    pageLater(PROGRAM_ERAS_KEY, programErasInputs(workouts, entries, live, templates, rule, bodyweights, settings, day)) { makeProgramEras(workouts, entries, live, templates, rule, bodyweights, day) }

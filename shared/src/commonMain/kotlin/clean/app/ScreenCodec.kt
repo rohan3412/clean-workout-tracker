@@ -43,7 +43,7 @@ fun encodeScreen(screen: Screen): String = when (screen) {
 }
 
 private val OBJECTS: Map<String, Screen> = listOf(
-    Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies, Screen.Program,
+    Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies, Screen.Program, Screen.ProgramEras,
     Screen.PersonalBests, Screen.History, Screen.Body, Screen.Measurements,
     Screen.Photos, Screen.Correct, Screen.Moments,
 ).associateBy { it::class.simpleName!! }

@@ -26,7 +26,7 @@ class ImportFromTest {
         assertSame(rows, cutByDate(rows, importCutoff(ImportFrom.ALL, today, null, "2026-12-10 07:00:00")) { it.date })
     }
 
-    @Test fun `kept rows are the parsed rows themselves, in order, text untouched`() {
+    @Test fun `kept rows are the parsed rows themselves in order with the text untouched`() {
         val kept = cutByDate(rows, importCutoff(ImportFrom.LAST_YEAR, today, null, null)) { it.date }
         assertEquals(rows.drop(4), kept)
         for ((a, b) in kept.zip(rows.drop(4))) assertSame(a, b)

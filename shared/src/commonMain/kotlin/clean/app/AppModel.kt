@@ -85,7 +85,10 @@ import clean.core.ProgramStanding
 import clean.core.ProgramVersion
 import clean.core.EraEntry
 import clean.core.ERA_BEGINNING
+import clean.core.ProgramEra
 import clean.core.ProgramPrs
+import clean.core.previousInSlot
+import clean.core.programEras
 import clean.core.SlotTemplate
 import clean.core.decodeEras
 import clean.core.encodeEras
@@ -500,6 +503,8 @@ sealed interface Screen {
     data object Trophies : Screen
     /** The weekly program: seven days of templates and rest. */
     data object Program : Screen
+    /** Program PRs (stage B): the eras of the program followed, the running one first, each with its figures and program PRs per slot. */
+    data object ProgramEras : Screen
     /** Best lifts and PRs by month. */
     data object PersonalBests : Screen
     /** Every workout, searchable, reached from Progress. */
@@ -1770,6 +1775,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             screen is Screen.HeadDetail -> headKey(screen.head, muscleDays)
             screen is Screen.YearReview -> yearKey(screen.year)
             screen is Screen.PersonalBests -> BESTS_KEY
+            screen is Screen.ProgramEras -> PROGRAM_ERAS_KEY
             screen is Screen.WorkoutDetail -> compareKey(screen.date)
             week != null -> weekKey(week)
             month != null -> monthKey(month)
@@ -1793,6 +1799,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 val workout = all.firstOrNull { it.date == screen.date } ?: return
                 viewModelScope.launch { compareLater(workout, all, settings.value, oneRm.value) }
             }
+            screen is Screen.ProgramEras -> viewModelScope.launch { programErasLater(workouts.value, eraEntries.value, programLive.value, templates.value, oneRm.value, bodyweights.value, settings.value, today.toString()) }
             week != null -> viewModelScope.launch { weekLater(week, workouts.value, settings.value, bodyweights.value, prs.value) }
             month != null -> viewModelScope.launch { monthLater(month, workouts.value, settings.value, bodyweights.value, prs.value) }
             else -> return
@@ -2235,6 +2242,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Settings, Workout, Training, "Program PRs" (kv `program.prs`, on unless "off"): off, nothing of program PRs is worked out or shown. */
     val programPrsOn: StateFlow<Boolean> = kv.map { it["program.prs"] != "off" }.distinctUntilChanged().state(true)
 
+    /** Settings, Workout, Training, "Previous from the same slot" (kv `program.slot`, on unless "off"; only matters while Program PRs is on). */
+    val programSlotOn: StateFlow<Boolean> = kv.map { it["program.slot"] != "off" }.distinctUntilChanged().state(true)
+
     /** The program as it stands: the templates of the Current split folder (its switch on) and of the weekly Program's latest version, by name; null when none is followed. */
     val programLive: StateFlow<EraEntry?> = combine(splitOn, templates, program) { split, all, versions ->
         val names = LinkedHashSet<String>()
@@ -2262,6 +2272,26 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (!input.on || input.live == null) ProgramPrs.NONE
         else programPrsNow(true, input.workouts, input.eras, input.live, input.templates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, day.toString(), rule, ::loadTypeOf, weights::at)
     }.flowOn(Dispatchers.Default).state(ProgramPrs.NONE)
+
+    /** The eras that have workouts, oldest first (the running one last), for the Program tile; empty with the switch off. Worked out off the main thread. */
+    val programEraList: StateFlow<List<ProgramEra>> = combine(workouts, eraEntries, programLive, programPrsOn, todayFlow) { w, e, l, on, day ->
+        if (!on) emptyList() else programEras(e, l, w, day.toString()).filter { it.start != null }
+    }.flowOn(Dispatchers.Default).state(emptyList())
+
+    /**
+     * What a card's Previous column reads for the workout [d] (stage B): null when it does not apply (a switch off, no template of the program, the cards no longer
+     * follow its order, or [blockId] is not in it), else the date of the last workout that did the card's slot in the running era, or null in the [SlotPrevious]
+     * when the slot has no history yet (Previous then falls back to the overall last time, quietly marked).
+     */
+    fun slotPrevious(d: Draft?, blockId: Long, prs: ProgramPrs): SlotPrevious? {
+        if (!programSlotOn.value) return null
+        val pd = programDraft(d) ?: return null
+        val slot = pd.slots.getOrNull(d!!.blocks.indexOfFirst { it.id == blockId }) ?: return null
+        return SlotPrevious(previousInSlot(prs, pd.template, slot))
+    }
+
+    /** See [slotPrevious]: the date of the slot's last workout, null for none. */
+    class SlotPrevious(val date: String?)
 
     /** The card order of a running workout against its template, when it counts toward program PRs: the template and each card's slot (null for a card the template does not have). */
     class ProgramDraft(val template: String, val slots: List<Int?>)

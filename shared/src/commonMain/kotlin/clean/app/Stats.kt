@@ -829,6 +829,8 @@ fun SplitLineChart(
     /** Round 23: see [LineChart]. */
     partialLast: Boolean = false,
     trendUnit: String? = null,
+    /** Program PRs, stage B: the day the running program era began, drawn as a thin line in the theme's outline colour where it falls inside the chart; none when null. */
+    eraStart: LocalDate? = null,
 ) {
     // Round 15 (7): all the points, or only the last three months of them.
     val recentFrom = allPoints.last().date.minusMonths(3)
@@ -851,6 +853,9 @@ fun SplitLineChart(
     val points = if (showRecent) recentPoints else allPoints
     val line = MaterialTheme.colorScheme.primary
     val grid = MaterialTheme.colorScheme.outlineVariant
+    val eraColor = MaterialTheme.colorScheme.outline
+    // The era's line only where it falls after the chart's first point and no later than its last.
+    val era = eraStart?.takeIf { it > points.first().date && it <= points.last().date }
     // 2026-12-10 (audit D-10, L-2): the latest value is not an event, so it takes no meaning colour (the amber was the PR gold's neighbour): its number is the text colour, bold, and its dotted line the data line's own colour at [LATEST_LINE_ALPHA].
     val latestColor = MaterialTheme.colorScheme.onSurface
     val latestLine = MaterialTheme.colorScheme.primary.copy(alpha = LATEST_LINE_ALPHA)
@@ -947,7 +952,8 @@ fun SplitLineChart(
         imbalance -> "${title.ifEmpty { "Imbalance" }}, ${points.size} sessions, latest ${leadWords(latest)}, from ${leadWords(points.minOf { it.value })} to ${leadWords(points.maxOf { it.value })}"
         else -> "${title.ifEmpty { "Chart" }}, ${points.size} points" + (if (splits > 0) ", $splits of them left and right, " + "left solid line, right dashed line" else "") +
             ", from ${shortNumber(points.minOf { it.low })} to ${shortNumber(points.maxOf { it.high })} $unit, " +
-            (if (lastPoint.split) "latest left ${shortNumber(lastPoint.left!!)}, right ${shortNumber(lastPoint.right!!)}" else "latest ${shortNumber(latest)}")
+            (if (lastPoint.split) "latest left ${shortNumber(lastPoint.left!!)}, right ${shortNumber(lastPoint.right!!)}" else "latest ${shortNumber(latest)}") +
+            (if (era != null) ", the program began ${prettyDay(era)}" else "")
     }.replace(" ,", ",")
     // The nearest session by day to a place across the chart, at any height, so the whole stem is a target.
     fun nearest(x: Float): Int {
@@ -1006,6 +1012,11 @@ fun SplitLineChart(
             fun label(value: Double, paint: LabelPaint) = paint.draw(drawContext.canvas, chartNumber(value, volume), 0f, y(value) + text.textSize / 3)
             drawLine(grid, Offset(left, top), Offset(size.width, top))
             drawLine(grid, Offset(left, bottom), Offset(size.width, bottom))
+            // Program PRs, stage B: where the running era began.
+            if (era != null) {
+                val at = left + ((era.toEpochDay() - frame.x0) / frame.xSpan).toFloat() * (size.width - left)
+                if (at in left..size.width) drawLine(eraColor, Offset(at, top), Offset(at, bottom), 1.dp.toPx())
+            }
             // The latest value: a dotted line across the chart and its number on the axis.
             drawLine(latestLine, Offset(left, latestY), Offset(size.width, latestY), 1.5.dp.toPx(), pathEffect = dashes)
             // The values on the axis: while the range changes the old ones fade out where they are on the moving scale and the new fade in.
@@ -1366,12 +1377,14 @@ private fun latestSpoken(p: ChartPoint) = if (p.split) "left ${shortNumber(p.lef
  * of a muscle's sets) and keep one scale, so the gap between the lines is the gap in the numbers.
  */
 @Composable
-fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 190.dp, shared: Boolean = false, morph: String? = null, morphLabel: String? = null) {
+fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 190.dp, shared: Boolean = false, morph: String? = null, morphLabel: String? = null, eraStart: LocalDate? = null) {
     val grid = MaterialTheme.colorScheme.outlineVariant
+    val eraColor = MaterialTheme.colorScheme.outline
     val accent = MaterialTheme.colorScheme.primary
     val first = series.minOf { it.points.first().date }
     val last = series.maxOf { it.points.last().date }
     val days = ChronoUnit.DAYS.between(first, last).coerceAtLeast(1)
+    val era = eraStart?.takeIf { it > first && it <= last }
     val drawn by drawnIn()
     // Another range stretches every line along its dates, each on its own scale (ChartStretch.kt).
     val target = Frame(first.toEpochDay().toDouble(), days.toDouble(), series.flatMap { line -> val scale = if (shared) series else listOf(line); flatPadded(scale.minOf { s -> s.points.minOf { it.low } }, scale.maxOf { s -> s.points.maxOf { it.high } }).toList() })
@@ -1420,7 +1433,7 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
             }
         }
     }
-    Spacer(Modifier.fillMaxWidth().height(height).then(travel.modifier).onSizeChanged { chartWidth = it.width.toFloat() }.semantics { contentDescription = "${title.ifEmpty { "Chart" }}:${series.joinToString(", ") { "${it.label}, latest ${latestSpoken(it.points.last())} ${it.unit}".trim() + (if (it.points.any { p -> p.split }) ", ${it.points.count { p -> p.split }} sessions left and right, left solid line, right dashed line" else "") }}"; role = Role.Image }.holdAndSlide(
+    Spacer(Modifier.fillMaxWidth().height(height).then(travel.modifier).onSizeChanged { chartWidth = it.width.toFloat() }.semantics { contentDescription = (if (era != null) "${title.ifEmpty { "Chart" }}, the program began ${prettyDay(era)}:" else "${title.ifEmpty { "Chart" }}:") + "${series.joinToString(", ") { "${it.label}, latest ${latestSpoken(it.points.last())} ${it.unit}".trim() + (if (it.points.any { p -> p.split }) ", ${it.points.count { p -> p.split }} sessions left and right, left solid line, right dashed line" else "") }}"; role = Role.Image }.holdAndSlide(
         key = series, onHold = { scrubTo(it) }, onMove = { scrubTo(it) }, onEnd = { scrub = null },
     ).drawWithCache {
         // Each line is worked out once for this size, not on each frame of its drawing-in.
@@ -1443,6 +1456,10 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
         onDrawBehind {
             drawLine(grid, Offset(0f, top), Offset(size.width, top))
             drawLine(grid, Offset(0f, bottom), Offset(size.width, bottom))
+            if (era != null) {
+                val at = ((era.toEpochDay() - frame.x0) / frame.xSpan).toFloat() * size.width
+                if (at in 0f..size.width) drawLine(eraColor, Offset(at, top), Offset(at, bottom), 1.dp.toPx())
+            }
             clipRect(left = if (moving) 0f else -size.width, right = size.width * drawn) {
                 for ((i, drawnLine) in paths.withIndex()) {
                     val (path, color, marks) = drawnLine
