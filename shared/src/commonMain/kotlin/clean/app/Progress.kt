@@ -259,8 +259,9 @@ private fun VolumeBars(model: AppModel, period: StatsPeriod, buckets: List<Volum
     val color = MaterialTheme.colorScheme.primary
     val quiet = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
     val faint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    // Another period zooms (BarZoom.kt): a longer one squeezes the old bars into the bar that holds them while the others come in from the sides, a shorter one
-    // spreads the bars out of the bar that held the new range. The same period with other numbers still slides each bar to its new height and slot.
+    // Another period zooms (BarZoom.kt). When both charts have bars for the same lengths of time (Week and Month are days), a day in both is the same bar, which
+    // moves and thins or widens into its new slot. Otherwise a longer one squeezes the old bars into the bar that holds them while the others come in from the
+    // sides, and a shorter one spreads the bars out of the bar that held the new range. The same period with other numbers still slides each bar to its new height and slot.
     val motion = LocalMotion.current
     var settled by remember { mutableStateOf(buckets) }
     var settledPeriod by remember { mutableStateOf(period) }
@@ -423,7 +424,13 @@ private fun StatisticsSection(model: AppModel) {
             StatNumber("Time trained", duration(now.seconds), Modifier.weight(1.2f))
             StatNumber("Sets", shortNumber(now.sets), Modifier.weight(0.9f))
         }
-        if (old != null && against != null) Text(comparisonSentence(now, old, against), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // 2026-12-11 (Rohan): the line is always there, so the chart below does not jump a line when the period changes; All says since when and how often.
+        val line = when {
+            old != null && against != null -> comparisonSentence(now, old, against)
+            period == StatsPeriod.ALL && first != null -> clean.core.sinceSentence(first, today, now.workouts)
+            else -> ""
+        }
+        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 1)
         if (now.workouts == 0) {
             EmptyPreview("No workouts in this period. Log one to fill these in.", "Start workout", { model.stack.clear(); model.openWorkoutSheet() }) { PreviewSamples.Bars(64.dp) }
         } else {

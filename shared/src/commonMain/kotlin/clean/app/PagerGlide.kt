@@ -55,7 +55,8 @@ class PagerGlide(private val state: PagerState, private val minFling: Float) : T
 /** From 0 to 1 over [s] in 0..1, leaving with slope [m0] and arriving with slope 0. */
 internal fun hermite(s: Float, m0: Float): Float = (s * s * s - 2f * s * s + s) * m0 + (-2f * s * s * s + 3f * s * s)
 
+// 2026-12-11 (Rohan: "swiping between the dock pages, it's a bit slow"): the slowest glide 0.42 s to 0.28 s, the way back 0.30 s to 0.22 s.
 private const val GLIDE_MIN = 0.16f
-private const val GLIDE_MAX = 0.42f
-private const val GLIDE_BACK = 0.30f
+private const val GLIDE_MAX = 0.28f
+private const val GLIDE_BACK = 0.22f
 private const val FIRST_FRAME_NANOS = 8_333_333L
