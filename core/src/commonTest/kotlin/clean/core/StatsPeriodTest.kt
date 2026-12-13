@@ -158,4 +158,11 @@ class StatsPeriodTest {
         val more = years + (day("2026-11-10") to 9000.0)
         assertEquals(BarHigh(6, BarSize.YEAR, 14000.0), allTimeHigh(volumeBuckets(StatsPeriod.ALL, today, day("2020-01-10"), more), more))
     }
+
+    @Test fun allSaysSinceWhenAndHowOften() {
+        // 3 Nov 2025 to 11 Dec 2026 is 404 days: 57.7 weeks, 160 workouts is 2.8 a week.
+        assertEquals("Since November 2025, 2.8 workouts a week", sinceSentence(day("2025-11-03"), day("2026-12-11"), 160))
+        assertEquals("Since December 2026, 1 workout a week", sinceSentence(day("2026-12-10"), day("2026-12-11"), 1))
+        assertEquals("Since December 2026, 0 workouts a week", sinceSentence(day("2026-12-10"), day("2026-12-11"), 0))
+    }
 }

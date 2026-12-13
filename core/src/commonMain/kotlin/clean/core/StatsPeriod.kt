@@ -128,6 +128,17 @@ fun previousName(period: StatsPeriod, today: LocalDate): String? {
 }
 
 /**
+ * The line All shows where the other periods compare with the one before (it has none): since when, and the workouts a week over that time, to one place.
+ * "Since November 2025, 1.5 workouts a week". A log under a week old counts as one week.
+ */
+fun sinceSentence(first: LocalDate, today: LocalDate, workouts: Int): String {
+    val weeks = maxOf(1L, ChronoUnit.DAYS.between(first, today) + 1).toDouble() / 7.0
+    val tenths = jRound(workouts / maxOf(1.0, weeks) * 10)
+    val rate = if (tenths % 10 == 0L) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
+    return "Since ${first.month.englishName()} ${first.year}, $rate workout${if (tenths == 10L) "" else "s"} a week"
+}
+
+/**
  * One grey sentence setting a period against the same elapsed part of the one before, and saying so: "1 fewer workout than by now in October,
  * volume down 8 %" ([name] is the month's name, or "last week" / "last year", which read "by now last week"). The volume part is left out when
  * either period has lifted nothing so far (2026-12-03: on the 3rd of a month with no workout yet it read "volume down 100 %", which says

@@ -94,10 +94,33 @@ class ProgressTilesTest {
         for (f in frames) if (f !in shown) assertTrue("$label: a bar that should be hidden shows (alpha ${f.alpha}, height ${f.h})", f.alpha <= 0.001f || f.h <= 0.001f)
     }
 
+    /** Charts whose bars cover the same lengths of time: no container, each shared day or month is one bar that moves straight from its old slot to its new one. */
+    private fun sameTimeCase(label: String, old: List<VolumeBucket>, new: List<VolumeBucket>, out: Boolean) {
+        assertShows("$label t=0", zoomFrames(old, new, out, 0f, W, H, stub), restFrames(old, W, H, stub))
+        assertShows("$label t=1", zoomFrames(old, new, out, 1f, W, H, stub), restFrames(new, W, H, stub))
+        val shared = old.filter { o -> new.any { it.start == o.start && it.end == o.end } }
+        // Bars of the same length of time: a day (or month) in both charts is one bar the whole way, going straight from its old slot to its new one.
+        val from = restFrames(old, W, H, stub)
+        val to = restFrames(new, W, H, stub)
+        for (t in listOf(0.2f, 0.5f, 0.8f)) {
+            val frames = zoomFrames(old, new, out, t, W, H, stub)
+            for (b in shared) {
+                val mine = frames.filter { it.bucket.start == b.start && it.bucket.end == b.end }
+                assertEquals("$label t=$t: ${b.start} is one bar", 1, mine.size)
+                val f = mine[0]
+                val a = from.first { it.bucket.start == b.start }
+                val z = to.first { it.bucket.start == b.start }
+                assertTrue("$label t=$t: ${b.start} at ${f.x}, wanted between ${a.x} and ${z.x}", same(f.x, a.x + (z.x - a.x) * t) && same(f.w, a.w + (z.w - a.w) * t) && f.alpha == 1f)
+            }
+            for (f in frames) assertTrue("$label t=$t: a bar ${f.h} tall", f.h <= H + 0.01f && f.h >= 0f)
+        }
+    }
+
     private fun zoomCase(label: String, from: StatsPeriod, to: StatsPeriod, first: LocalDate, containerStart: LocalDate) {
         val old = buckets(from, first)
         val new = buckets(to, first)
         val out = zoomsOut(from, to)!!
+        if (old.any { o -> new.any { it.start == o.start && it.end == o.end } }) return sameTimeCase(label, old, new, out)
         // The containing bar is found by date: it is the longer chart's bar that covers the day the shorter chart's bar holding today starts.
         val long = if (out) new else old
         val short = if (out) old else new
@@ -106,12 +129,19 @@ class ProgressTilesTest {
         assertTrue("$label: it covers today", today >= long[c].start && today <= long[c].end)
         assertShows("$label t=0", zoomFrames(old, new, out, 0f, W, H, stub), restFrames(old, W, H, stub))
         assertShows("$label t=1", zoomFrames(old, new, out, 1f, W, H, stub), restFrames(new, W, H, stub))
-        // Between, the shorter chart's bars are always inside the container bar's place.
+        // Between, the shorter chart's bars move from their own slots towards the container's, and no bar is ever wider than a slot of either chart.
+        val box = restFrames(long, W, H, stub)[c]
+        val widest = maxOf(W / long.size, W / short.size)
         for (t in listOf(0.2f, 0.5f, 0.8f)) {
             val frames = zoomFrames(old, new, out, t, W, H, stub)
-            // The longer chart's frames come first, then the shorter's (VolumeBucket is a data class: a day of a week equals the same day of a month, so identity is by place).
-            val box = frames[c]
-            for (f in frames.drop(long.size)) assertTrue("$label t=$t: ${f.bucket.start} at ${f.x}..${f.x + f.w} is not inside ${box.x}..${box.x + box.w}", f.x >= box.x - 0.01f && f.x + f.w <= box.x + box.w + 0.01f)
+            // The longer chart's frames come first, then the shorter's.
+            val near = if (out) t else 1f - t
+            for ((i, f) in frames.drop(long.size).withIndex()) {
+                val r = restFrames(short, W, H, stub)[i]
+                val target = box.x + i * box.w / short.size
+                assertTrue("$label t=$t: ${f.bucket.start} at ${f.x}, wanted ${r.x} towards $target", same(f.x, r.x + (target - r.x) * near))
+            }
+            for (f in frames) assertTrue("$label t=$t: a bar ${f.w} wide", f.w <= widest + 0.01f)
             // Nothing is ever taller than the chart.
             for (f in frames) assertTrue("$label t=$t: a bar ${f.h} tall", f.h <= H + 0.01f && f.h >= 0f)
         }
