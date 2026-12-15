@@ -69,7 +69,7 @@ class ProgramsTest {
         assertTrue(membersOf(rows, 0).isEmpty())
     }
 
-    @Test fun `adding a template makes a copy with the same name, a link and the last place`() {
+    @Test fun `adding a template makes a copy with the same name - a link and the last place`() {
         val plan = planCopy(rows, 7, 3) as CopyPlan.Copy
         assertEquals(ProgramTemplateRow(0, "Legs A", 7, 3, 2), plan.row)
     }
@@ -125,7 +125,7 @@ class ProgramsTest {
         assertNull(templateOfWorkout("Nothing", "2026-12-01", eras, programs, rows))
     }
 
-    @Test fun `an era written before ids is found by its label, and a deleted program falls back to the plain one`() {
+    @Test fun `an era written before ids is found by its label - and a deleted program falls back to the plain one`() {
         val old = listOf(ProgramEra("2026-11-01", null, "PPL", setOf("Push A"), true))
         assertEquals(10L, templateOfWorkout("Push A", "2026-12-01", old, programs, rows)?.id)
         assertEquals(1L, templateOfWorkout("Push A", "2026-12-01", old, emptyList(), rows)?.id)

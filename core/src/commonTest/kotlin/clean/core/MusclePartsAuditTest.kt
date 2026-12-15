@@ -14,7 +14,7 @@ class MusclePartsAuditTest {
     private fun groups(name: String) = line(name).muscles.copy(heads = emptyMap())
 
     @Test
-    fun `a squat grows the quads, glutes and adductor magnus, and the hamstrings only a little`() {
+    fun `a squat grows the quads - glutes and adductor magnus - and the hamstrings only a little`() {
         val squat = heads("Squat (Barbell)")
         assertEquals(setOf(VASTUS_LATERALIS, VASTUS_MEDIALIS, GLUTEUS_MAXIMUS), squat.filterValues { it == 1.0 }.keys)
         assertEquals(setOf(RECTUS_FEMORIS, ADDUCTOR_MAGNUS), squat.filterValues { it == SECONDARY_SHARE }.keys)
@@ -33,7 +33,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `a leg press is the same, and the single leg one adds the gluteus medius`() {
+    fun `a leg press is the same - and the single leg one adds the gluteus medius`() {
         val press = heads("Leg Press (Machine)")
         assertEquals(setOf(VASTUS_LATERALIS, VASTUS_MEDIALIS, GLUTEUS_MAXIMUS), press.filterValues { it == 1.0 }.keys)
         assertEquals(setOf(RECTUS_FEMORIS, ADDUCTOR_MAGNUS), press.filterValues { it == SECONDARY_SHARE }.keys)
@@ -43,7 +43,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `every overhead press is front delt first, with the side delt in support`() {
+    fun `every overhead press is front delt first - with the side delt in support`() {
         for (name in listOf("Overhead Press (Barbell)", "Strict Military Press (Barbell)", "Seated Overhead Press (Dumbbell)", "Shoulder Press (Machine)", "Arnold Press (Dumbbell)", "Z Press (Barbell)", "Seated Shoulder Press (Dumbbell)", "Standing Military Press (Smith Machine)", "Half-Kneeling Overhead Press (Dumbbell)")) {
             val h = heads(name)
             assertEquals(1.0, h.getValue(FRONT_DELT), name)
@@ -56,7 +56,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `rows load the middle traps, as main on a horizontal row and in support on a lat-biased one`() {
+    fun `rows load the middle traps - as main on a horizontal row and in support on a lat-biased one`() {
         for (name in listOf("Seated Row (Cable)", "Bent Over Row (Barbell)", "Pendlay Row (Barbell)", "T Bar Row", "Chest Supported Row (Dumbbell)", "Seal Row (Barbell)", "Inverted Row (Bodyweight)", "Gorilla Row (Kettlebell)")) {
             assertEquals(1.0, heads(name).getValue(MIDDLE_TRAPS), name)
             assertEquals(1.0, heads(name).getValue(RHOMBOIDS), name)
@@ -73,7 +73,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `openGym rows, squats and presses that missed the lats or demoted the quads`() {
+    fun `openGym rows - squats and presses that missed the lats or demoted the quads`() {
         // A row with the upper back alone now has the lats, and the middle traps.
         val row = line("Low Seated Row (Cable)").muscles
         assertEquals(setOf(UPPER_BACK, LATS, TRAPS), row.primary)
@@ -101,7 +101,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `curls name both biceps heads whatever the grip or the bench, and a reverse curl is the brachioradialis`() {
+    fun `curls name both biceps heads whatever the grip or the bench - and a reverse curl is the brachioradialis`() {
         val both = mapOf(BICEPS_LONG to 1.0, BICEPS_SHORT to 1.0, BRACHIALIS to SECONDARY_SHARE)
         for (name in listOf("Preacher Curl (EZ Bar)", "Spider Curl (Dumbbell)", "Concentration Curl (Dumbbell)", "Bicep Curl (Machine)", "Bicep Curl (Barbell) (Wide Grip)", "Bicep Curl (Barbell) (Close Grip)", "Alternate Preacher Curl (Dumbbell)")) {
             assertEquals(both, heads(name), name)
@@ -138,7 +138,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `a calf raise on a seated leg press is straight-legged, and a calf raise strips hip and knee muscles`() {
+    fun `a calf raise on a seated leg press is straight-legged - and a calf raise strips hip and knee muscles`() {
         assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to SECONDARY_SHARE), heads("Calf Press on Seated Leg Press"))
         assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to SECONDARY_SHARE), heads("Standing Calf Raise (Machine)"))
         assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to SECONDARY_SHARE), headsFor("My Calf Raise", MuscleUse(setOf(CALVES))))
@@ -153,7 +153,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `plank, dead bug, ab wheel and dragon flag load both parts of the abs equally`() {
+    fun `plank - dead bug - ab wheel and dragon flag load both parts of the abs equally`() {
         for (name in listOf("Plank", "Dead Bug", "Ab Wheel", "Dragon Flag", "Front Plank (Weighted)", "Dead Bug (Stability Ball)")) {
             assertEquals(1.0, heads(name).getValue(UPPER_ABS), name)
             assertEquals(1.0, heads(name).getValue(LOWER_ABS), name)
@@ -165,7 +165,7 @@ class MusclePartsAuditTest {
     }
 
     @Test
-    fun `stretches, mobility holds and foam rolling log but credit no muscles, like cardio`() {
+    fun `stretches - mobility holds and foam rolling log but credit no muscles - like cardio`() {
         val none = listOf("Standing Hamstring Stretch", "Calf Stretch", "Child's Pose", "Pigeon Pose", "Pigeon Pose (GHD)", "Glutes (Foam Roller)", "IT Band (Foam Roller)", "Quad Roll", "Neck Side Stretch", "Cat and Cow", "Butterfly Yoga Pose", "Upward Facing Dog")
         for (name in none) {
             val e = line(name)
