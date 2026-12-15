@@ -48,7 +48,7 @@ class HeadColumnTest {
     }
 
     @Test
-    fun `squat bench and curl lines name their heads, and a line without the column names none`() {
+    fun `squat bench and curl lines name their heads - and a line without the column names none`() {
         val squat = libraryExercise("Squat (Barbell)")!!.muscles.heads
         assertEquals(1.0, squat.getValue(VASTUS_LATERALIS))
         // Audit 2026-12-14: the hamstrings do little in a squat (minor), the adductor magnus more (supporting).
@@ -73,7 +73,7 @@ class HeadColumnTest {
     }
 
     @Test
-    fun `precedence is stored heads, then the library line, then the name rules`() {
+    fun `precedence is stored heads - then the library line - then the name rules`() {
         val library = libraryExercise("Incline Curl (Dumbbell)")!!.muscles
         val groups = library.copy(heads = emptyMap())
         // The suggestion carries groups only, so it is never mistaken for stored heads.
@@ -103,7 +103,7 @@ class HeadColumnTest {
     }
 
     @Test
-    fun `every group with parts that a library exercise trains has a head, and a main group has a main or supporting one`() {
+    fun `every group with parts that a library exercise trains has a head - and a main group has a main or supporting one`() {
         var lines = 0
         for (e in LIBRARY) {
             val use = e.muscles
@@ -163,7 +163,7 @@ class HeadColumnTest {
     }
 
     @Test
-    fun `a variation of a library exercise inherits its line, unless a name rule fits`() {
+    fun `a variation of a library exercise inherits its line - unless a name rule fits`() {
         fun library(name: String) = (libraryExercise(name) ?: error(name)).muscles
         // The user's own variations of a line: the line's heads, with the right variant's list.
         for (name in listOf("Squat (Barbell)", "Pull Up (Wide Grip)", "Seated Calf Raise (Machine)", "Bench Press (Barbell)", "Romanian Deadlift (Barbell)")) {
