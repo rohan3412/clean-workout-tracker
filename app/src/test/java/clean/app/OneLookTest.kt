@@ -25,6 +25,8 @@ class OneLookTest {
             "Share.kt" to 1,      // a figure on the share picture
             "Photos.kt" to 2,     // captions over a full-screen photo and a comparison
             "Templates.kt" to 1,  // the name of a start tile on the Workout sheet (Empty workout, Pick exercises), a card title and no section
+            "ProgramPages.kt" to 2, // a program card's and a recent template card's name on the Workout sheet, card titles
+            "ProgramStats.kt" to 1, // the program's name on the Home check-in card, the card's title
         )
         val found = sources.mapValues { count(it.value, "typography.titleMedium, fontWeight = FontWeight.Bold") }.filterValues { it > 0 }
         assertEquals(allowed, found)

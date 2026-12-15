@@ -90,12 +90,12 @@ class ProgramPrsStageBTest {
             dao.put(Kv(clean.core.LOOK_DONE_KEY, "1"))
             dao.put(Kv(clean.core.LOOK_ACCENT_KEY, "Cobalt"))
             dao.put(Kv(clean.core.LOOK_V2_KEY, "1"))
-            dao.put(Kv("split.on", "on"))
             dao.put(Kv("program.prs", if (programPrs) "on" else "off"))
             dao.put(Kv("program.slot", if (slot) "on" else "off"))
             dao.put(TemplateEntity(profileId = profile, name = "Push A", blocks = blocks(bench, incline, pushdown), folder = CURRENT_SPLIT))
             dao.put(TemplateEntity(profileId = profile, name = "Pull A", blocks = blocks(pulldown), folder = CURRENT_SPLIT))
             dao.put(TemplateEntity(profileId = profile, name = "Old Upper", blocks = blocks(bench, incline), folder = "Old"))
+            dao.migratedSplit(profile, listOf("Push A", "Pull A"))
             // The old split ran from 90 to 30 days ago; the Current split took over 30 days ago (its era starts at its first workout, 14 days ago).
             dao.put(Kv("program.eras:$profile", encodeEras(listOf(
                 EraEntry(LocalDate.now().minusDays(90).toString(), "Current split", listOf("Old Upper")),

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -341,7 +342,8 @@ class Round19Test {
     @Test fun theTemplateMenuHasNoHeadForATemplateNeverDone() {
         val s = launch()
         templates()
-        val never = boundsOfText("Never done")
+        compose.onNode(androidx.compose.ui.test.hasTestTag("sheet list"), useUnmergedTree = true).performScrollToNode(hasText("Never done")); settle(500)
+        val never = compose.onAllNodes(hasText("Never done"), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.width > 0f }
         root().performTouchInput { down(Offset(never.left + 20f, never.center.y)) }
         compose.mainClock.advanceTimeBy(1_500); compose.waitForIdle()
         assertEquals("a head for a template never done", 0, count("hold peek"))

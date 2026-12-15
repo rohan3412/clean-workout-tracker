@@ -90,6 +90,7 @@ fun hoursMinutes(seconds: Long): String = clean.core.durationLong((seconds + 30)
 fun HomeTab(model: AppModel) {
     val workouts by model.workouts.collectAsState()
     val templates by model.templates.collectAsState()
+    val checkIn by model.checkInDue.collectAsState()
     val state = model.tabLists.getValue(Tab.Home)
     BarEnd(Tab.Home, state)
     // D11: only the first time Home is up after the app starts, its cards settle in; once the first moments are over, never again in this run.
@@ -128,6 +129,8 @@ fun HomeTab(model: AppModel) {
                 }
             } else {
                 item(key = "upnext") { Box(Modifier.coldIn(1)) { CompositionLocalProvider(LocalCardKey provides "home:today") { TodayCard(model, templates, workouts) } } }
+                // Stage 4: the 4-week check-in of the current program, once when due.
+                checkIn?.let { due -> item(key = "checkin") { CheckInCard(model, due) } }
                 item(key = "activity") { Box(Modifier.coldIn(2)) { ActivityItem(model, Tab.Home, state, resting = { pull.raw == 0f }) } }
                 if (whole) item(key = "tiles") { HomeTiles(model, workouts.last()) }
             }
@@ -331,7 +334,7 @@ private fun OneRmTile(model: AppModel, lift: HomeLift?, rank: Int, modifier: Mod
         Tile("1RM", modifier) { TileLine("Log 2 sessions of a lift") }
         return
     }
-    val unit = model.unitOf(lift.name)
+    val unit = model.shownUnitOf(lift.name)
     val points = lift.points
     val current = points.last()
     // Eight weeks back, when the lift has that much history; else from its first session.

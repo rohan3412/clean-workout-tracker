@@ -101,8 +101,8 @@ private fun ShareCard(model: AppModel, workout: Workout, prs: Double) {
                     for (block in shown.take(EXERCISE_LINES)) {
                         // A round of a left and right exercise is one set, and its best is the best round.
                         val unit = model.unitOf(block.exercise)
-                        val best = if (block.paired) bestRound(block.rounds)?.let { roundLine(it) { set -> setValues(set, unit) } }
-                        else block.bestSet?.let { setValues(it, unit) }
+                        val best = if (block.paired) bestRound(block.rounds)?.let { roundLine(it) { set -> setValues(set, unit, model.effortRir) } }
+                        else block.bestSet?.let { setValues(it, unit, model.effortRir) }
                         Column {
                             Text("${shortNumber(block.workingCount)} × ${block.exercise}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(best.orEmpty(), style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -1,5 +1,6 @@
 package clean.app
 
+import clean.core.creditsNoMuscles
 import clean.core.time.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
@@ -705,7 +706,7 @@ fun ExercisesTab(model: AppModel) {
         val musclesOf = remember(settings) { { name: String -> model.musclesOf(name) } }
         ExerciseList(
             // The keyboard goes with the search out of sight when a result's page opens over it (Round 57; it stayed up on the page).
-            all, musclesOf, onClick = { keyboard?.hide(); model.open(Screen.ExerciseDetail(it)) }, onPress = { model.warm(Screen.ExerciseDetail(it)) }, unitOf = model::unitOf,
+            all, musclesOf, onClick = { keyboard?.hide(); model.open(Screen.ExerciseDetail(it)) }, onPress = { model.warm(Screen.ExerciseDetail(it)) }, unitOf = model::shownUnitOf,
             // A search that finds nothing offers to make the exercise, as the New exercise button does.
             onCreate = { made -> model.putSetting(made) { it }; model.open(Screen.ExerciseDetail(made, edit = true)) }, createWhenEmpty = true,
             favourites = settings.filterValues { it.favourite }.keys, hideLibrary = hide, tab = clean.app.Tab.Exercises, search = search,
@@ -718,7 +719,7 @@ fun ExercisesTab(model: AppModel) {
                     HoldAction("Edit", CleanIcons.Edit) { model.open(Screen.ExerciseDetail(name, edit = true)) },
                 )
             },
-            rowPeek = { name -> lastSessionPeek(model.sessionsIn(workouts, name).lastOrNull(), model.unitOf(name)) },
+            rowPeek = { name -> lastSessionPeek(model.sessionsIn(workouts, name).lastOrNull(), model.shownUnitOf(name)) },
             performedOnly = show == "performed", onPerformedOnly = { show = if (it) "performed" else "all" },
             trailing = running?.let { d -> @Composable { name: String -> AddToWorkout(model, name, d) } },
             ready = ready,
@@ -846,7 +847,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
     val programPrs by model.programPrs.collectAsState()
     val allTemplates by model.templates.collectAsState()
     val programEra = programPrs.era
-    val slotsHere = remember(allTemplates, programEra, name) { if (programEra == null) emptyList() else exerciseSlots(allTemplates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, programEra, name) }
+    val slotsHere = remember(allTemplates, programEra, name) { if (programEra == null) emptyList() else exerciseSlots(model.slotTemplatesOf(programEra), programEra, name) }
     var programScope by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf("") }
     val scopeTab = tab == HISTORY || tab == CHARTS
     val shownScope = programScope.takeIf { scopeTab && slotsHere.isNotEmpty() && (it == SCOPE_PROGRAM || slotsHere.any { s -> slotKey(s.first, s.second) == it }) }.orEmpty()
@@ -1173,7 +1174,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             if (use.primary.isNotEmpty()) MuscleChips("Main muscles", use.primary, true, openMuscle)
                             if (use.secondary.isNotEmpty()) MuscleChips("Supporting", use.secondary, false, openMuscle)
                             if (use.minor.isNotEmpty()) MuscleChips("Minor", use.minor, false, openMuscle)
-                        } else if (loadType != LoadType.CARDIO) {
+                        } else if (loadType != LoadType.CARDIO && !creditsNoMuscles(name)) {
                             Text("No muscles set. Press Edit to choose them.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -1446,6 +1447,10 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                 val bodyweight = bodyweights.at(session.date)
                 // Looked at between sets, so many sessions should fit on the screen: small text, little air inside and between.
                 val small = MaterialTheme.typography.bodyMedium
+                // Program revamp, stage 2: weights are shown in the profile's unit (or this exercise's own, with "Keep the unit it was logged in"), marked when logged in the other.
+                val shownUnit = model.shownUnitOf(name)
+                val loggedOther = model.loggedInOtherUnit(name)
+                val rir = model.effortRir
                 CompositionLocalProvider(LocalCardKey provides "page:exercise:$name:${session.date}") {
                 Section("", onClick = { model.open(Screen.WorkoutDetail(session.date)) }, spacing = Space.xs, inner = Space.s, outer = Space.xs) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1464,8 +1469,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                                 val estimate = if (w != null && r != null && set.type != SetType.WARMUP) realLoad(loadType, w, bodyweight)?.let { estimate1Rm(it, r, rule.shown(), set.rpe) } else null
                                 Row {
                                     Text(labels[i], Modifier.width(36.dp), style = small, color = typeColor(set.type), fontWeight = FontWeight.Bold)
-                                    SetValuesText((if (w != null && r != null) sign else "") + setValues(set, unit), w, unit, Modifier.weight(1f), style = small)
-                                    Text(estimate?.let { "1RM " + showWeight(roundHalfUp(it).toDouble(), unit) } ?: "", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    SetValuesText((if (w != null && r != null) sign else "") + setValues(set, shownUnit, rir), w, shownUnit, Modifier.weight(1f), style = small, marked = loggedOther)
+                                    Text(estimate?.let { "1RM " + showWeight(roundHalfUp(it).toDouble(), shownUnit) } ?: "", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 PrBadges(setKinds.getOrNull(i).orEmpty(), Modifier.padding(start = 36.dp))
                             }

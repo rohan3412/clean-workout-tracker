@@ -659,7 +659,7 @@ fun ActiveScreen(model: AppModel) {
         Box(Modifier.testTag("number pad").onGloballyPositioned { pad.bounds = it.boundsInWindow() }.onSizeChanged { pad.height = it.height }) {
             // canLog reads the draft here, so the key greys out the moment its set is ticked.
             val canLog = pad.target?.let { t -> draft.blocks.getOrNull(keys.indexOf(t.card))?.items?.getOrNull(t.item) }.let { it is DraftSet && !it.done }
-            Keypad(pad.meta, if (rpeOn) rpeNow else null, padActions::key, { value -> padActions.set { it.copy(rpe = value) } }, padActions::next, onHide = pad::close, canLog = canLog, onLog = padActions::log)
+            Keypad(pad.meta, if (rpeOn) rpeNow else null, model.effortRir, padActions::key, { value -> padActions.set { it.copy(rpe = value) } }, padActions::next, onHide = pad::close, canLog = canLog, onLog = padActions::log)
         }
     }
     RowDialogHost(rowDialogs)
@@ -785,6 +785,11 @@ private fun WorkoutTitle(model: AppModel, draft: Draft) {
             WorkoutClock(draft.pastDate, draft.startMillis)
             if (left != null) Text(" · $left", Modifier.testTag("time left"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        // The program's note for this template (stage 3b): a quiet line, nothing to press.
+        val allTemplates by model.templates.collectAsState()
+        val currentProgram by model.currentProgram.collectAsState()
+        val authorNote = programNoteOf(draft.templateId, allTemplates, currentProgram)
+        if (authorNote.isNotEmpty()) Text(authorNote, Modifier.padding(top = Space.xs).testTag("program note"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // The workout has no menu of its own: the tag and the gym (Round 55), both optional, are set down quietly beside the note, on one line,
         // so the page is no taller for them.
         NoteLine(draft.note, { model.putDraft(draft.copy(note = it)) }) {
@@ -1628,7 +1633,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             // One half: its boxes and tick, and last time's matching set as a quiet line under them.
                             fun half(side: String, w: SetView, mixed: Boolean) = Half(
                                 set = w.item, side = side, spoken = "${w.spoken} ${side.lowercase()}", mixed = mixed,
-                                previous = w.before?.let { setValues(it, unit) }, hintWeight = w.hintWeight, hintReps = w.hintReps,
+                                previous = w.before?.let { setValues(it, unit, model.effortRir) }, hintWeight = w.hintWeight, hintReps = w.hintReps,
                                 highlight = w.index == nextItem, focus = w.focus, bounds = rowAt(w.index),
                                 onFocus = { reps -> focusManager.clearFocus(); pad.focus(id, w.index, reps) },
                                 onPrevious = if (w.before == null || w.item.done) null else ({ copyLast(w.index, w.item, w.lastWeight.orEmpty(), w.lastReps.orEmpty()) }),
@@ -1674,7 +1679,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             val nextHalf = if (!leftHalf.set.done) leftHalf else rightHalf?.takeIf { !it.set.done }
                             if (slot != null && focusInfo == null && nextHalf != null) focusInfo = focusOf(if (nextHalf === leftHalf) v else right!!, nextHalf.side, nextHalf.set, nextHalf.previous, nextHalf.onFocus, nextHalf.onTick)
                             PairRow(
-                                label = v.label, spoken = v.spoken, type = if (mixed) null else item.type, rpe = item.rpe, unit = unit, loadType = loadType,
+                                label = v.label, spoken = v.spoken, type = if (mixed) null else item.type, rpe = item.rpe, rir = model.effortRir, unit = unit, loadType = loadType,
                                 left = leftHalf, right = rightHalf,
                                 // One badge row for the round: each kind once, with the side or sides that earned it.
                                 records = sidesOf(live[index].orEmpty(), rightAt?.let { live[it] }.orEmpty()),
@@ -1708,17 +1713,18 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                         SideEffect { pad.ticks[id to index] = tickIt }
                         DisposableEffect(pad, id, index) { onDispose { pad.ticks.remove(id to index) } }
                         val editIt = { reps: Boolean -> focusManager.clearFocus(); pad.focus(id, index, reps) }
-                        if (slot != null && focusInfo == null && !item.done) focusInfo = focusOf(v, null, item, before?.let { setValues(it, unit) }, editIt, tickIt)
+                        if (slot != null && focusInfo == null && !item.done) focusInfo = focusOf(v, null, item, before?.let { setValues(it, unit, model.effortRir) }, editIt, tickIt)
                         SetRow(
                             set = item,
                             label = v.label,
                             spoken = v.spoken,
                             unit = unit,
                             loadType = loadType,
+                            rir = model.effortRir,
                             // Last time's set at this position, with its type in brackets when it is not this set's own.
                             previous = buildAnnotatedString {
                                 if (before == null) append(NONE) else {
-                                    append(setValues(before, unit))
+                                    append(setValues(before, unit, model.effortRir))
                                     if (tag != null) withStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.Bold)) { append(" [${tag.letter}]") }
                                 }
                                 if (aim != null) withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lightAlpha(0.7f, 0.9f)))) { append("  → $hintWeight × $hintReps") }
@@ -2057,6 +2063,8 @@ private fun SetRow(
     spoken: String,
     unit: String,
     loadType: LoadType,
+    /** Whether the effort reads as RIR (Settings) rather than RPE. */
+    rir: Boolean,
     previous: AnnotatedString,
     /** Program PRs, stage B: [previous] is the overall last time, the card's slot having none yet (a quiet grey dot, and the words for a screen reader). */
     fellBack: Boolean = false,
@@ -2163,12 +2171,12 @@ private fun SetRow(
         Box(
             Modifier.width(44.dp).requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp).onGloballyPositioned { places[1] = it }
                 .clickable(onClickLabel = "Change type") { if (host != null) host.show(places[1], places[0], "Change type", typeItems) else menu = true }
-                .semantics { contentDescription = "$spoken${if (set.type.numbered) ", $typeWords" else ""}${if (set.rpe.isEmpty()) "" else ", RPE ${set.rpe}"}. Change type" },
+                .semantics { contentDescription = "$spoken${if (set.type.numbered) ", $typeWords" else ""}${if (set.rpe.isEmpty()) "" else if (rir) ", ${effortText(set.rpe, true)}" else ", RPE ${set.rpe}"}. Change type" },
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(label, color = if (current && !set.done && set.type == SetType.NORMAL) MaterialTheme.colorScheme.primary else typeColor(set.type), fontWeight = FontWeight.Bold)
-                if (set.rpe.isNotEmpty()) Text("@${set.rpe}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (set.rpe.isNotEmpty()) Text(effortText(set.rpe, rir), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             CleanMenu(menu, { menu = false }) { typeItems { menu = false } }
         }
@@ -2574,7 +2582,7 @@ private class Half(
  */
 @Composable
 private fun PairRow(
-    label: String, spoken: String, type: SetType?, rpe: String, unit: String, loadType: LoadType,
+    label: String, spoken: String, type: SetType?, rpe: String, rir: Boolean, unit: String, loadType: LoadType,
     left: Half, right: Half?, records: List<Pair<PrKind, Set<Side>>>, onRecord: () -> Unit,
     /** Program PRs of the round's halves (2026-12-10), as [records] but without sides. */
     program: Set<PrKind> = emptySet(),
@@ -2630,12 +2638,12 @@ private fun PairRow(
             Box(
                 Modifier.width(44.dp).requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp).onGloballyPositioned { places[1] = it }
                     .clickable(onClickLabel = "Change type") { if (host != null) host.show(places[1], places[0], "Change type", typeItems) else menu = true }
-                    .semantics { contentDescription = "$spoken, $typeWords${if (rpe.isEmpty()) "" else ", RPE $rpe"}. Change type" },
+                    .semantics { contentDescription = "$spoken, $typeWords${if (rpe.isEmpty()) "" else if (rir) ", ${effortText(rpe, true)}" else ", RPE $rpe"}. Change type" },
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(label, color = type?.let { typeColor(it) } ?: Color.Unspecified, fontWeight = FontWeight.Bold)
-                    if (rpe.isNotEmpty()) Text("@$rpe", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (rpe.isNotEmpty()) Text(effortText(rpe, rir), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 CleanMenu(menu, { menu = false }) { typeItems { menu = false } }
             }
@@ -2875,9 +2883,9 @@ private fun PadField(value: String, placeholder: String, focused: Boolean, modif
  * up and a step down (a weight step, or one rep), and on to the next box.
  */
 @Composable
-private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: (String) -> Unit, onNext: () -> Unit, onHide: () -> Unit, canLog: Boolean = false, onLog: (() -> Unit)? = null) {
+private fun Keypad(meta: PadMeta, rpe: String?, rir: Boolean, onKey: (String) -> Unit, onRpe: (String) -> Unit, onNext: () -> Unit, onHide: () -> Unit, canLog: Boolean = false, onLog: (() -> Unit)? = null) {
     val haptic = rememberHaptic()
-    // [rpe] is the set's value ("" for none); null when the user has switched RPE off.
+    // [rpe] is the set's value ("" for none), always as RPE; null when the user has switched the effort key off. With [rir] the key and the scale are written as reps in reserve (RIR n is RPE 10 − n).
     var picking by remember { mutableStateOf(false) }
     val skin = workoutSkin()
     @Composable
@@ -2905,14 +2913,14 @@ private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: 
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.s, vertical = Space.s)) {
             val step = shortNumber(meta.step)
             // How hard the set felt: the scale opens above the keys in two rows, and the value chosen is tapped again to clear it.
-            if (picking && rpe != null) for (line in RPE_VALUES.chunked(5)) Row(Modifier.padding(bottom = Space.xs)) {
+            if (picking && rpe != null) for (line in (if (rir) RPE_VALUES.reversed() else RPE_VALUES).chunked(5)) Row(Modifier.padding(bottom = Space.xs)) {
                 for (value in line) {
                     val on = value == rpe
                     Text(
-                        value, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        if (rir) shortNumber(10.0 - value.toDouble()) else value, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f).padding(Space.xxs).clip(SmallShape).background(if (on) MaterialTheme.colorScheme.primary else skin.keyFill)
                             .border(skin.lineWidth, if (on || skin.keyBorder == Color.Transparent) Color.Transparent else skin.keyBorder, SmallShape)
-                            .selectable(on, role = Role.RadioButton) { onRpe(if (on) "" else value) }.semantics { contentDescription = "RPE $value" }
+                            .selectable(on, role = Role.RadioButton) { onRpe(if (on) "" else value) }.semantics { contentDescription = if (rir) "RIR ${shortNumber(10.0 - value.toDouble())}" else "RPE $value" }
                             .heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically),
                     )
                 }
@@ -2933,7 +2941,11 @@ private fun Keypad(meta: PadMeta, rpe: String?, onKey: (String) -> Unit, onRpe: 
             Row {
                 for (d in "789") Key(d.toString()) { onKey(d.toString()) }
                 // RPE when switched on; its place stays empty when it is off.
-                if (rpe != null) Key(rpe.ifEmpty { "RPE" }, side = true, spoken = if (rpe.isEmpty()) "Effort, RPE" else "Effort, RPE $rpe") { picking = !picking }
+                if (rpe != null) {
+                    val word = if (rir) "RIR" else "RPE"
+                    val now = if (rir) effortText(rpe, true).removeSuffix(" RIR") else rpe
+                    Key(if (rpe.isEmpty()) word else now, side = true, spoken = if (rpe.isEmpty()) "Effort, $word" else "Effort, $word $now") { picking = !picking }
+                }
                 else Spacer(Modifier.weight(1f))
                 Key("⌫", side = true, spoken = "Delete") { onKey("back") }
             }
@@ -3099,7 +3111,7 @@ fun CorrectScreen(model: AppModel) {
                     val rpeOn = model.flag("workout.rpe")
                     val rpeNow = pad.target?.let { t -> (draft.blocks.getOrNull(keys.indexOf(t.card))?.items?.getOrNull(t.item) as? DraftSet)?.rpe }.orEmpty()
                     Box(Modifier.onGloballyPositioned { pad.bounds = it.boundsInWindow() }) {
-                        Keypad(pad.meta, if (rpeOn) rpeNow else null, actions::key, { value -> actions.set { it.copy(rpe = value) } }, actions::next, onHide = pad::close)
+                        Keypad(pad.meta, if (rpeOn) rpeNow else null, model.effortRir, actions::key, { value -> actions.set { it.copy(rpe = value) } }, actions::next, onHide = pad::close)
                     }
                 }
             },
@@ -3253,7 +3265,7 @@ fun TourWorkout(model: AppModel, step: Int, modifier: Modifier = Modifier, conte
                 val current = sets.indexOfFirst { !it.done }
                 sets.forEachIndexed { i, set ->
                     SetRow(
-                        set = set, label = "${i + 1}", spoken = "Set ${i + 1}", unit = unit, loadType = LoadType.NORMAL,
+                        set = set, label = "${i + 1}", spoken = "Set ${i + 1}", unit = unit, loadType = LoadType.NORMAL, rir = model.effortRir,
                         previous = AnnotatedString("$before $unit × 8"), aimed = false, hintWeight = weight, hintReps = "8",
                         // The first set beats last time's weight, so once ticked it shows the plaque, as a real one would.
                         record = if (i == 0 && set.done) setOf(PrKind.WEIGHT) else emptySet(),

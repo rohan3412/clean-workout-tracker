@@ -383,9 +383,13 @@ fun PrChip(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** A small rounded tag: a PR, a count. On the PR plaque unless a [color] is given (a quiet grey for a best that was only matched, which keeps its tint). */
+/**
+ * A small rounded tag: a PR, a count. On the PR plaque unless a [color] is given (a quiet grey for a best that was only matched, which keeps its tint).
+ * [outlined] (with a [color]) is the same grey as an outline with no fill: the mark of an exercise's first time (stage 2 of the program revamp), so it reads as
+ * different from a matched PR's solid grey in Dark and Light.
+ */
 @Composable
-fun Badge(text: String, modifier: Modifier = Modifier, color: Color? = null, role: String? = null, compact: Boolean = false, tight: Boolean = false) {
+fun Badge(text: String, modifier: Modifier = Modifier, color: Color? = null, role: String? = null, compact: Boolean = false, tight: Boolean = false, outlined: Boolean = false) {
     // With a [role] the words travel to the same thing on the page a card opens ([MorphText]); the badge's own fill stays and fades with the card.
     // [compact] is the badge under a set (Round 42: the plaque looked too big on a row): smaller words and less padding.
     // [tight]: a set's badges in their short words (Round 47), a little closer still so four of them fit on one line.
@@ -396,7 +400,8 @@ fun Badge(text: String, modifier: Modifier = Modifier, color: Color? = null, rol
         androidx.compose.ui.text.AnnotatedString(text), role, modifier.prPlaque(compact).padding(horizontal = across, vertical = down),
         color = LocalLook.current.prInk, fontWeight = FontWeight.Bold, style = style,
     ) else MorphText(
-        androidx.compose.ui.text.AnnotatedString(text), role, modifier.background(color.copy(alpha = prTint(LocalLook.current.dark)), SmallShape).padding(horizontal = across, vertical = down),
+        androidx.compose.ui.text.AnnotatedString(text), role,
+        modifier.then(if (outlined) Modifier.border(1.dp, color, SmallShape) else Modifier.background(color.copy(alpha = prTint(LocalLook.current.dark)), SmallShape)).padding(horizontal = across, vertical = down),
         color = color, fontWeight = FontWeight.Bold, style = style,
     )
 }

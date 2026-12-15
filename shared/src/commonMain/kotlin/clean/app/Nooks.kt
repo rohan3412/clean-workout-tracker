@@ -195,7 +195,7 @@ fun MonthGrid(month: YearMonth, seconds: Map<LocalDate, Long>, counts: Map<Local
 @Composable
 fun PrChipRow(model: AppModel, row: PrRow, onClick: () -> Unit) {
     val unit = model.unitOf(row.exercise)
-    val set = setValues(row.set, unit)
+    val set = setValues(row.set, unit, model.effortRir)
     val kinds = PrKind.entries.filter { it in row.kinds }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.xs)

@@ -10,7 +10,11 @@ class LibraryTest {
     fun `every built-in exercise has a unique name and at least one main muscle`() {
         assertTrue(LIBRARY.size > 1400, "only ${LIBRARY.size} exercises")
         assertEquals(emptyList(), LIBRARY.groupBy { it.name }.filter { it.value.size > 1 }.keys.toList())
-        assertEquals(emptyList(), LIBRARY.filter { it.muscles.primary.isEmpty() && it.loadType != LoadType.CARDIO }.map { it.name })
+        // A line with no main muscle must credit no muscle at all: cardio, and the stretches, mobility holds and foam rolling (audit 2026-12-14).
+        assertEquals(emptyList(), LIBRARY.filter { it.muscles.primary.isEmpty() && !it.muscles.isEmpty && it.loadType != LoadType.CARDIO }.map { it.name })
+        val noMuscles = LIBRARY.filter { it.muscles.isEmpty && it.loadType != LoadType.CARDIO }.map { it.name }
+        assertTrue(noMuscles.size in 50..90, "${noMuscles.size} lines credit nothing")
+        assertTrue(listOf("Standing Hamstring Stretch", "Child's Pose", "Glutes (Foam Roller)").all { it in noMuscles })
         assertEquals(emptyList(), LIBRARY.filter { it.name != it.name.trim() || it.name.isEmpty() }.map { it.name })
     }
 
@@ -125,7 +129,7 @@ class LibraryTest {
     fun `a library exercise is suggested as defined not guessed from its words`() {
         // The word rules alone would call this a bodyweight lift; the library says it is a machine.
         assertEquals(LoadType.NORMAL, suggest("Back Extension (Machine)")?.loadType)
-        assertEquals(setOf(Muscle.GLUTES, Muscle.HAMSTRINGS), suggest("Sumo Deadlift (Barbell)")?.muscles?.primary)
+        assertEquals(setOf(Muscle.GLUTES, Muscle.HAMSTRINGS, Muscle.ADDUCTORS), suggest("Sumo Deadlift (Barbell)")?.muscles?.primary)
     }
 
     @Test

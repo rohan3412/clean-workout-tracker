@@ -161,7 +161,7 @@ class Round15Test {
 
     private val rotation = listOf(Day(9, "Push", 60.0), Day(7, "Pull", 60.0), Day(5, "Push", 60.0), Day(3, "Pull", 60.0))
 
-    private fun upNextName(): String? = clean.core.upNextTemplate(model.templates.value.map { it.ref() }, model.workouts.value, model.splitOn.value, CURRENT_SPLIT, model.today, model.skippedTemplates)?.template?.name
+    private fun upNextName(): String? = clean.core.upNextTemplate(model.templates.value.map { it.ref() }, model.workouts.value, model.rotation.value, model.today, model.skippedTemplates)?.template?.name
 
     @Test fun upNextSlidesOnOnceAfterAWorkoutAndNotWhenPickedByHand() {
         val scenario = launch(rotation)

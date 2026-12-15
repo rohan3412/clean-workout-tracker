@@ -60,28 +60,38 @@ fun slotsOf(workout: Workout, template: SlotTemplate): SlotMatch {
  * One line of the stored list (`program.eras:<profileId>`): from [from] (`YYYY-MM-DD`) the program was [label] ("Current split", "Program", ...)
  * made of the templates [templates] (by name, as a workout carries it). No templates means the program was stopped on that day.
  */
-data class EraEntry(val from: String, val label: String, val templates: List<String>) {
+data class EraEntry(val from: String, val label: String, val templates: List<String>, val programId: Long = 0) {
     val stopped: Boolean get() = templates.isEmpty()
+
+    /**
+     * Whether [other] is the same program as this one: by id when both have one (a rename changes the label, not the program), else by label (the
+     * entries written before programs had ids, and a live program that has none).
+     */
+    fun sameProgram(other: EraEntry): Boolean = if (programId != 0L && other.programId != 0L) programId == other.programId else label == other.label
 }
 
 /** The `from` of the first entry written when a program was already followed before any era was kept: since the beginning of the log. */
 const val ERA_BEGINNING = "0000-01-01"
 
-/** `2026-11-03|Current split|Push A,Pull A;2026-12-01||` (a stop has no label and no templates); `\` escapes `\ | ; ,`. */
+/**
+ * `2026-11-03|Current split|Push A,Pull A;2026-12-01||` (a stop has no label and no templates); `\` escapes `\ | ; ,`. A program with an id has it as a
+ * fourth field (`2026-11-03|Current split|Push A,Pull A|4`); the entries written before programs had ids have three, and read as before.
+ */
 fun encodeEras(entries: List<EraEntry>): String = entries.joinToString(";") { e ->
-    e.from + "|" + escape(e.label) + "|" + e.templates.joinToString(",") { escape(it) }
+    e.from + "|" + escape(e.label) + "|" + e.templates.joinToString(",") { escape(it) } + if (e.programId != 0L) "|${e.programId}" else ""
 }
 
 /** The entries [encodeEras] wrote, oldest first; one that cannot be read is dropped. */
 fun decodeEras(text: String?): List<EraEntry> = text.orEmpty().split(';').mapNotNull { part ->
     val f = part.split('|')
-    if (f.size != 3 || f[0].length != 10) null else EraEntry(f[0], unescape(f[1]), if (f[2].isEmpty()) emptyList() else f[2].split(',').map(::unescape))
+    if ((f.size != 3 && f.size != 4) || f[0].length != 10) null
+    else EraEntry(f[0], unescape(f[1]), if (f[2].isEmpty()) emptyList() else f[2].split(',').map(::unescape), f.getOrNull(3)?.toLongOrNull() ?: 0)
 }.sortedBy { it.from }
 
 /** [entries] with [entry] added at its day; the same program as the last entry changes nothing, another entry of the same day replaces it. */
 fun withEra(entries: List<EraEntry>, entry: EraEntry): List<EraEntry> {
     val last = entries.lastOrNull()
-    if (last != null && last.label == entry.label && last.templates.toSet() == entry.templates.toSet()) return entries
+    if (last != null && last.sameProgram(entry) && last.templates.toSet() == entry.templates.toSet()) return entries
     return entries.filter { it.from != entry.from } + entry
 }
 
@@ -89,7 +99,7 @@ fun withEra(entries: List<EraEntry>, entry: EraEntry): List<EraEntry> {
  * A stretch of one program: from [start] (the day of the first workout done with the program's templates, null while there is none) to
  * [end] (the day the next program began, exclusive; null for the running one). [current] is the one running now.
  */
-data class ProgramEra(val start: String?, val end: String?, val label: String, val templates: Set<String>, val current: Boolean)
+data class ProgramEra(val start: String?, val end: String?, val label: String, val templates: Set<String>, val current: Boolean, val programId: Long = 0)
 
 /**
  * The eras, oldest first: one per stored entry that is a program, each starting at its first workout done with its templates (so setting a
@@ -101,7 +111,7 @@ fun programEras(entries: List<EraEntry>, live: EraEntry?, workouts: List<Workout
     val last = entries.lastOrNull()
     val configs = entries.toMutableList()
     if (live != null) {
-        if (last == null || last.label != live.label || last.templates.toSet() != live.templates.toSet()) configs += live.copy(from = if (last == null) "" else today)
+        if (last == null || !last.sameProgram(live) || last.templates.toSet() != live.templates.toSet()) configs += live.copy(from = if (last == null) "" else today)
     } else if (last != null && !last.stopped) configs += EraEntry(today, "", emptyList())
     return configs.mapIndexedNotNull { i, c ->
         if (c.stopped) return@mapIndexedNotNull null
@@ -109,7 +119,7 @@ fun programEras(entries: List<EraEntry>, live: EraEntry?, workouts: List<Workout
         val names = c.templates.toSet()
         val start = workouts.firstOrNull { it.day >= c.from && (end == null || it.day < end) && it.name in names }?.day
         val current = i == configs.lastIndex
-        if (start == null && !current) null else ProgramEra(start, end, c.label, names, current)
+        if (start == null && !current) null else ProgramEra(start, end, c.label, names, current, c.programId)
     }
 }
 
@@ -264,7 +274,10 @@ data class EraSummary(val era: ProgramEra, val workouts: Int, val following: Int
 fun eraSummaries(
     workouts: List<Workout>, eras: List<ProgramEra>, templates: List<SlotTemplate>, rule: OneRm,
     loadTypeOf: (String) -> LoadType = { LoadType.NORMAL }, bodyweightAt: (String) -> Double? = { null },
+    /** The templates an era reads its order from (the copies of its program, see [templatesOfEra]); [templates] for every era when not given. */
+    templatesOf: (ProgramEra) -> List<SlotTemplate> = { templates },
 ): List<EraSummary> = eras.filter { it.start != null }.map { era ->
+    val templates = templatesOf(era)
     val prs = programPrsOf(workouts, era, templates, rule, loadTypeOf, bodyweightAt)
     val byDate = HashMap<String, Workout>()
     for (w in workouts) if (w.date in prs.links) byDate[w.date] = w

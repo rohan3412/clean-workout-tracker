@@ -116,6 +116,28 @@ data class TemplateEntity(
     val blocks: String,
     /** The folder the template is filed under; empty for none. */
     @ColumnInfo(defaultValue = "") val folder: String = "",
+    /** The program this template is a copy in; 0 for a plain template (in no program). */
+    @ColumnInfo(defaultValue = "0") val programId: Long = 0,
+    /** The template this one was copied from when it was added to a program; 0 for none. */
+    @ColumnInfo(defaultValue = "0") val copyOf: Long = 0,
+    /** Its place in the program's order, from 0. */
+    @ColumnInfo(defaultValue = "0") val position: Int = 0,
+    /** The program author's note for this template; shown at the top of the running workout. */
+    @ColumnInfo(defaultValue = "") val programNote: String = "",
+)
+
+/** A named, ordered set of templates (their copies are the template rows with this [id] as `programId`); one is current (kv `programs.current:<profileId>`). */
+@Entity(tableName = "program", indices = [Index("profileId")])
+data class ProgramEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val profileId: Long,
+    val name: String,
+    @ColumnInfo(defaultValue = "") val author: String = "",
+    @ColumnInfo(defaultValue = "") val source: String = "",
+    @ColumnInfo(defaultValue = "") val description: String = "",
+    @ColumnInfo(defaultValue = "") val notes: String = "",
+    /** A colour name from the app's list; empty for none. */
+    @ColumnInfo(defaultValue = "") val colour: String = "",
 )
 
 /** Small app state: active profile, calendar colours, the workout in progress. */
@@ -168,6 +190,15 @@ interface CleanDao {
     @Query("DELETE FROM template WHERE id = :id") suspend fun deleteTemplate(id: Long)
     @Query("DELETE FROM template WHERE profileId = :p") suspend fun deleteTemplates(p: Long)
 
+    @Query("SELECT * FROM program WHERE profileId = :p ORDER BY id") fun programs(p: Long): Flow<List<ProgramEntity>>
+    @Query("SELECT * FROM program WHERE profileId = :p ORDER BY id") suspend fun programsNow(p: Long): List<ProgramEntity>
+    @Upsert suspend fun put(program: ProgramEntity): Long
+    @Insert suspend fun insert(program: ProgramEntity): Long
+    @Insert suspend fun insert(template: TemplateEntity): Long
+    @Query("DELETE FROM program WHERE id = :id") suspend fun deleteProgram(id: Long)
+    @Query("DELETE FROM template WHERE programId = :programId") suspend fun deleteProgramTemplates(programId: Long)
+    @Query("DELETE FROM program WHERE profileId = :p") suspend fun deletePrograms(p: Long)
+
     // Without the workout in progress: it is rewritten on every key press, and nothing that watches the options should stir for that.
     @Query("SELECT * FROM kv WHERE `key` NOT LIKE 'draft:%'") fun kv(): Flow<List<Kv>>
     @Query("SELECT value FROM kv WHERE `key` = :key") suspend fun get(key: String): String?
@@ -181,12 +212,12 @@ interface CleanDao {
 }
 
 /** The schema version; a backup records it, and one made by a newer schema is refused. */
-const val DB_VERSION = 9
+const val DB_VERSION = 10
 
 @Database(
     entities = [
         Profile::class, RowEntity::class, MeasurementFileEntity::class, MeasurementEntity::class,
-        ExerciseSetting::class, Kv::class, TemplateEntity::class,
+        ExerciseSetting::class, Kv::class, TemplateEntity::class, ProgramEntity::class,
     ],
     version = DB_VERSION,
     exportSchema = true,
@@ -259,8 +290,22 @@ abstract class CleanDb : RoomDatabase() {
             }
         }
 
+        // Version 10: programs. A template row gains its program, what it was copied from, its place and the author's note; `folder` stays, since the
+        // folders are turned into programs here and the plain originals keep it. The data step is in [migrateToPrograms].
+        private val TO_10 = object : Migration(9, 10) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE template ADD COLUMN programId INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE template ADD COLUMN copyOf INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE template ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE template ADD COLUMN programNote TEXT NOT NULL DEFAULT ''")
+                connection.execSQL("CREATE TABLE IF NOT EXISTS program (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, profileId INTEGER NOT NULL, name TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', colour TEXT NOT NULL DEFAULT '')")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_program_profileId ON program (profileId)")
+                migrateToPrograms(connection)
+            }
+        }
+
         /** Every step from version 1 up, in order; the migration test runs them from each older version. */
-        val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9)
+        val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10)
 
         private val lock = SynchronizedObject()
         // 2026-12-09: read outside the lock (double-checked) from Main, Default and the widget and receiver threads, so it is published with @Volatile.

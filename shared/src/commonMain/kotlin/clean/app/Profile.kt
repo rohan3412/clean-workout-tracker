@@ -384,7 +384,7 @@ private fun strengthLifts(model: AppModel, bodyKg: Double?): List<StrengthLift> 
             val at = progress.indexOfLast { it.estimated1Rm != null }
             val e1rm = progress.getOrNull(at)?.estimated1Rm ?: return@mapNotNull null
             // Round 19: what a hold shows: the set behind that estimate, its day and the change since the session before.
-            val unit = model.unitOf(name)
+            val unit = model.shownUnitOf(name)
             val session = sessions[at]
             val best = session.sets.filter { it.type != clean.core.SetType.WARMUP }.mapNotNull { s ->
                 val load = s.weight?.let { clean.core.realLoad(loadType, it, bodyweights.at(session.date)) } ?: return@mapNotNull null
@@ -441,7 +441,7 @@ private fun StrengthSection(model: AppModel) {
         if (lifts.isEmpty()) AddLine("Log a lift twice to see its estimated 1RM") { model.open(Screen.PersonalBests) }
         Column {
             for (lift in lifts) {
-                val unit = model.unitOf(lift.name)
+                val unit = model.shownUnitOf(lift.name)
                 HoldPeekBox("strength peek", {
                     PeekHead(lift.peek[0])
                     PeekLine(lift.peek[1], bold = true)
@@ -454,7 +454,7 @@ private fun StrengthSection(model: AppModel) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         Text(lift.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         lift.perBodyweight?.let { Text(countUpOnce(seen, "${lift.name}:bw", 1, it) { v -> fixed(v, 2, phoneLocale = false) } + " × bw", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
-                        Text("${countUpOnce(seen, "${lift.name}:e1rm", 0, lift.e1rm) { v -> showEstimate(v, unit) }} $unit", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(markUnit("${countUpOnce(seen, "${lift.name}:e1rm", 0, lift.e1rm) { v -> showEstimate(v, unit) }} $unit", unit, model.loggedInOtherUnit(lift.name)), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     ThinBar(lift.bar)
                 }

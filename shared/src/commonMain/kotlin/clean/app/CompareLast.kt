@@ -46,12 +46,12 @@ fun CompareLastSection(model: AppModel, workout: Workout, workouts: List<Workout
             fontWeight = FontWeight.Bold,
         )
         for (row in result.rows) {
-            val unit = model.unitOf(row.exercise)
+            val unit = model.shownUnitOf(row.exercise)
             val words = row.words { showWeight(it, unit) + " $unit" }
             val mark = when (row.verdict) { Verdict.UP -> "▲"; Verdict.DOWN -> "▼"; Verdict.SAME -> "="; Verdict.FIRST -> "★" }
             val colour = if (row.verdict == Verdict.UP) up else quiet
-            val now = setValues(row.today, unit)
-            val then = row.before?.let { setValues(it, unit) }
+            val now = setValues(row.today, unit, model.effortRir)
+            val then = row.before?.let { setValues(it, unit, model.effortRir) }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.open(Screen.ExerciseDetail(row.exercise, tab = 1)) }
                     .clearAndSetSemantics { contentDescription = "${row.exercise}: $now" + (then?.let { ", last time $it" } ?: "") + ", $words" },

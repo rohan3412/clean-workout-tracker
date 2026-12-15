@@ -635,15 +635,12 @@ fun SettingsScreen(model: AppModel) {
             "s-consistency" -> section("s-consistency") {
                 val goals = model.targets.collectAsState().value.orEmpty()
                 val monday = clean.core.weekStart(LocalDate.now())
-                val program by model.program.collectAsState()
                 val applies = (goals.lastOrNull { it.from <= monday } ?: goals.firstOrNull())?.let { "The target applies from the week of ${prettyDay(it.from)}; earlier weeks keep the target they had. " }.orEmpty()
                 SettingsGroup("Weekly target", Modifier.settleNext(), footer = applies + "A streak counts the weeks a program was kept.") {
                     ChoiceRow("Weekly target", summary = "Workouts a week that count as a good week") {
                         Choice((1..7).toList(), clean.core.targetFor(goals, monday), { "$it" }) { model.setWeeklyTarget(it) }
                     }
-                    SettingsRow("Program", summary = "A weekly plan of templates and rest days", value = if (program.isEmpty()) "None" else "On", onClick = { model.open(Screen.Program) }, chevron = true)
-                    Toggle(model, "split.on", "Current split", "Rotate Up next through one folder", default = false)
-                    Toggle(model, "program.prs", "Program PRs", "Extra PRs against the same exercise in the same place of a template of your split or Program. Overall PRs stay as they are")
+                    Toggle(model, "program.prs", "Program PRs", "Extra PRs against the same exercise in the same place of a template of your current program. Overall PRs stay as they are")
                     Toggle(model, "program.slot", "Previous from the same slot", "In a workout from a template of your program, Previous shows the last time in that template's place, not just the last time", enabled = model.flag("program.prs"))
                 }
             }
@@ -708,7 +705,31 @@ fun SettingsScreen(model: AppModel) {
                     Toggle(model, "workout.prs", "Show PRs during a workout", "A ticked set that beats a best gets its badges, the gold row and, for a new 1RM, a chime. Off, records wait for Finish.")
                     Toggle(model, "reward.celebrate", "Celebrate on finishing", "A target reached, a new badge or a shield earned shows at the top of the summary, with a chime and two taps. Silent with animations off.")
                     Toggle(model, "workout.summary", "Summary when a workout is finished", "Duration, volume, PRs and muscles, next to the last time you did the same routine.")
-                    Toggle(model, "workout.rpe", "RPE on the number pad", "A key for how hard a set felt, 6 to 10. It is saved in the export's RPE column.")
+                    Toggle(model, "workout.rpe", "RPE on the number pad", "A key for how hard a set felt: RPE 6 to 10, or reps in reserve with the choice below. It is saved in the export's RPE column.")
+                    // Program revamp, stage 2: the effort scale. RIR is stored as RPE (RIR n is RPE 10 − n), so the files are unchanged.
+                    var effortInfo by remember { mutableStateOf(false) }
+                    ChoiceRow("Effort: RPE or RIR", summary = "How the number pad and the sets write how hard a set felt. A set has one or the other.") {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { Choice(listOf(false, true), model.effortRir, { if (it) "RIR" else "RPE" }) { model.setOption("effort.scale", if (it) "rir" else "rpe") } }
+                            IconButton(onClick = { effortInfo = true }) { Icon(CleanIcons.Info, "About RPE and RIR") }
+                        }
+                    }
+                    if (effortInfo) CleanDialog(
+                        onDismissRequest = { effortInfo = false },
+                        title = { Text("RPE and RIR") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                                Text("Two ways to say how hard a set was.")
+                                Text("RPE 10 means no reps left. RPE 8 is about 2 reps in reserve (2 RIR).")
+                                Text("Log it after a set, or any time later.")
+                                Text("A set has one or the other. RIR is saved as RPE (RIR 2 is RPE 8), so your files do not change.")
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { effortInfo = false }) { Text("Close") } },
+                    )
+                    ChoiceRow("Weights", summary = "Show every weight in your unit, or each in the unit its exercise is logged in. A weight in the other unit than your profile's has its unit written slanted and grey. Stored weights never change.") {
+                        Choice(listOf(false, true), model.keepUnits, { if (it) "Keep the unit it was logged in" else "Convert to my unit" }) { model.setOption("units.keep", if (it) "on" else "off") }
+                    }
                     Toggle(model, "workout.highlight", "Show the next set", "The set to do next is marked and scrolled to. In a superset the turn alternates.")
                     Toggle(model, "workout.compact", "Shrink finished exercises", "An exercise with every set ticked takes a line or two until touched.")
                     Toggle(

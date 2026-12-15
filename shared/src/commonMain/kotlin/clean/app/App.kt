@@ -435,7 +435,7 @@ fun App(model: AppModel) {
         val groundNow = MaterialTheme.colorScheme.background
         val pageBackdrop = remember { PageBackdrop(groundNow) }
         val pageFront = remember(screen, model) { { screen != null && model.stack.lastOrNull() == screen && !model.workoutSheet } }
-        CompositionLocalProvider(LocalInFront provides pageFront, LocalPageScope provides this, LocalPageCard provides pageCard, LocalPageProgress provides pageProgress, LocalSettle provides settle, LocalTopFade provides topFade, LocalPageBackdrop provides pageBackdrop) {
+        CompositionLocalProvider(LocalInFront provides pageFront, LocalPageScope provides this, LocalPageCard provides pageCard, LocalPageProgress provides pageProgress, LocalSettle provides settle, LocalTopFade provides topFade, LocalPageBackdrop provides pageBackdrop, LocalTrail provides model.trailFor(screen)) {
         pages.SaveableStateProvider(screen?.toString()?.also { kept.add(it) } ?: "none") {
         Box(Modifier.fillMaxSize()
             .graphicsLayer {
@@ -477,10 +477,10 @@ fun App(model: AppModel) {
             Screen.ExerciseSetup -> ExerciseSetupScreen(model)
             is Screen.TemplateEdit -> TemplateEditScreen(model, screen.id)
             is Screen.TemplateStats -> TemplateScreen(model, screen.id)
+            is Screen.ProgramPage -> ProgramPageScreen(model, screen.id)
             Screen.Trends -> TrendsScreen(model)
             Screen.Explore -> ExploreScreen(model)
             Screen.Trophies -> TrophiesScreen(model)
-            Screen.Program -> ProgramScreen(model)
             Screen.ProgramEras -> ProgramErasScreen(model)
             Screen.PersonalBests -> PersonalBestsScreen(model)
             Screen.History -> HistoryScreen(model)
@@ -512,6 +512,7 @@ fun App(model: AppModel) {
         UndoBar(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (top == null) 72.dp else 56.dp), sheetHaze)
         WeekPill(model, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BAR_GAP + BAR_HEIGHT + BAR_GAP + Space.m))
         TemplateOfferDialog(model)
+        EditWarning(model)
         ClashSheet(model)
         // Over everything, the dock and the sheets included: the offer of the tour and the tour itself.
         TourOverlay(model)
@@ -731,22 +732,6 @@ private fun Tabs(model: AppModel) {
             val barSpot = remember { floatArrayOf(Float.MAX_VALUE, 0f) }
             val barSlide = with(LocalDensity.current) { 48.dp.toPx() }
             SideEffect { clipForBar?.barTop = if (morphCard == DOCK_WORKOUT) ({ Float.MAX_VALUE }) else ({ barSpot[0] + (barOut?.value ?: 0f) * (barSpot[1] + barSlide) }) }
-            // While a page scrolls down the dock lowers and shortens (bar and plus together); scrolling up, or reaching the top, brings it back (the bottom does not: at the end of a page the dock stays down).
-            val compact = remember { mutableStateOf(false) }
-            val scrolled = model.tabLists.getValue(model.tab)
-            LaunchedEffect(scrolled) {
-                compact.value = false
-                var last = Long.MIN_VALUE
-                snapshotFlow { Triple(scrolled.firstVisibleItemIndex * 100_000L + scrolled.firstVisibleItemScrollOffset, scrolled.canScrollBackward, scrolled.canScrollForward) }.collect { (at, back, forward) ->
-                    if (!back) { compact.value = false; last = at; return@collect }
-                    if (last == Long.MIN_VALUE) last = at
-                    val moved = at - last
-                    if (abs(moved) > 24) { compact.value = moved > 0; last = at }
-                }
-            }
-            val squeezed = animateFloatAsState(if (compact.value && motion) 1f else 0f, Motion.dockSqueeze(), label = "dock squeeze")
-            val squeeze = { squeezed.value }
-            val lower = with(LocalDensity.current) { DOCK_LOWER.toPx() }
             // The page softens before it meets the bar: a band from clear to the page's own backdrop at 70 % (Round 36: not the flat ground, which cut a band
             // across a pattern). The backdrop is cut from the whole screen's, so the pattern runs on through the band.
             val fadeHeight = with(LocalDensity.current) { (96.dp + nav).toPx() }
@@ -776,15 +761,14 @@ private fun Tabs(model: AppModel) {
             )
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Space.l).padding(bottom = BAR_GAP + nav)
-                    .onGloballyPositioned { barSpot[0] = it.positionInRoot().y; barSpot[1] = it.size.height.toFloat() }
-                    .graphicsLayer { translationY = squeezed.value * lower },
+                    .onGloballyPositioned { barSpot[0] = it.positionInRoot().y; barSpot[1] = it.size.height.toFloat() },
                 horizontalArrangement = Arrangement.spacedBy(BAR_GAP), verticalAlignment = Alignment.CenterVertically,
             ) {
               // The bar and the plus blur the pages (this part of the tree is outside the pager's own provider).
               CompositionLocalProvider(LocalHaze provides haze) {
                 val plus: @Composable () -> Unit = {
                     // The clock pill stays where it is while the workout grows out of it; for every other card it slides away with the bar.
-                    PlusButton(model, squeeze, Modifier.graphicsLayer { if (morphCard != DOCK_WORKOUT) translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) }.tourTarget(model, clean.core.TourTarget.PLUS))
+                    PlusButton(model, Modifier.graphicsLayer { if (morphCard != DOCK_WORKOUT) translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) }.tourTarget(model, clean.core.TourTarget.PLUS))
                 }
                 // A2: a left-handed dock puts the plus on the left of the bar.
                 if (model.flag("dock.left", false)) plus()
@@ -794,7 +778,6 @@ private fun Tabs(model: AppModel) {
                     // Only a sideways move of the pages counts: a vertical scroll or fling inside a tab can mark the pager as scrolling
                     // (its nested-scroll settle) without moving it, and must not bring the capsule up.
                     follow = { if (pager.isScrollInProgress && abs(pager.currentPageOffsetFraction) > 0.001f && blink.value == BLINK_REST) pager.currentPage + pager.currentPageOffsetFraction else null },
-                    squeeze = squeeze,
                 )
                 if (!model.flag("dock.left", false)) plus()
               }
@@ -808,11 +791,11 @@ private fun Tabs(model: AppModel) {
  * behind it on Android 12 and up): an outline icon in each slot, centred, with no word at rest (each slot still speaks its tab's name). The
  * current tab's icon is in the accent. There is no highlight at rest: while the bar moves between tabs (a tap's glide, or a swipe) a capsule the
  * full height of the bar stretches from the old slot to the new one, fading in as the move starts and out as it settles. [current] is the tab
- * drawn as selected; Settings' live preview draws the bar with one that is not the app's own, under a layer that takes no touch. [squeeze]
- * (0 to 1, read when measuring) shortens the bar while a page scrolls down.
+ * drawn as selected; Settings' live preview draws the bar with one that is not the app's own, under a layer that takes no touch. The bar
+ * keeps one size always: it does not lower or shorten while a page scrolls.
  */
 @Composable
-fun TabBar(model: AppModel, order: List<Tab>, modifier: Modifier, current: Tab = model.tab, follow: () -> Float? = { null }, squeeze: () -> Float = { 0f }) {
+fun TabBar(model: AppModel, order: List<Tab>, modifier: Modifier, current: Tab = model.tab, follow: () -> Float? = { null }) {
     // One capsule glides over the slots (Motion.pill) from the old tab to the new, its leading edge first; or it follows a swipe (follow, in tabs).
     // A finger on the dock itself (round 29): where it has the indicator, in tabs (NaN when none), read in the draw phase.
     val finger = remember { androidx.compose.runtime.mutableFloatStateOf(Float.NaN) }
@@ -854,7 +837,7 @@ fun TabBar(model: AppModel, order: List<Tab>, modifier: Modifier, current: Tab =
     val dark = look.dark
     val capsule = if (dark) ComposeColor.White.copy(alpha = 0.12f) else ComposeColor.Black.copy(alpha = 0.07f)
     Row(
-        modifier.dockHeight(squeeze).glass(PillShape, accent = look.orange).padding(Space.xs)
+        modifier.dockHeight().glass(PillShape, accent = look.orange).padding(Space.xs)
             .drawBehind {
                 val s = span()
                 val slot = size.width / order.size
@@ -908,16 +891,12 @@ private val NAME_LIFT = 7.dp
 private const val CAPSULE_HOLD = 1500L
 private const val CAPSULE_FADE = 400
 
-/** The dock's height: [BAR_HEIGHT], less up to [DOCK_SHRINK] of it by [squeeze] (read when measuring, so a scroll does not recompose the bar). */
-private fun Modifier.dockHeight(squeeze: () -> Float): Modifier = layout { measurable, constraints ->
-    val h = (BAR_HEIGHT.roundToPx() * (1f - DOCK_SHRINK * squeeze().coerceIn(0f, 1f))).roundToInt()
+/** The dock's height: always [BAR_HEIGHT]. */
+private fun Modifier.dockHeight(): Modifier = layout { measurable, constraints ->
+    val h = BAR_HEIGHT.roundToPx()
     val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h, minWidth = if (constraints.minWidth == 0) h else constraints.minWidth))
     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 }
-
-/** While a tab page scrolls down the dock lowers by [DOCK_LOWER] and its height shrinks by [DOCK_SHRINK]; scrolling up brings it back. */
-private val DOCK_LOWER = 8.dp
-private const val DOCK_SHRINK = 0.12f
 
 /** One slot of the bar, the same width for every tab, its icon centred. Role Tab with the selected state and [spoken] as its name. */
 @Composable
@@ -990,7 +969,7 @@ private fun RowScope.TabItem(model: AppModel, tab: Tab, selected: Boolean, index
  */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier = Modifier) {
+private fun PlusButton(model: AppModel, modifier: Modifier = Modifier) {
     SideEffect { Recomposed.pill++ }
     // G-3: only what the pill shows is read, through derived states, so a typed digit (which rewrites the whole draft) does not compose the pill again.
     val pill by remember { derivedStateOf { model.draft?.let { PillDraft(it.name, it.startMillis, it.lastDoneMillis) } } }
@@ -1038,7 +1017,7 @@ private fun PlusButton(model: AppModel, squeeze: () -> Float, modifier: Modifier
     val fill by animateFloatAsState(if (!hasWorkout) 1f else 0f, if (motion) Motion.quick() else snap(), label = "plusFill")
     // Spoken: what a tap does, with the workout's name and how long it has run (worked out when the description is asked for, not every second).
     Box(
-        modifier.graphicsLayer { scaleX = scale * bump.value; scaleY = scale * bump.value }.dockHeight(squeeze)
+        modifier.graphicsLayer { scaleX = scale * bump.value; scaleY = scale * bump.value }.dockHeight()
             .opensInto(null, MaterialTheme.colorScheme.surfaceContainer, round = true)
             .shadow(12.dp, CircleShape, clip = false, ambientColor = look.orange.copy(alpha = 0.25f * fill), spotColor = look.orange.copy(alpha = 0.50f * fill))
             .glass(CircleShape, lift = 14.dp * (1f - fill))

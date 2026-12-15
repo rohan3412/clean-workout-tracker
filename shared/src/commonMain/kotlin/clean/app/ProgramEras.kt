@@ -90,8 +90,8 @@ private fun EraSection(model: AppModel, e: EraSummary) {
             Column(Modifier.padding(top = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                 Text(template, Modifier.semantics { contentDescription = "$template, best set of each exercise" }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 for (s in slots) LabelValue(
-                    "${s.slot + 1}. ${s.exercise}", setValues(s.best, model.unitOf(s.exercise)),
-                    spoken = "$template, slot ${s.slot + 1}, ${s.exercise}, best ${setValues(s.best, model.unitOf(s.exercise))}",
+                    "${s.slot + 1}. ${s.exercise}", setValues(s.best, model.unitOf(s.exercise), model.effortRir),
+                    spoken = "$template, slot ${s.slot + 1}, ${s.exercise}, best ${setValues(s.best, model.unitOf(s.exercise), model.effortRir)}",
                     onPress = { model.warm(Screen.ExerciseDetail(s.exercise)) }, onClick = { model.open(Screen.ExerciseDetail(s.exercise)) },
                 )
             }

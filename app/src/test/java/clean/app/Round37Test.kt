@@ -143,7 +143,7 @@ class Round37Test {
             ),
         ),
         PAGE_TRAINING to listOf(
-            "s-consistency" to listOf("Weekly target", "Program", "Current split"),
+            "s-consistency" to listOf("Weekly target"),
             "s-onerm" to listOf("Formula", "Factor in RPE", "Most reps it is used for"),
             "s-weeksets" to listOf("Weekly sets per muscle"),
         ),

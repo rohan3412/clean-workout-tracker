@@ -29,6 +29,7 @@ fun encodeScreen(screen: Screen): String = when (screen) {
     is Screen.HeadDetail -> encode("HeadDetail", screen.head.name)
     is Screen.Routine -> encode("Routine", screen.name)
     is Screen.TemplateStats -> encode("TemplateStats", screen.id)
+    is Screen.ProgramPage -> encode("ProgramPage", screen.id)
     is Screen.Month -> encode("Month", screen.month)
     is Screen.PrTimeline -> encode("PrTimeline", screen.exercise)
     is Screen.Calendar -> encode("Calendar", screen.day)
@@ -43,7 +44,7 @@ fun encodeScreen(screen: Screen): String = when (screen) {
 }
 
 private val OBJECTS: Map<String, Screen> = listOf(
-    Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies, Screen.Program, Screen.ProgramEras,
+    Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies, Screen.ProgramEras,
     Screen.PersonalBests, Screen.History, Screen.Body, Screen.Measurements,
     Screen.Photos, Screen.Correct, Screen.Moments,
 ).associateBy { it::class.simpleName!! }
@@ -63,6 +64,7 @@ fun decodeScreen(text: String): Screen? = runCatching {
         "HeadDetail" -> Screen.HeadDetail(Head.valueOf(s(0)))
         "Routine" -> Screen.Routine(s(0))
         "TemplateStats" -> Screen.TemplateStats(s(0).toLong())
+        "ProgramPage" -> Screen.ProgramPage(s(0).toLong())
         "Month" -> Screen.Month(s(0))
         "PrTimeline" -> Screen.PrTimeline(s(0))
         "Calendar" -> Screen.Calendar(f[0])

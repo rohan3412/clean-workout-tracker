@@ -84,11 +84,31 @@ import clean.core.overallName
 import clean.core.ProgramStanding
 import clean.core.ProgramVersion
 import clean.core.EraEntry
+import clean.core.CopyPlan
+import clean.core.ProgramFileException
+import clean.core.ProgramTemplateRow
+import clean.core.SharedProgram
+import clean.core.SharedTemplate
+import clean.core.TemplateRef
+import clean.core.TrainingProgram
+import clean.core.membersOf
+import clean.core.planCopy
+import clean.core.reordered
+import clean.core.rotationOf
+import clean.core.templatesOfEra
+import clean.core.withoutWeights
+import clean.core.writeProgramFile
+import clean.core.readProgramFile
+import clean.app.data.ProgramEntity
 import clean.core.ERA_BEGINNING
 import clean.core.ProgramEra
 import clean.core.ProgramPrs
 import clean.core.previousInSlot
 import clean.core.programEras
+import clean.core.erasOfProgram
+import clean.core.checkInNumber
+import clean.core.checkInDue
+import clean.core.programOfWorkouts
 import clean.core.SlotTemplate
 import clean.core.decodeEras
 import clean.core.encodeEras
@@ -96,13 +116,11 @@ import clean.core.matchSlots
 import clean.core.programPrsNow
 import clean.core.withEra
 import clean.core.ProgramDay
-import clean.core.TodayPlan
 import clean.core.decodeProgram
 import clean.core.encodeProgram
 import androidx.compose.ui.graphics.toArgb
 import clean.core.workoutNotifOn
 import clean.core.workoutNotifText
-import clean.core.todayPlan
 import clean.core.programStanding
 import clean.core.withVersion
 import clean.core.Head
@@ -115,6 +133,11 @@ import clean.core.progressOf
 import clean.core.setRangeFor
 import clean.core.Muscle
 import clean.core.headSets
+import clean.core.headFatigue
+import clean.core.headFatigueBySide
+import clean.core.headLastTrained
+import clean.core.headRetainedStrength
+import clean.core.headRetainedStrengthBySide
 import clean.core.otherWork
 import clean.core.fatigue
 import clean.core.lastTrained
@@ -428,7 +451,13 @@ private fun targetsOf(json: JSONArray?): List<SetTarget?> = json?.let { a ->
  * core, with the rules for updating values); starting it fills the workout's cards. A block with no values is
  * stored exactly as it was before values existed.
  */
-data class Template(val id: Long, val name: String, val blocks: List<TemplateBlock>, val folder: String = "") {
+data class Template(
+    val id: Long, val name: String, val blocks: List<TemplateBlock>, val folder: String = "",
+    /** The program this template is a copy in (0: a plain template), what it was copied from (0 for none), its place in the program and the author's note. */
+    val programId: Long = 0, val copyOf: Long = 0, val position: Int = 0, val programNote: String = "",
+) {
+    fun row() = ProgramTemplateRow(id, name, programId, copyOf, position, programNote)
+
     fun blocksJson(): JSONArray = JSONArray(blocks.map { b ->
         JSONObject().put("exercise", b.exercise).put("sets", JSONArray(b.sets.map { it.letter })).also { o ->
             b.superset?.let { o.put("superset", it) }
@@ -453,7 +482,7 @@ val ONE_RM_LIMITS = listOf(10, 12, 15, 20)
 /** The 1RM formulas Settings offers, the recommended first. */
 val ONE_RM_CHOICES = listOf(OneRmFormula.HYBRID, OneRmFormula.BRZYCKI, OneRmFormula.EPLEY)
 
-/** The template folder the "Up next" widget goes round, when it holds any templates. */
+/** The folder the old Current split switch rotated through; the migration and old files still name it (the switch is gone, stage 3b). */
 const val CURRENT_SPLIT = "Current split"
 
 const val STACK_KEY = "stack"
@@ -484,6 +513,8 @@ sealed interface Screen {
     data class HeadDetail(val head: Head) : Screen
     data class Routine(val name: String) : Screen
     data class TemplateStats(val id: Long) : Screen
+    /** A program's own page (stage 3a of the program revamp): its templates in rotation order. */
+    data class ProgramPage(val id: Long) : Screen
     /** Training week by week. */
     data object Trends : Screen
     /** The history narrowed by gym, dates and an exercise or muscle. */
@@ -501,8 +532,6 @@ sealed interface Screen {
     data class NoteReview(val exercise: String? = null) : Screen
     /** The weekly streak, the badges and the habits behind them. */
     data object Trophies : Screen
-    /** The weekly program: seven days of templates and rest. */
-    data object Program : Screen
     /** Program PRs (stage B): the eras of the program followed, the running one first, each with its figures and program PRs per slot. */
     data object ProgramEras : Screen
     /** Best lifts and PRs by month. */
@@ -522,6 +551,9 @@ sealed interface Screen {
     /** The numbers of one year of training (see YearReview.kt). */
     data class YearReview(val year: Int) : Screen
 }
+
+/** Whether opening this page when it is already in the stack goes back to that visit (the breadcrumb's loop rule): not for the workout, its correction or an editor. */
+fun Screen.loopsBack(): Boolean = this !is Screen.Active && this !is Screen.Correct && this !is Screen.TemplateEdit && this !is Screen.ExerciseSetup
 
 /** The page with [from] named [to], for a page that was open on an exercise when it was renamed. */
 fun Screen.renamedExercise(from: String, to: String): Screen = when {
@@ -617,6 +649,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     private val kv = dao.kv().map { list -> list.associate { it.key to it.value } }.distinctUntilChanged().flowOn(Dispatchers.Default).state(emptyMap())
     val activeId: StateFlow<Long?> = kv.map { it["active"]?.toLongOrNull() }.distinctUntilChanged().state(null)
     val profile: StateFlow<Profile?> = combine(profiles, activeId) { all, id -> all.firstOrNull { it.id == id } }.state(null)
+    /**
+     * Program revamp, stage 2: two display settings kept as Compose state (mirrored from kv), so a plain function can read them and the screen that did
+     * redraws when Settings changes one. [keepUnits] (`units.keep`, "on"): weights show in the unit each exercise is logged in; off (the default), every
+     * weight is converted to the profile's unit. [effortRir] (`effort.scale`, "rir"): effort shows as reps in reserve ("2 RIR") instead of RPE ("@8").
+     */
+    var keepUnits by mutableStateOf(false)
+        private set
+    var effortRir by mutableStateOf(false)
+        private set
+    init { viewModelScope.launch { kv.collect { keepUnits = it["units.keep"] == "on"; effortRir = it["effort.scale"] == "rir" } } }
     /** Whether the phone is in dark mode, set by MainActivity; read by the look when "Theme" is System. */
     val systemDark = MutableStateFlow(false)
     /**
@@ -838,8 +880,33 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (gym == null) all else all.filter { gyms[it.date] == gym }
 
     val templates: StateFlow<List<Template>> = perProfile(emptyList()) { id ->
-        dao.templates(id).map { list -> list.mapNotNull { t -> runCatching { Template(t.id, t.name, Template.blocksOf(JSONArray(t.blocks)), t.folder) }.getOrNull() } }.flowOn(Dispatchers.Default)
+        dao.templates(id).map { list -> list.mapNotNull { t -> runCatching { Template(t.id, t.name, Template.blocksOf(JSONArray(t.blocks)), t.folder, t.programId, t.copyOf, t.position, t.programNote) }.getOrNull() } }.flowOn(Dispatchers.Default)
     }.state(emptyList())
+
+    /** The templates in no program: what the template lists show. [templates] also holds every program's copies, which share their source's name. */
+    val plainTemplates: StateFlow<List<Template>> = templates.map { all -> all.filter { it.programId == 0L } }.distinctUntilChanged().state(emptyList())
+
+    /** The active profile's programs (see `docs/domain.md`, "Programs"), oldest first. */
+    val programEntities: StateFlow<List<ProgramEntity>> = perProfile(emptyList()) { id -> dao.programs(id) }.state(emptyList())
+    val programs: StateFlow<List<TrainingProgram>> = programEntities.map { list -> list.map { TrainingProgram(it.id, it.name, it.author, it.source, it.description, it.notes, it.colour) } }.distinctUntilChanged().state(emptyList())
+
+    /** The current program (kv `programs.current:<profileId>`): null for none, or when the stored one is gone. */
+    val currentProgram: StateFlow<TrainingProgram?> = combine(kv, activeId, programs) { options, id, list -> options["programs.current:$id"]?.toLongOrNull()?.let { c -> list.firstOrNull { it.id == c } } }.distinctUntilChanged().state(null)
+
+    /** The current program's templates in order, as Up next goes round them; empty with no current program. */
+    val rotation: StateFlow<List<TemplateRef>> = combine(currentProgram, templates) { p, all -> if (p == null) emptyList() else rotationOf(all.map { it.row() }, p.id) }.distinctUntilChanged().state(emptyList())
+
+    /** The template of [name] that [live] (the program as it stands) reads its order from: its program's copy, else the plain template of that name. */
+    private fun templateFor(live: EraEntry, name: String, all: List<Template>, list: List<TrainingProgram>): Template? =
+        templatesOfEra(live.programId, live.label, listOf(name), list, all.map { it.row() }).firstOrNull()?.let { r -> all.firstOrNull { it.id == r.id } }
+
+    /** What the program PRs of [era] read the order of each template from (see [templatesOfEra]). */
+    fun slotTemplatesOf(era: ProgramEra?): List<SlotTemplate> {
+        if (era == null) return emptyList()
+        val all = templates.value
+        val rows = templatesOfEra(era.programId, era.label, era.templates, programs.value, all.map { it.row() })
+        return rows.mapNotNull { r -> all.firstOrNull { it.id == r.id } }.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }
+    }
 
     /** Each measurement file's entries as (day, stored value), oldest first, worked out off the main thread for the charts of the measurement pages. */
     val measurementSeries: StateFlow<Map<String, List<Pair<LocalDate, Double>>>> = measurements.map { all ->
@@ -968,15 +1035,6 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** The key of a per-profile option for the active profile, null before there is one. */
     private fun profileKey(base: String): String? = activeId.value?.let { "$base:$it" }
 
-    /** Each week against the program, its streak and badges; null with no program. Worked out again when the workouts, the program or an overall exercise change. */
-    val programStanding: StateFlow<ProgramStanding?> = combine(workouts, program, settings, todayFlow) { all, versions, own, day ->
-        if (versions.isEmpty()) null else programStanding(versions, all, day, overallLookup(own))
-    }.flowOn(Dispatchers.Default).state(null)
-
-    /** Today's place on the program and what to do next; null with no program. */
-    val programToday: StateFlow<TodayPlan?> = combine(workouts, program, settings, todayFlow) { all, versions, own, day ->
-        if (versions.isEmpty()) null else todayPlan(versions, all, day, overallLookup(own))
-    }.flowOn(Dispatchers.Default).state(null)
 
     /** The double progression scheme of each exercise of the active profile (kv `prog:<profileId>:<exercise name as stored>`). */
     val progressions: StateFlow<Map<String, Progression>> = combine(kv, activeId) { options, id ->
@@ -1235,6 +1293,31 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             lastTrainedBySide(all, ::musclesOf),
         )
     }.flowOn(Dispatchers.Default).state(null)
+    /** What the Detailed Body page's fatigue and strength views show per head, as of [at]. */
+    class HeadLevels(
+        val at: LocalDateTime,
+        val fatigue: Map<Head, Double>,
+        val strength: Map<Head, Double>,
+        val lastTrained: Map<Head, LocalDateTime>,
+        val fatigueSides: Map<Head, SideCredit>,
+        val strengthSides: Map<Head, SideCredit>,
+    )
+
+    /** Worked out only while the Body page is Detailed (kv `ui.bodyDetail`), so the Simple page pays nothing for it. */
+    private val bodyDetailed = kv.map { it["ui.bodyDetail"] == "Detailed" }.distinctUntilChanged()
+
+    val headLevels: StateFlow<HeadLevels?> = combine(workouts, settings, bodyweights, muscleTick, bodyDetailed) { all, _, _, _, detailed ->
+        if (!detailed) return@combine null
+        val now = LocalDateTime.now()
+        HeadLevels(
+            now,
+            headFatigue(all, now, ::musclesOf, ::loadOf),
+            headRetainedStrength(all, now, ::musclesOf),
+            headLastTrained(all, ::musclesOf),
+            headFatigueBySide(all, now, ::musclesOf, ::loadOf),
+            headRetainedStrengthBySide(all, now, ::musclesOf),
+        )
+    }.flowOn(Dispatchers.Default).later(null)
     /** The signals for a lighter week as they stand; worked out again when the log, the goals or the fatigue change. */
     val deload: StateFlow<Deload?> = combine(workouts, settings, bodyweights, oneRm, muscleFigures) { all, own, weights, rule, figures ->
         val goals = own.filter { parseGoal(it.value.goal) != null }.keys
@@ -1736,6 +1819,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** [grows]: whether a page opened by a card's tap grows out of that card; the workout does only when it is resumed ([resumeWorkout]), never when it starts. */
     fun open(screen: Screen, grows: Boolean = screen != Screen.Active) {
         workoutSheet = false
+        // Stage 5: a page already in the stack (same page, same arguments) is gone back to, not stacked again, so a trail never repeats a page. Not the workout or an editor, whose state is the page.
+        val earlier = if (screen.loopsBack()) stack.lastIndexOf(screen) else -1
+        if (earlier >= 0) return jumpTo(earlier)
+        fromSheet.remove(screen)
         val key = pressedCard?.takeIf { grows }
         if (key != null) cardOf[screen.toString()] = key else cardOf.remove(screen.toString())
         val under = stack.lastOrNull()
@@ -1808,7 +1895,29 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         // The work ends on the main thread (viewModelScope), where [warming] is only ever touched.
         job.invokeOnCompletion { if (warming[key] === job) warming.remove(key) }
     }
-    fun back() { stack.removeLastOrNull() }
+    fun back() {
+        val gone = stack.removeLastOrNull()
+        // A page opened from the Workout sheet goes back to the sheet it came from (stage 3a).
+        if (gone != null && fromSheet.remove(gone)) workoutSheet = true
+    }
+
+    private val fromSheet = HashSet<Screen>()
+
+    /** Stage 5, the breadcrumb: pops every page above the one at [index] in the stack (-1: all of them, back to the tab). */
+    fun jumpTo(index: Int) {
+        while (stack.lastIndex > index) fromSheet.remove(stack.removeAt(stack.lastIndex))
+    }
+
+    /** The copy in a program whose editing is waiting on the warning ([EditWarning]); null for none. */
+    var editAsk by mutableStateOf<Long?>(null)
+
+    /** Opens the editor for template [id]; a template that is a program's copy asks first ("This is PPL's Push A. Changes apply to this program only."), a plain one never does. */
+    fun requestEdit(id: Long) {
+        if (templates.value.firstOrNull { it.id == id }?.programId?.let { it != 0L } == true) editAsk = id else open(Screen.TemplateEdit(id))
+    }
+
+    /** Opens [screen] from the Workout sheet: Back from it raises the sheet again. */
+    fun openFromSheet(screen: Screen) { open(screen); fromSheet.add(screen) }
 
     /**
      * G-16: lets go of what was kept for pages that are no longer in the stack (the card each grew out of, the page that card was on, whether its rows settle in).
@@ -1885,6 +1994,12 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // --- Exercises ---
 
     fun unitOf(exercise: String): String = settings.value[exercise]?.unit ?: profile.value?.unit ?: "kg"
+
+    /** The unit weights are shown in (not typed in): the profile's own, or with [keepUnits] the exercise's. Stored kilograms are only converted at display. */
+    fun shownUnitOf(exercise: String): String = if (keepUnits) unitOf(exercise) else profile.value?.unit ?: "kg"
+
+    /** Whether [exercise] is logged in the other unit than the profile's, so its weights are marked where they show (see [markUnit]). */
+    fun loggedInOtherUnit(exercise: String): Boolean = unitOf(exercise) != (profile.value?.unit ?: "kg")
 
     /**
      * How an exercise is logged and what it trains. What the user has set wins; otherwise the
@@ -2234,9 +2349,6 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     val restTotal: Int get() = clock.restTotal
     val restDefault: StateFlow<Int> = kv.map { it["rest.seconds"]?.toIntOrNull() ?: 120 }.state(120)
     /** Where the "workout in progress" bar shows: `Everywhere`, `Main tabs` or `Off`. */
-    /** Whether the Current split switch is on (kv `split.on`, absent = off): Up next then rotates through the Current split folder. */
-    val splitOn: StateFlow<Boolean> = kv.map { it["split.on"] == "on" }.distinctUntilChanged().state(false)
-
     // --- Program PRs (stage A, 2026-12-10; docs/domain.md "Program PRs"). Nothing computed is stored: only the era starts (kv `program.eras:<profileId>`). ---
 
     /** Settings, Workout, Training, "Program PRs" (kv `program.prs`, on unless "off"): off, nothing of program PRs is worked out or shown. */
@@ -2245,19 +2357,47 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Settings, Workout, Training, "Previous from the same slot" (kv `program.slot`, on unless "off"; only matters while Program PRs is on). */
     val programSlotOn: StateFlow<Boolean> = kv.map { it["program.slot"] != "off" }.distinctUntilChanged().state(true)
 
-    /** The program as it stands: the templates of the Current split folder (its switch on) and of the weekly Program's latest version, by name; null when none is followed. */
-    val programLive: StateFlow<EraEntry?> = combine(splitOn, templates, program) { split, all, versions ->
+    /**
+     * The program as it stands: the templates of the current program and of the weekly Program's latest version, by name; null when none is followed. The
+     * label is the current program's name (the era list names an era by it), with "Program" for the weekly one.
+     */
+    val programLive: StateFlow<EraEntry?> = combine(currentProgram, templates, program, rotation) { current, all, versions, order ->
         val names = LinkedHashSet<String>()
-        if (split) all.filter { it.folder.equals(CURRENT_SPLIT, ignoreCase = true) }.mapTo(names) { it.name }
+        if (current != null) order.mapTo(names) { it.name }
         val fromSplit = names.isNotEmpty()
         val before = names.size
-        versions.lastOrNull()?.days?.filterNotNull()?.forEach { day -> (all.firstOrNull { it.id == day.templateId } ?: all.firstOrNull { it.name == day.label })?.let { names += it.name } }
+        val plain = all.filter { it.programId == 0L }
+        versions.lastOrNull()?.days?.filterNotNull()?.forEach { day -> (plain.firstOrNull { it.id == day.templateId } ?: plain.firstOrNull { it.name == day.label })?.let { names += it.name } }
         val fromProgram = versions.isNotEmpty() && names.isNotEmpty() && (names.size > before || !fromSplit)
-        if (names.isEmpty()) null else EraEntry("", listOfNotNull(CURRENT_SPLIT.takeIf { fromSplit }, "Program".takeIf { fromProgram }).joinToString(" and "), names.toList())
+        if (names.isEmpty()) null
+        else EraEntry("", listOfNotNull(current?.name?.takeIf { fromSplit }, "Program".takeIf { fromProgram }).joinToString(" and "), names.toList(), if (fromSplit && !fromProgram) current!!.id else 0)
     }.distinctUntilChanged().state(null)
 
     /** The stored era starts of the active profile. */
     val eraEntries: StateFlow<List<EraEntry>> = combine(kv, activeId) { options, id -> decodeEras(options["program.eras:$id"]) }.distinctUntilChanged().state(emptyList())
+
+    /** Every era that has a workout, oldest first, whatever the Program PRs switch says (stage 4: the program stats, the check-in and History's stripe read them). */
+    val allEras: StateFlow<List<ProgramEra>> = combine(workouts, eraEntries, programLive, todayFlow) { w, e, l, day -> programEras(e, l, w, day.toString()).filter { it.start != null } }
+        .flowOn(Dispatchers.Default).state(emptyList())
+
+    /** The program each workout was done in, by the workout's date (stage 4: History's stripe); workouts outside every program are absent. */
+    val workoutPrograms: StateFlow<Map<String, Long>> = combine(workouts, allEras, programs) { w, e, p -> programOfWorkouts(e, p, w) }.flowOn(Dispatchers.Default).state(emptyMap())
+
+    /** The 4-week check-in that is due on Home: the current program and which check-in it is (stage 4). Null when none is due or it was dismissed (kv `checkin:<profile>:<program>`). */
+    class CheckInDue(val program: TrainingProgram, val number: Int)
+    val checkInDue: StateFlow<CheckInDue?> = combine(currentProgram, allEras, programs, kv, combine(activeId, todayFlow) { id, day -> id to day }) { current, eras, all, options, at ->
+        val program = current ?: return@combine null
+        val era = erasOfProgram(eras, program.id, all).lastOrNull { it.current } ?: return@combine null
+        val number = checkInNumber(era.start, at.second.toString())
+        if (checkInDue(number, options["checkin:${at.first}:${program.id}"]?.toIntOrNull() ?: 0)) CheckInDue(program, number) else null
+    }.distinctUntilChanged { a, b -> a?.program?.id == b?.program?.id && a?.number == b?.number }.state(null)
+
+    /** "Keep going": the check-in is not shown again until the next one. */
+    fun dismissCheckIn(due: CheckInDue) { setOption("checkin:${activeId.value}:${due.program.id}", due.number.toString()) }
+
+    /** The templates the running era reads its order from: [live]'s program's copies, else the plain templates (see [templatesOfEra]). */
+    private fun liveSlotTemplates(live: EraEntry, all: List<Template>): List<SlotTemplate> =
+        templatesOfEra(live.programId, live.label, live.templates, programs.value, all.map { it.row() }).mapNotNull { r -> all.firstOrNull { it.id == r.id } }.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }
 
     private class ProgramInputs(val workouts: List<Workout>, val eras: List<EraEntry>, val live: EraEntry?, val templates: List<Template>, val on: Boolean)
 
@@ -2270,7 +2410,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         combine(workouts, eraEntries, programLive, templates, programPrsOn) { w, e, l, t, on -> ProgramInputs(w, e, l, t, on) }, loadTypes, bodyweights, oneRm, todayFlow,
     ) { input, _, weights, rule, day ->
         if (!input.on || input.live == null) ProgramPrs.NONE
-        else programPrsNow(true, input.workouts, input.eras, input.live, input.templates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, day.toString(), rule, ::loadTypeOf, weights::at)
+        else programPrsNow(true, input.workouts, input.eras, input.live, liveSlotTemplates(input.live, input.templates), day.toString(), rule, ::loadTypeOf, weights::at)
     }.flowOn(Dispatchers.Default).state(ProgramPrs.NONE)
 
     /** The eras that have workouts, oldest first (the running one last), for the Program tile; empty with the switch off. Worked out off the main thread. */
@@ -2306,7 +2446,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     private fun programTemplateOf(d: Draft?): Template? {
         if (d == null || d.templateId == null || !programPrsOn.value) return null
         val live = programLive.value ?: return null
-        return templates.value.firstOrNull { it.id == d.templateId }?.takeIf { it.name in live.templates }
+        val started = templates.value.firstOrNull { it.id == d.templateId }?.takeIf { it.name in live.templates } ?: return null
+        // The program's own copy of that name decides the order, whichever of the two was started.
+        return templateFor(live, started.name, templates.value, programs.value) ?: started
     }
 
     init {
@@ -2321,8 +2463,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                     val (live, stored, id) = state
                     val last = stored.lastOrNull()
                     val entry = when {
-                        live != null && last == null -> EraEntry(ERA_BEGINNING, live.label, live.templates)
-                        live != null -> EraEntry(LocalDate.now().toString(), live.label, live.templates)
+                        live != null && last == null -> EraEntry(ERA_BEGINNING, live.label, live.templates, live.programId)
+                        live != null -> EraEntry(LocalDate.now().toString(), live.label, live.templates, live.programId)
                         last != null && !last.stopped -> EraEntry(LocalDate.now().toString(), "", emptyList())
                         else -> return@collectLatest
                     }
@@ -2770,8 +2912,109 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (load == LoadType.CARDIO || (weightKg == null && count == null)) null else SetTarget(weightKg, count?.let { roundHalfUp(it).toInt() })
 
     fun save(template: Template) = viewModelScope.launch {
-        activeId.value?.let { dao.put(TemplateEntity(template.id, it, template.name, template.blocksJson().toString(), template.folder)) }
+        activeId.value?.let { dao.put(TemplateEntity(template.id, it, template.name, template.blocksJson().toString(), template.folder, template.programId, template.copyOf, template.position, template.programNote)) }
     }
+
+    // --- Programs (stage 1, 2026-12-15; the screens come in stage 3) ---
+
+    /** Makes a program and returns its id; the first one is not made current. */
+    suspend fun createProgram(name: String, author: String = "", source: String = "", description: String = "", notes: String = "", colour: String = ""): Long? =
+        // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
+        activeId.value?.let { dao.insert(ProgramEntity(profileId = it, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })) }
+
+    /** Changes a program's own fields. */
+    fun updateProgram(program: TrainingProgram) = viewModelScope.launch {
+        activeId.value?.let { dao.put(ProgramEntity(program.id, it, program.name, program.author, program.source, program.description, program.notes, program.colour)) }
+    }
+
+    /** Makes [id] the current program (null: none). The era list follows by itself ([programLive]). */
+    fun setCurrentProgram(id: Long?) { profileKey("programs.current")?.let { setOption(it, id?.toString()) } }
+
+    /** Adds a copy of the template [sourceId] to the program [programId]; false (with a notice) when the program already has a template of that name. */
+    suspend fun addToProgram(programId: Long, sourceId: Long): Boolean {
+        val profile = activeId.value ?: return false
+        val rows = templates.value.map { it.row() }
+        when (val plan = planCopy(rows, programId, sourceId)) {
+            is CopyPlan.Refused -> { message = plan.why; return false }
+            is CopyPlan.Copy -> {
+                val source = dao.templatesNow(profile).firstOrNull { it.id == sourceId } ?: return false
+                dao.insert(source.copy(id = 0, folder = "", programId = programId, copyOf = sourceId, position = plan.row.position, programNote = ""))
+                return true
+            }
+        }
+    }
+
+    /** Moves the program's template [id] to place [to] of the order. */
+    fun moveInProgram(programId: Long, id: Long, to: Int) = viewModelScope.launch {
+        val all = templates.value
+        val before = membersOf(all.map { it.row() }, programId)
+        for (r in reordered(all.map { it.row() }, programId, id, to)) if (before.firstOrNull { it.id == r.id }?.position != r.position) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = r.position)).join() }
+    }
+
+    /** Takes the copy [id] out of its program, and closes the gap in the order. */
+    fun removeFromProgram(id: Long) = viewModelScope.launch {
+        val all = templates.value
+        val gone = all.firstOrNull { it.id == id && it.programId != 0L } ?: return@launch
+        dao.deleteTemplate(id)
+        membersOf(all.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = i)).join() } }
+    }
+
+    /** Deletes a program and its copies; the plain templates stay. */
+    fun deleteProgram(id: Long) = viewModelScope.launch {
+        if (currentProgram.value?.id == id) setCurrentProgram(null)
+        dao.deleteProgramTemplates(id)
+        dao.deleteProgram(id)
+    }
+
+    /** The program [id] as a file to share: its fields and templates with exercises, sets and reps, no weights. Null when it is gone. */
+    fun programFile(id: Long): String? {
+        val program = programs.value.firstOrNull { it.id == id } ?: return null
+        val order = membersOf(templates.value.map { it.row() }, id)
+        return writeProgramFile(SharedProgram(
+            program.name, program.author, program.source, program.description, program.notes, program.colour,
+            order.mapNotNull { r -> templates.value.firstOrNull { it.id == r.id } }.map { SharedTemplate(it.name, it.programNote, withoutWeights(it.blocks)) },
+        ))
+    }
+
+    /** Makes a program from a file [readProgramFile] read (a [ProgramFileException] says why it cannot be read); not current. Returns the new program's id. */
+    suspend fun importProgram(file: SharedProgram): Long? {
+        val profile = activeId.value ?: return null
+        val id = createProgram(file.name, file.author, file.source, file.description, file.notes, file.colour) ?: return null
+        file.templates.forEachIndexed { i, t ->
+            dao.insert(TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), programId = id, position = i, programNote = t.note))
+        }
+        return id
+    }
+
+    /**
+     * Reads [text] as a program file and makes the program (not current); returns its id. A file that cannot be read is refused with a notice that says why
+     * (a [ProgramFileException]'s words), and nothing is made.
+     */
+    suspend fun importProgramText(text: String): Long? {
+        val file = try { readProgramFile(text) } catch (e: ProgramFileException) { message = e.message ?: "That is not a Clean program file"; return null }
+        val id = importProgram(file) ?: return null
+        message = "Added ${file.name}"
+        return id
+    }
+
+    /**
+     * Makes "<name> copy" from the program [id]: its author, source, description and notes, and a copy of each template with its note, in order. The
+     * original keeps its own templates, so its stats are untouched; the copy is not current. Returns the new program's id.
+     */
+    suspend fun duplicateProgram(id: Long): Long? {
+        val profile = activeId.value ?: return null
+        val program = programs.value.firstOrNull { it.id == id } ?: return null
+        var name = "${program.name} copy"
+        var n = 2
+        while (programs.value.any { it.name == name }) name = "${program.name} copy ${n++}"
+        val made = createProgram(name, program.author, program.source, program.description, program.notes) ?: return null
+        val have = dao.templatesNow(profile)
+        membersOf(templates.value.map { it.row() }, id).forEachIndexed { i, r ->
+            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = made, copyOf = it.id, position = i)) }
+        }
+        return made
+    }
+
     fun saveAsTemplate(workout: Workout) {
         save(templateOf(workout, 0))
         message = "Saved as a template"

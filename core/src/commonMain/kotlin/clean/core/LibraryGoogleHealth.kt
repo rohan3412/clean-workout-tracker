@@ -13,560 +13,560 @@ package clean.core
  * tables below: `their name = library name`, read like the alias table in Library.kt.
  */
 private const val GOOGLE_TABLE_0 = """
-45° Hip Extension: - | GL | HM LB | bw
-90/90 Stretch: - | GL | AD | time
-A-Skip/B-Skip: - | QD | HF CV | bw
-A-Skip: - | QD | HF CV | bw
-Adductor Roll: - | AD |  | time
-Alternating Chest Press: Cable | CH | SH TR
-Alternating Curtsy Lunge: - | GL QD | AD | bw
-Alternating Bench Press: Dumbbell | CH | SH TR
-Alternating Bent Over Row: Dumbbell | UB LT | BI ~FA
-Alternating Renegade Row: Dumbbell | UB LT | BI ~AB ~FA
-Alternating Incline Bench Press: Dumbbell | CH | SH TR
-Alternating Leg Raise: - | AB | HF | bw
-Alternating Sandbag Shouldering: - | QD GL | SH TP ~AB
-American Swing: Kettlebell | GL HM | LB SH ~AB
-Ankle Hop: - | CV | TI | bw
-Ankle Roll: - | CV | TI | time
-Anticlockwise Leg Circle: - | HF | GL AB | bw
-Arm Circles: - | SH |  | bw
-Atlas Stone Load: - | GL HM LB | QD TP ~FA
-Atlas Stone to Shoulder: - | GL HM QD | LB TP BI ~FA
-Australian Pull Up/Chin Up: - | UB LT | BI SH ~FA | bw
-Deadlift: Axle Bar | HM GL LB | TP QD ~FA ~AB
-Axle Clean and Press: - | QD GL SH | TP TR HM ~AB
-B-Stance Romanian Deadlift: Barbell, Dumbbell | HM GL | LB ~AB
-B-Skip: - | QD | HF CV | bw
-Squat: Safety Bar | QD GL | HM ~LB ~AB
-Backwards Roll: - | AB LB |  | bw
-Scarecrow: Band | SH RC | UB TP
-Wood Chop - Horizontal: Band | OB | AB SH
+45° Hip Extension: - | GL | HM LB | bw | GM +BF
+90/90 Stretch: - |  |  | time
+A-Skip/B-Skip: - | QD | HF CV | bw | RF +VL +GA
+A-Skip: - | QD | HF CV | bw | RF +VL +GA
+Adductor Roll: - |  |  | time
+Alternating Chest Press: Cable | CH | SH TR |  | MC +UC +LC +FD +TL +TA +TM
+Alternating Curtsy Lunge: - | GL QD | AD | bw | GE GM VL VM +RF +AM
+Alternating Bench Press: Dumbbell | CH | SH TR |  | MC +UC +LC +FD +TL +TA +TM
+Alternating Bent Over Row: Dumbbell | UB LT TP | BI ~FA |  | RH +TE LL +UL MT +BR +BL
+Alternating Renegade Row: Dumbbell | UB LT TP | BI ~AB ~FA |  | RH +TE LL +UL MT +BR +BL
+Alternating Incline Bench Press: Dumbbell | CH | SH TR |  | UC +MC +FD +TL +TA +TM
+Alternating Leg Raise: - | AB | HF | bw | LA +UA
+Alternating Sandbag Shouldering: - | QD GL | SH TP ~AB |  | VL VM +RF GM +FD +UT
+American Swing: Kettlebell | GL HM | LB SH ~AB |  | GM BF IH +FD
+Ankle Hop: - | CV | TI | bw | GA +SO
+Ankle Roll: - |  |  | time
+Anticlockwise Leg Circle: - | HF | GL AB | bw | +GM +LA
+Arm Circles: - | SH |  | bw | SD +FD
+Atlas Stone Load: - | GL HM LB | QD TP ~FA |  | GM BF IH +VL +VM +UT
+Atlas Stone to Shoulder: - | GL HM QD | LB TP BI ~FA |  | GM BF IH VL VM +RF +UT +BR +BL
+Australian Pull Up/Chin Up: - | UB LT | BI SH ~FA | bw | +TE RH LL +UL +BL +BS ~RD
+Deadlift: Axle Bar | HM GL LB | TP QD ~FA ~AB |  | BF IH GM +UT +MT +VL +VM
+Axle Clean and Press: - | QD GL SH | TP TR HM ~AB |  | VL VM +RF GM FD +SD +UT +LW +TA +TM +BF +IH
+B-Stance Romanian Deadlift: Barbell, Dumbbell | HM GL | LB ~AB |  | BF IH GM
+B-Skip: - | QD | HF CV | bw | RF +VL +GA
+Squat: Safety Bar | QD GL | HM AD ~LB ~AB |  | VL VM +RF GM +AM ~BF
+Backwards Roll: - | AB LB |  | bw | UA LA
+Scarecrow: Band | SH RC | UB TP |  | RD ~SD +RH +UT
+Wood Chop - Horizontal: Band | OB | AB SH |  | +UA +FD
 Neck Rotation: Band | NK | 
-Romanian Deadlift: Band | HM GL | LB ~AB
-Spanish Squat: Band | QD | GL
-Turkish Get Up: Band | SH AB | GL QD
-Zottman Curl: Band | BI FA | 
-Finger Extension: Band | FA | 
-Goblet Squat: Band, Plate | QD GL | ~AB
-Incline Bench Press: Band | CH | SH TR
-Isometric Sleeper Stretch: Band | RC SH |  | time
-Jump Squat: Band, Medicine Ball | QD GL | CV ~AB
-No-Money Curl: Band | RC | SH
+Romanian Deadlift: Band | HM GL | LB ~AB |  | BF IH GM
+Spanish Squat: Band | QD | GL |  | VL VM +RF +GM
+Turkish Get Up: Band | SH AB | GL QD |  | FD SD UA +LA +GM +VL +VM
+Zottman Curl: Band | BI FA |  |  | BL BS +BR BO +FE
+Finger Extension: Band | FA |  |  | FE
+Goblet Squat: Band, Plate | QD GL | AD ~AB |  | VL VM +RF GM +AM
+Incline Bench Press: Band | CH | SH TR |  | UC +MC +FD +TL +TA +TM
+Isometric Sleeper Stretch: Band |  |  | time
+Jump Squat: Band, Medicine Ball | QD GL | CV ~AB |  | VL VM +RF GM +GA
+No-Money Curl: Band | RC | SH |  | +FD
 Partner Sprint: Band |  |  | cardio
-Pulse Squat: Band, Dumbbell, Kettlebell, Plate | QD GL | ~AB
-Reverse Wood Chop: Band, Kettlebell | OB | AB SH
-Shoulder Dislocate: Band | SH RC | 
-Terminal Knee Extension: Band | QD | 
-Anderson Squat: Barbell | QD GL | ~AB ~LB
-B-Stance Hip Thrust: Barbell | GL | HM
-French Press: Barbell | TR | 
-Sots Press: Barbell | SH | TR TP QD
-Bench Press - Spoto: Barbell | CH | SH TR
-Yates Row: Barbell | UB LT | BI ~LB ~FA
-Zercher Carry: Barbell | FA TP BI | QD GL ~AB | time
-Behind the Back Shrug: Barbell | TP | ~FA
-Block Clean: Barbell | GL HM QD | TP SH LB ~AB
-Block Snatch: Barbell | GL QD SH | TP HM ~LB ~AB
-Bench Press - Board: Barbell | CH TR | SH
-Burpee: Barbell, Dumbbell, Kettlebell | QD CH | SH GL ~AB
-Clean Deadlift: Barbell | HM GL LB | QD TP ~FA ~AB
-Clean High Pull: Barbell | TP SH | GL HM QD ~AB
-Cluster: Barbell | QD GL SH | TP TR HM ~AB
-Deadrow: Barbell | UB LT | BI HM ~LB ~FA
-Floor to Overhead: Barbell | QD GL SH | TP TR HM ~AB
-Front Rack Carry: Barbell | FA TP | QD SH ~AB | time
-Hang Power Clean: Barbell | GL HM | TP SH QD ~AB
-Hang Pull: Barbell, Dumbbell | HM GL | TP LB ~AB
-Inverted Row: Barbell, Smith Machine | UB LT | BI SH ~FA
-Landmine Romanian Deadlift: Barbell | HM GL | LB ~AB
-Landmine Squat: Barbell | QD GL | ~AB
-Muscle Clean: Barbell | TP SH | GL HM TR ~AB
-Muscle Snatch: Barbell | TP SH | GL TR ~AB
-Overhead Carry: Barbell | SH FA TP | TR ~AB | time
-Bench Press - Pin: Barbell | CH TR | SH
-Rollout: Barbell | AB | LT SH
-Skullcrusher to Close Grip Press: Barbell | TR | CH
-Snatch Balance: Barbell | QD GL SH | TP ~AB
-Snatch High Pull: Barbell | TP SH | GL HM ~AB
-Squat with Straight Arms: Barbell | QD GL | SH ~AB
-Tall Kneeling Press: Barbell | SH | TR ~AB
-Triceps Floor Press: Barbell | TR CH | SH
+Pulse Squat: Band, Dumbbell, Kettlebell, Plate | QD GL | ~AB |  | VL VM +RF GM
+Reverse Wood Chop: Band, Kettlebell | OB | AB SH |  | +UA +FD
+Shoulder Dislocate: Band | SH RC |  |  | FD SD
+Terminal Knee Extension: Band | QD |  |  | VL VM +RF
+Anderson Squat: Barbell | QD GL | AD ~AB ~LB |  | VL VM +RF GM +AM
+B-Stance Hip Thrust: Barbell | GL | HM |  | GM +BF
+French Press: Barbell | TR |  |  | TL +TM
+Sots Press: Barbell | SH | TR TP QD |  | FD +SD +TL +TA +TM +UT +LW +VL +VM
+Bench Press - Spoto: Barbell | CH | SH TR |  | MC +UC +LC +FD +TL +TA +TM
+Yates Row: Barbell | UB LT TP | BI ~LB ~FA |  | RH +TE LL +UL MT +BR +BL
+Zercher Carry: Barbell | FA TP BI | QD GL ~AB | time | FF +FE UT MT BR +BL +VL +VM +GM
+Behind the Back Shrug: Barbell | TP | ~FA |  | UT
+Block Clean: Barbell | GL HM QD | TP SH LB ~AB |  | GM BF IH VL VM +RF +UT +FD
+Block Snatch: Barbell | GL QD SH | TP HM ~LB ~AB |  | GM VL VM +RF FD +SD +UT +BF +IH
+Bench Press - Board: Barbell | CH TR | SH |  | MC +UC +LC TA TL +TM +FD
+Burpee: Barbell, Dumbbell, Kettlebell | QD CH | SH GL ~AB |  | VL VM +RF MC +FD +GM
+Clean Deadlift: Barbell | HM GL LB | QD TP ~FA ~AB |  | BF IH GM +VL +VM +UT +MT
+Clean High Pull: Barbell | TP SH | GL HM QD ~AB |  | UT SD +FD +GM +BF +IH +VL +VM
+Cluster: Barbell | QD GL SH | TP TR HM ~AB |  | VL VM +RF GM FD +SD +UT +TA +TM +BF
+Deadrow: Barbell | UB LT | BI HM ~LB ~FA |  | RH +TE LL +UL +BR +BL +BF
+Floor to Overhead: Barbell | QD GL SH | TP TR HM ~AB |  | VL VM +RF GM FD +SD +UT +TL +TA +TM +BF
+Front Rack Carry: Barbell | FA TP | QD SH ~AB | time | FF +FE UT MT +VL +VM +FD
+Hang Power Clean: Barbell | GL HM | TP SH QD ~AB |  | GM BF IH +UT +FD +VL +VM
+Hang Pull: Barbell, Dumbbell | HM GL | TP LB ~AB |  | BF IH GM +UT
+Inverted Row: Barbell, Smith Machine | UB LT TP | BI SH ~FA |  | RH +TE LL +UL MT +BR +BL +RD
+Landmine Romanian Deadlift: Barbell | HM GL | LB ~AB |  | BF IH GM
+Landmine Squat: Barbell | QD GL | AD ~AB |  | VL VM +RF GM +AM
+Muscle Clean: Barbell | TP SH | GL HM TR ~AB |  | UT FD +SD +GM +BF +IH +TA +TM
+Muscle Snatch: Barbell | TP SH | GL TR ~AB |  | UT FD +SD +GM +TA +TM
+Overhead Carry: Barbell | SH FA TP | TR ~AB | time | FD SD FF +FE UT MT +TA +TM
+Bench Press - Pin: Barbell | CH TR | SH |  | MC +UC +LC TA TL +TM +FD
+Rollout: Barbell | AB | LT SH |  | UA LA +LL +FD
+Skullcrusher to Close Grip Press: Barbell | TR | CH |  | TL +TA +TM +MC
+Snatch Balance: Barbell | QD GL SH | TP ~AB |  | VL VM +RF GM FD +SD +UT
+Snatch High Pull: Barbell | TP SH | GL HM ~AB |  | UT SD +FD +GM +BF +IH
+Squat with Straight Arms: Barbell | QD GL | SH AD ~AB |  | VL VM +RF GM +FD +AM
+Tall Kneeling Press: Barbell | SH | TR ~AB |  | FD +SD +TL +TA +TM
+Triceps Floor Press: Barbell | TR CH | SH |  | TA TL +TM MC +UC +LC +FD
 Battle Rope Figure of Eight: - |  |  | cardio
 Battle Rope Slams: - |  |  | cardio
 Battle Rope Alternating Waves: - |  |  | cardio
-Behind The Neck Push Press: Barbell | SH | TR QD TP
-Bench Couch Stretch: - | HF | QD | time
-Bent Knee Kickback: Cable | GL | HM
-Bent Knee Control Balance: - | AB | HF | time
-Bent Knee Roll Over: - | AB | LB | bw
-Bent Knee Roll Up: - | AB | HF | bw
-Bent Leg Raise: - | AB | HF | bw
-Bent Leg Saw: - | OB | AB LB | bw
-Bicycle/Hip Lift: - | AB OB | HF | bw
-cardio: - | QD GL | CV
-Boat Pose: - | AB | HF | time
-Boomerang: - | AB | LB | bw
-Bounding for Distance: - | QD GL | CV HM | bw
-Box Drill: - | QD CV | GL | bw
-Box Hamstring Stretch: - | HM | GL | time
-Box Jump and Step-Down: - | QD GL | CV | bw
-Box Jump Burpee: - | QD CH | GL SH ~AB | bw
-Box Jump Over: - | QD GL | CV | bw
-Box Tuck Jump: - | QD GL | CV AB | bw
-Broad Jump: - | QD GL | HM CV | bw
-Broad Jump Over Hurdle: - | QD GL | HM CV | bw
-Bulgarian Split Squat Jump: - | QD GL | HM CV | bw
-Burpee Broad Jump: - | QD CH | SH GL | bw
-Burpee Over Step: - | QD CH | SH ~AB | bw
-Burpee/Mountain Climber: - | QD CH | SH AB | bw
-Burpee/Tuck Jump: - | QD CH | SH AB | bw
-Burpee/Press Up: - | QD CH | SH TR | bw
-Butterfly Stretch: - | AD | GL | time
-Alternating Pulldown - Bottom: Cable | LT | BI UB ~FA
-Alternating Pulldown - Top: Cable | LT | BI UB ~FA
-Rotational Lift: Cable | OB | AB SH
-Rotational Press: Cable | OB | AB CH SH
-Rotational Pull: Cable | OB UB | AB BI
-Rotational Push: Cable | OB CH | AB TR SH
-Seated Alternating Row: Cable | UB LT | BI SH ~FA
-Stability Pull: Cable | OB | AB LT
-Calf Roll: - | CV |  | time
-Calf Stretch: - | CV |  | time
-Good Morning: Cambered Bar, Safety Bar | HM LB | GL ~AB
-Camel Pose: - | HF QD | CH | time
-Carioca: - | QD GL AD | CV | bw
-Cat and Cow: - | LB AB |  | time
-Chair Incline Plank: - | AB | SH ~OB | time
-Chair Pistol Squat Assist: - | QD GL | HM | bw
-Child's Pose: - | LB | LT GL | time
-Child's Pose Side Stretch: - | LT | OB | time
-Chin Up Hold: - | LT BI | UB ~FA | time
-Clapping/Plyometric Pull Up: - | LT | BI UB SH | bw
-Clockwise Leg Circle: - | HF | GL AB | bw
-Cobra: - | LB | AB GL | time
-Cocoon Crunch: - | AB | HF | bw
-Commando Pull Up: - | LT | BI OB ~FA | bw
-Control Balance: - | AB | HF | time
-Copenhagen Plank - Ankle: - | AD | OB AB | time
-Copenhagen Plank - Knee: - | AD | OB AB | time
-Corkscrew: - | AB OB | HF | bw
-Cossack Squat: - | QD GL AD | HM | bw
-Counter Movement Jump: - | QD GL | CV | bw
-Cow Face Arms: - | SH | TR | time
-Crab: - | AB TR | SH GL | time
-Cross Jumps: - | QD CV | GL | bw
-Cross-Body Mountain Climber: - | AB OB | SH QD | bw
+Behind The Neck Push Press: Barbell | SH | TR QD TP |  | SD +FD +TA +TM +VL +VM +UT +LW
+Bench Couch Stretch: - |  |  | time
+Bent Knee Kickback: Cable | GL | HM |  | GM +BF
+Bent Knee Control Balance: - | AB | HF | time | UA LA
+Bent Knee Roll Over: - | AB | LB | bw | LA +UA
+Bent Knee Roll Up: - | AB | HF | bw | LA +UA
+Bent Leg Raise: - | AB | HF | bw | LA +UA
+Bent Leg Saw: - | OB | AB LB | bw | +UA
+Bicycle/Hip Lift: - | AB OB | HF | bw | UA LA
+cardio: - | QD GL | CV |  | VL VM +RF GM +GA
+Boat Pose: - | AB | HF | time | UA LA
+Boomerang: - | AB | LB | bw | UA LA
+Bounding for Distance: - | QD GL | CV HM | bw | VL VM +RF GM +GA +BF
+Box Drill: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Box Hamstring Stretch: - |  |  | time
+Box Jump and Step-Down: - | QD GL | CV | bw | VL VM +RF GM +GA
+Box Jump Burpee: - | QD CH | GL SH ~AB | bw | VL VM +RF MC +GM +FD
+Box Jump Over: - | QD GL | CV | bw | VL VM +RF GM +GA
+Box Tuck Jump: - | QD GL | CV AB | bw | VL VM +RF GM +GA +LA
+Broad Jump: - | QD GL | HM CV | bw | VL VM +RF GM +BF +GA
+Broad Jump Over Hurdle: - | QD GL | HM CV | bw | VL VM +RF GM +BF +GA
+Bulgarian Split Squat Jump: - | QD GL | HM CV | bw | VL VM +RF GM +GE +BF +GA
+Burpee Broad Jump: - | QD CH | SH GL | bw | VL VM +RF MC +FD +GM
+Burpee Over Step: - | QD CH | SH ~AB | bw | VL VM +RF MC +FD
+Burpee/Mountain Climber: - | QD CH | SH AB | bw | VL VM +RF MC +FD +LA
+Burpee/Tuck Jump: - | QD CH | SH AB | bw | VL VM +RF MC +FD +LA
+Burpee/Press Up: - | QD CH | SH TR | bw | VL VM +RF MC +FD +TL +TA +TM
+Butterfly Stretch: - |  |  | time
+Alternating Pulldown - Bottom: Cable | LT | BI UB ~FA |  | UL LL +BR +BL +TE
+Alternating Pulldown - Top: Cable | LT | BI UB ~FA |  | UL LL +BR +BL +TE
+Rotational Lift: Cable | OB | AB SH |  | +UA +FD
+Rotational Press: Cable | OB | AB CH SH |  | +UA +MC +FD +SD
+Rotational Pull: Cable | OB UB | AB BI |  | RH +TE +UA +BR +BL
+Rotational Push: Cable | OB CH | AB TR SH |  | MC +UC +LC +UA +TA +TM +FD
+Seated Alternating Row: Cable | UB LT TP | BI SH ~FA |  | RH +TE LL +UL MT +BR +BL +RD
+Stability Pull: Cable | OB | AB LT |  | +UA +LL
+Calf Roll: - |  |  | time
+Calf Stretch: - |  |  | time
+Good Morning: Cambered Bar, Safety Bar | HM LB | GL ~AB |  | BF IH +GM
+Camel Pose: - |  |  | time
+Carioca: - | QD GL AD | CV | bw | VL VM +RF GE +GM AM SA +GA
+Cat and Cow: - |  |  | time
+Chair Incline Plank: - | AB | SH ~OB | time | UA LA +FD
+Chair Pistol Squat Assist: - | QD GL | HM | bw | VL VM +RF GM +GE +BF
+Child's Pose: - |  |  | time
+Child's Pose Side Stretch: - |  |  | time
+Chin Up Hold: - | LT BI | UB ~FA | time | LL +UL BL BS +TE
+Clapping/Plyometric Pull Up: - | LT | BI UB SH | bw | UL LL +BR +BL +TE ~RD
+Clockwise Leg Circle: - | HF | GL AB | bw | +GM +LA
+Cobra: - |  |  | time
+Cocoon Crunch: - | AB | HF | bw | LA +UA
+Commando Pull Up: - | LT | BI OB ~FA | bw | UL LL +BR +BL
+Control Balance: - | AB | HF | time | UA LA
+Copenhagen Plank - Ankle: - | AD | OB AB | time | SA +AM +UA
+Copenhagen Plank - Knee: - | AD | OB AB | time | SA +AM +UA
+Corkscrew: - | AB OB | HF | bw | LA +UA
+Cossack Squat: - | QD GL AD | HM | bw | VL VM +RF GE GM AM +SA +BF
+Counter Movement Jump: - | QD GL | CV | bw | VL VM +RF GM +GA
+Cow Face Arms: - |  |  | time
+Crab: - | AB TR | SH GL | time | UA LA TA TL +TM +FD +GM
+Cross Jumps: - | QD CV | GL | bw | VL VM +RF GA +SO +GM
+Cross-Body Mountain Climber: - | AB OB | SH QD | bw | LA +UA +FD +VL +VM
 Cross Country Ski: Ski Erg |  |  | cardio
-Front Squat - Cross Grip: Barbell | QD GL | ~AB ~LB
-Push Up - Crossed Leg: - | CH | SH TR ~AB | bw
-Crow Pose: - | SH AB | TR FA | time
-Curtsy Squat: - | GL QD | AD | bw
-Deep Squat Hold: - | QD GL | AD | time
-Deep Squat/Toe Reach: - | QD GL | HM | bw
-Defensive Slide: - | QD AD | GL CV | bw
-Depth Push Up: - | CH | SH TR | bw
-Doorway Pec Stretch: - | CH | SH | time
-Double Dead Bug: - | AB |  | bw
-Double Rack Carry: Kettlebell | FA TP | QD SH ~AB | time
-Double Leg Curl: - | HM | GL CV | bw
+Front Squat - Cross Grip: Barbell | QD GL | AD ~AB ~LB |  | VL VM +RF GM +AM
+Push Up - Crossed Leg: - | CH | SH TR ~AB | bw | MC +UC +LC +FD +TL +TA +TM
+Crow Pose: - | SH AB | TR FA | time | FD SD UA LA +TA +TM +FF
+Curtsy Squat: - | GL QD | AD | bw | GE GM VL VM +RF +AM
+Deep Squat Hold: - | QD GL | AD | time | VL VM +RF GM +AM
+Deep Squat/Toe Reach: - | QD GL | HM | bw | VL VM +RF GM +BF +IH
+Defensive Slide: - | QD AD | GL CV | bw | VL VM +RF AM SA +GE +GA
+Depth Push Up: - | CH | SH TR | bw | MC +UC +LC +FD +TL +TA +TM
+Doorway Pec Stretch: - |  |  | time
+Double Dead Bug: - | AB |  | bw | UA LA
+Double Rack Carry: Kettlebell | FA TP | QD SH ~AB | time | FF +FE UT MT +VL +VM +FD
+Double Leg Curl: - | HM | GL CV | bw | BF IH +GM +GA
 Battle Rope Double Waves: - |  |  | cardio
-Double-Leg Kick: - | LB GL | HM | bw
-Double-Leg Stretch: - | AB | HF SH | bw
-Dowel Romanian Deadlift: - | HM GL | LB | bw
-Dowel Shoulder Pass-Through: - | SH RC |  | bw
-Downward Dog/Cobra: - | SH LB | HM | time
-Dragon Flag Hold: - | AB |  | time
-Drop Jump to Box: - | QD GL | CV | bw
-Drop the Buckets: - | SH | TR | bw
-Duck Walk: - | QD GL | CV | bw
-ATG Split Squat: Dumbbell, Smith Machine | QD GL | HM ~AB
-FFE Goblet Split Squat: Dumbbell | QD GL | HM ~AB
-FFE Split Squat: Dumbbell | QD GL | HM ~AB
-FFE Split Squat with Riser: Dumbbell, Kettlebell | QD GL | HM ~AB
-GHD Row: Dumbbell | UB LT | BI ~LB ~FA
-Kroc Row: Dumbbell, - | LT UB | BI ~LB ~FA
-Larsen Bench Press: Dumbbell | CH | SH TR
-PJR Pullover: Dumbbell | LT CH | TR ~FA
-RFE Front-Rack Split Squat: Dumbbell | QD GL | HM ~AB
-RFE Goblet Split Squat with Riser: Dumbbell | QD GL | HM ~AB
-RFE Split Squat: Dumbbell | QD GL | HM ~AB
-Romanian Deadlift to Row: Dumbbell | HM GL | UB LB BI ~AB ~FA
-Crunch: Dumbbell | AB | 
-Deficit Lunge: Dumbbell | QD GL | HM ~AB
-Front Squat: Dumbbell | QD GL | ~AB ~LB
-Front-Rack Split Squat with Riser: Dumbbell | QD GL | HM ~AB
-Goblet Lunge: Dumbbell, Kettlebell, Plate | QD GL | HM ~AB
-Goblet Split Squat with Riser: Dumbbell | QD GL | HM ~AB
-Halo: Dumbbell, Plate | SH | ~AB
-Heavy Partial Lateral Raise: Dumbbell | SH | ~TP
-High Row: Dumbbell | UB LT | BI ~FA
-Jump Squat: Dumbbell, Kettlebell, Plate | QD GL | ~CV ~AB
-Kickstand Deadlift: Dumbbell, - | HM GL | LB ~AB
-Kneeling Bench Hammer Curl: Dumbbell | BI FA | 
-Overhead Squat: Dumbbell | QD GL | SH ~AB
-Partial Lateral Raise: Dumbbell | SH | ~TP
-Pistol Squat: Dumbbell | QD GL | HM ~AB
-Pivot Lunge: Dumbbell, Kettlebell | QD GL | HM ~AB
-Radial/Ulnar Deviation: Dumbbell | FA | 
-Reverse Woodchop: Dumbbell | OB | AB SH
-Split-Stance Woodchop: Dumbbell | OB | AB SH
-Squat Clean: Dumbbell | QD GL HM | TP SH LB ~AB
-Sumo Deadlift: Dumbbell, Kettlebell | GL HM | QD LB ~AD ~AB
-Thruster/Jump: Dumbbell | QD SH | GL TR ~AB
-Dynamic Chest Stretch Wall or Post: - | CH | SH | time
-Eccentric Nordic Curl: - | HM | GL | bw
-Eccentric Chin Up: - | LT BI | UB ~FA | bw
-Elephant Walk: - | HM | CV GL | bw
-Russian Twist: Stability Ball | OB | AB | bw
-Dead Bug: Stability Ball | AB |  | bw
-Hamstring Curl: Stability Ball | HM | GL CV | bw
-Jackknife: Stability Ball | AB | HF SH | bw
-Pass: Stability Ball | AB | HF | bw
-Pike: Stability Ball | AB | SH HF | bw
-Wall Squat: Stability Ball | QD GL |  | bw
-Explosive Wall Throw: Medicine Ball | SH CH | AB TR
-Extended-Arm Scissor Kicks: - | AB | HF | bw
-FFE Goblet Split Squat with Riser: Dumbbell, Kettlebell | QD GL | HM ~AB
-FFE Split Squat with Riser: - | QD GL | HM ~AB | bw
-Figure of Four Stretch: - | GL | HF | time
-Flat-Back Spine Extension: - | LB | GL | bw
-IT Band: Foam Roller | GL AD |  | time
-Glutes: Foam Roller | GL |  | time
-Pecs: Foam Roller | CH |  | time
-T-Spine Extension: Foam Roller | UB LB |  | time
-Forearm Stretch: - | FA |  | time
-Chest Dip - Forward Leaning: - | CH TR | SH | bw
-Forwards/Backwards Leg Swing: - | HF GL | HM | bw
-Frankenstein Walk: - | HF HM | QD | bw
-Frog Stand: - | SH | TR AB FA | time
-Frog Stretch: - | AD | GL | time
-Froggers: - | QD CH | SH GL | bw
-Pallof Press: GHD | OB | AB
-Sorenson Hold: GHD | LB | GL HM | time
-Anterior Chain and Core: GHD | AB | HF | bw
-Bent-Knee Hip Extension: GHD | GL | HM LB | bw
-Hip Extension: GHD | GL HM | LB | bw
-Hip Flexor Stretch: GHD | HF | QD | time
-Hip and Back Extension: GHD | LB GL | HM | bw
-Muscle Snatch: GHD | SH TP | GL LB
-Pigeon Pose: GHD, - | GL | HF AD | time
-Posterior Chain: GHD | LB GL HM |  | bw
-Razor Curl: GHD | HM | GL LB | bw
-Reverse Back Extension: GHD | GL LB | HM | bw
-Row: GHD | UB LT | BI ~LB | bw
-Sit Up to Parallel: GHD | AB | HF | bw
-Spinal Decompression: GHD | LB |  | time
-German Hang: - | SH | LT ~FA | time
-Half-Kneeling Alternating Overhead Press: Dumbbell, Kettlebell | SH | TR ~AB
-Half-Kneeling Landmine Press - Opposite Side: Barbell | SH | TR CH ~AB
-Half-Kneeling Landmine Press - Same Side: Barbell | SH | TR CH ~AB
-Half-Kneeling Chop: Cable | OB | AB SH
-Half-Kneeling Lift: Cable | OB | AB SH
-Half-Kneeling Rotational Lift: Cable | OB | AB SH
-Half-Kneeling Rotational Press: Cable | OB | AB CH SH
-Half-Kneeling Rotational Pull: Cable | OB UB | AB BI
-Half-Kneeling Rotational Push: Cable | OB CH | AB TR SH
-Half-Kneeling Stability Pull: Cable | OB | AB LT
-Half-Kneeling Stability Push: Cable | OB | AB CH
-Half-Kneeling Overhead Press: Dumbbell | SH | TR ~AB
-Half Kneeling Rotational Chop: Cable | OB | AB SH
-Half-Kneeling Single-Arm Overhead Press: Dumbbell | SH | TR ~AB
-Hamstring Roll: - | HM |  | time
-Handstand Walk: - | SH | TR AB | bw
-Hanging L Sit: - | AB | HF | time
-Hanging Oblique Leg Raise: - | OB AB | HF | bw
-Hanging Scapular Retraction: - | TP UB | SH | bw
-Hanging Windshield Wiper: - | AB OB | HF LT | bw
-Heel Flicks: - | HM CV | GL | bw
-Heel Flicks with Arm Drive: - | HM CV | GL | bw
-Heel Flicks with Shuffle: - | HM CV | GL | bw
-High Knees with Arm Drive: - | QD HF | CV | bw
-High Knees with Skipping Rope: - | QD HF | CV | bw
-High Knees/Forward Shuffle: - | QD HF | CV | bw
-High Leg Pull Facing Up: - | AB | HF | bw
-High Leg Pulls Facing Up: - | AB | HF | bw
-High Plank: - | AB | SH OB | time
-High Plank Toe Touches: - | AB OB | SH | bw
-High Scissor Kicks: - | AB | HF | bw
-Hip CARs: - | HF GL |  | bw
-Hip Flow: - | HF GL AD |  | time
-Hip Rockers: - | GL AD |  | bw
-Hip Stretch: - | GL HF |  | time
-Hip Twist: - | OB GL |  | bw
-Hundred: - | AB | HF | time
-Hundred Arm Reaches: - | AB | SH | time
-Hundred/Hug a Tree: - | AB | HF | time
-Hundred/Leg Splits: - | AB | HF | time
-Hurdle Hop: - | QD GL | CV | bw
-Hurdle Step-Over: - | HF GL | CV | bw
-Husafell Carry: - | FA TP SH | QD ~AB | time
-Ickey Shuffle with Cones: - | QD CV | GL | bw
-Incline Skull Crusher: Barbell | TR | 
-Incline Squeeze Press with Bench: Dumbbell | CH | SH TR
+Double-Leg Kick: - | LB GL | HM | bw | GM +BF
+Double-Leg Stretch: - | AB | HF SH | bw | LA +UA +FD
+Dowel Romanian Deadlift: - | HM GL | LB | bw | BF IH GM
+Dowel Shoulder Pass-Through: - | SH RC |  | bw | FD SD
+Downward Dog/Cobra: - |  |  | time
+Dragon Flag Hold: - | AB |  | time | UA LA
+Drop Jump to Box: - | QD GL | CV | bw | VL VM +RF GM +GA
+Drop the Buckets: - | SH | TR | bw | FD +SD +TA +TM
+Duck Walk: - | QD GL | CV | bw | VL VM +RF GE +GM +GA
+ATG Split Squat: Dumbbell, Smith Machine | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+FFE Goblet Split Squat: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+FFE Split Squat: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+FFE Split Squat with Riser: Dumbbell, Kettlebell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+GHD Row: Dumbbell | UB LT TP | BI ~LB ~FA |  | RH +TE LL +UL MT +BR +BL
+Kroc Row: Dumbbell, - | LT UB | BI TP ~LB ~FA |  | LL +UL RH +TE +MT +BR +BL
+Larsen Bench Press: Dumbbell | CH | SH TR |  | MC +UC +LC +FD +TL +TA +TM
+PJR Pullover: Dumbbell | LT CH | TR ~FA |  | LL +UL MC +LC +TL
+RFE Front-Rack Split Squat: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+RFE Goblet Split Squat with Riser: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+RFE Split Squat: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Romanian Deadlift to Row: Dumbbell | HM GL | UB LB BI ~AB ~FA |  | BF IH GM +RH +TE +BR +BL
+Crunch: Dumbbell | AB |  |  | UA +LA
+Deficit Lunge: Dumbbell | QD GL | HM AD ~AB |  | VL VM +RF GM +GE +BF +AM
+Front Squat: Dumbbell | QD GL | AD ~AB ~LB |  | VL VM +RF GM +AM
+Front-Rack Split Squat with Riser: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Goblet Lunge: Dumbbell, Kettlebell, Plate | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Goblet Split Squat with Riser: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Halo: Dumbbell, Plate | SH | ~AB |  | SD +FD
+Heavy Partial Lateral Raise: Dumbbell | SH | ~TP |  | SD ~FD
+High Row: Dumbbell | UB LT TP | BI ~FA |  | RH +TE UL +LL MT +BR +BL
+Jump Squat: Dumbbell, Kettlebell, Plate | QD GL | ~CV ~AB |  | VL VM +RF GM
+Kickstand Deadlift: Dumbbell, - | HM GL | LB ~AB |  | BF IH GM
+Kneeling Bench Hammer Curl: Dumbbell | BI FA |  |  | BR +BL BO
+Overhead Squat: Dumbbell | QD GL | SH AD ~AB |  | VL VM +RF GM +FD +SD +AM
+Partial Lateral Raise: Dumbbell | SH | ~TP |  | SD ~FD
+Pistol Squat: Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Pivot Lunge: Dumbbell, Kettlebell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Radial/Ulnar Deviation: Dumbbell | FA |  |  | FF FE
+Reverse Woodchop: Dumbbell | OB | AB SH |  | +UA +FD
+Split-Stance Woodchop: Dumbbell | OB | AB SH |  | +UA +FD
+Squat Clean: Dumbbell | QD GL HM | TP SH LB ~AB |  | VL VM +RF GM BF IH +UT +FD
+Sumo Deadlift: Dumbbell, Kettlebell | GL HM AD | QD LB ~AB |  | GM BF IH AM +VL +VM
+Thruster/Jump: Dumbbell | QD SH | GL TR ~AB |  | VL VM +RF FD +SD +GM +TA +TM
+Dynamic Chest Stretch Wall or Post: - |  |  | time
+Eccentric Nordic Curl: - | HM | GL | bw | BF IH +GM
+Eccentric Chin Up: - | LT BI | UB ~FA | bw | LL +UL BL BS +TE
+Elephant Walk: - | HM | CV GL | bw | BF IH +GA +GM
+Russian Twist: Stability Ball | OB | AB | bw | +UA
+Dead Bug: Stability Ball | AB |  | bw | UA LA
+Hamstring Curl: Stability Ball | HM | GL CV | bw | BF IH +GM +GA
+Jackknife: Stability Ball | AB | HF SH | bw | UA LA +FD
+Pass: Stability Ball | AB | HF | bw | UA LA
+Pike: Stability Ball | AB | SH HF | bw | LA +UA +FD
+Wall Squat: Stability Ball | QD GL |  | bw | VL VM +RF GM
+Explosive Wall Throw: Medicine Ball | SH CH | AB TR |  | FD SD MC +UC +LC +UA +TA +TM
+Extended-Arm Scissor Kicks: - | AB | HF | bw | LA +UA
+FFE Goblet Split Squat with Riser: Dumbbell, Kettlebell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+FFE Split Squat with Riser: - | QD GL | HM ~AB | bw | VL VM +RF GM +GE +BF
+Figure of Four Stretch: - |  |  | time
+Flat-Back Spine Extension: - | LB | GL | bw | +GM
+IT Band: Foam Roller |  |  | time
+Glutes: Foam Roller |  |  | time
+Pecs: Foam Roller |  |  | time
+T-Spine Extension: Foam Roller |  |  | time
+Forearm Stretch: - |  |  | time
+Chest Dip - Forward Leaning: - | CH TR | SH | bw | LC +MC TL TA +TM +FD
+Forwards/Backwards Leg Swing: - | HF GL | HM | bw | GM +BF +IH
+Frankenstein Walk: - | HF HM | QD | bw | BF IH +VL +VM
+Frog Stand: - | SH | TR AB FA | time | FD SD +TA +TM +UA +FF
+Frog Stretch: - |  |  | time
+Froggers: - | QD CH | SH GL | bw | VL VM +RF MC +UC +LC +FD +GM
+Pallof Press: GHD | OB | AB |  | +UA
+Sorenson Hold: GHD | LB | GL HM | time | +GM +BF
+Anterior Chain and Core: GHD | AB | HF | bw | UA LA
+Bent-Knee Hip Extension: GHD | GL | HM LB | bw | GM +BF
+Hip Extension: GHD | GL HM | LB | bw | GM BF IH
+Hip Flexor Stretch: GHD |  |  | time
+Hip and Back Extension: GHD | LB GL | HM | bw | GM +BF +IH
+Muscle Snatch: GHD | SH TP | GL LB |  | FD +SD UT +GM
+Pigeon Pose: GHD, - |  |  | time
+Posterior Chain: GHD | LB GL HM |  | bw | GM BF IH
+Razor Curl: GHD | HM | GL LB | bw | BF IH +GM
+Reverse Back Extension: GHD | GL LB | HM | bw | GM +BF +IH
+Row: GHD | UB LT TP | BI ~LB | bw | RH +TE LL +UL MT +BR +BL
+Sit Up to Parallel: GHD | AB | HF | bw | UA +LA
+Spinal Decompression: GHD |  |  | time
+German Hang: - | SH | LT ~FA | time | FD SD +LL
+Half-Kneeling Alternating Overhead Press: Dumbbell, Kettlebell | SH | TR ~AB |  | FD +SD +TA +TM
+Half-Kneeling Landmine Press - Opposite Side: Barbell | SH | TR CH ~AB |  | FD +SD +TA +TM +UC
+Half-Kneeling Landmine Press - Same Side: Barbell | SH | TR CH ~AB |  | FD +SD +TA +TM +UC
+Half-Kneeling Chop: Cable | OB | AB SH |  | +UA +FD
+Half-Kneeling Lift: Cable | OB | AB SH |  | +UA +FD
+Half-Kneeling Rotational Lift: Cable | OB | AB SH |  | +UA +FD
+Half-Kneeling Rotational Press: Cable | OB | AB CH SH |  | +UA +MC +FD +SD
+Half-Kneeling Rotational Pull: Cable | OB UB | AB BI |  | RH +TE +UA +BR +BL
+Half-Kneeling Rotational Push: Cable | OB CH | AB TR SH |  | MC +UC +LC +UA +TA +TM +FD
+Half-Kneeling Stability Pull: Cable | OB | AB LT |  | +UA +LL
+Half-Kneeling Stability Push: Cable | OB | AB CH |  | +UA +MC
+Half-Kneeling Overhead Press: Dumbbell | SH | TR ~AB |  | FD +SD +TA +TM
+Half Kneeling Rotational Chop: Cable | OB | AB SH |  | +UA +FD
+Half-Kneeling Single-Arm Overhead Press: Dumbbell | SH | TR ~AB |  | FD +SD +TA +TM
+Hamstring Roll: - |  |  | time
+Handstand Walk: - | SH | TR AB | bw | FD +SD +TA +TM +UA
+Hanging L Sit: - | AB | HF | time | LA +UA
+Hanging Oblique Leg Raise: - | OB AB | HF | bw | LA +UA
+Hanging Scapular Retraction: - | TP UB | SH | bw | LW +MT RH +TE +FD
+Hanging Windshield Wiper: - | AB OB | HF LT | bw | LA +UA +LL
+Heel Flicks: - | HM CV | GL | bw | BF IH GA ~SO +GM
+Heel Flicks with Arm Drive: - | HM CV | GL | bw | BF IH GA ~SO +GM
+Heel Flicks with Shuffle: - | HM CV | GL | bw | BF IH GA ~SO +GE
+High Knees with Arm Drive: - | QD HF | CV | bw | RF +VL +GA
+High Knees with Skipping Rope: - | QD HF | CV | bw | RF +VL +GA
+High Knees/Forward Shuffle: - | QD HF | CV | bw | RF +VL +GA
+High Leg Pull Facing Up: - | AB | HF | bw | LA +UA
+High Leg Pulls Facing Up: - | AB | HF | bw | LA +UA
+High Plank: - | AB | SH OB | time | UA LA +FD
+High Plank Toe Touches: - | AB OB | SH | bw | UA LA +FD
+High Scissor Kicks: - | AB | HF | bw | LA +UA
+Hip CARs: - | HF GL |  | bw | GM
+Hip Flow: - |  |  | time
+Hip Rockers: - | GL AD |  | bw | GM AM SA
+Hip Stretch: - |  |  | time
+Hip Twist: - | OB GL |  | bw | GM
+Hundred: - | AB | HF | time | UA +LA
+Hundred Arm Reaches: - | AB | SH | time | UA +LA +FD
+Hundred/Hug a Tree: - | AB | HF | time | UA +LA
+Hundred/Leg Splits: - | AB | HF | time | UA +LA
+Hurdle Hop: - | QD GL | CV | bw | VL VM +RF GM +GA
+Hurdle Step-Over: - | HF GL | CV | bw | GM +GA
+Husafell Carry: - | FA TP SH | QD ~AB | time | FF +FE UT MT FD SD +VL +VM
+Ickey Shuffle with Cones: - | QD CV | GL | bw | VL VM +RF GA ~SO +GE
+Incline Skull Crusher: Barbell | TR |  |  | TL +TA +TM
+Incline Squeeze Press with Bench: Dumbbell | CH | SH TR |  | UC +MC +FD +TL +TA +TM
 Isometric Neck Press: - | NK |  | time
 Jog on the Spot: - |  |  | cardio
 Jump Rope Side Swing: - |  |  | cardio
-Jump Squat/180° Turn: - | QD GL | CV ~AB | bw
-Jumping Bulgarian Split Squat: - | QD GL | HM CV | bw
-Jumping Pull Up: - | LT | BI ~FA | bw
-Jefferson Curl: Kettlebell | LB HM | GL ~AB
-RFE Front-Rack Split Squat with Riser: Kettlebell | QD GL | HM ~AB
-Bent Over Row: Kettlebell | UB LT | BI ~LB ~FA
-Bottom Up Curl: Kettlebell | BI FA | 
-Burpee Swing: Kettlebell | QD GL HM | CH SH ~AB
-Cross-Body Carry: Kettlebell | FA OB | TP ~AB | time
-Curtsy Lunge: Kettlebell | GL QD | AD ~AB
-Floor Press: Kettlebell | CH TR | SH
-Front Raise: Kettlebell | SH | ~TP
-Glute Bridge: Kettlebell | GL | HM
-Side Lunge: Kettlebell | QD GL AD | ~AB
-Push Press: Kettlebell | SH | TR QD ~AB
-Renegade Row: Kettlebell | UB LT | BI ~AB ~FA
-Reverse Lunge: Kettlebell | QD GL | HM ~AB
-Waiter Carry: Kettlebell | SH FA | TP ~AB | time
-Walking Lunge: Kettlebell | QD GL | HM ~AB
-Kicks: - | QD HF | AB | bw
-Kneel to Stand: - | QD GL | HF | bw
-Kneeling Alternating Overhead Press: Dumbbell, Kettlebell | SH | TR ~AB
-Kneeling Landmine Press: Barbell | SH | TR CH ~AB
-Kneeling Overhead: Dumbbell | SH | TR ~AB
-Kneeling Overhead Press: Kettlebell | SH | TR ~AB
-Kneeling Side Kick: - | GL AD | OB | bw
-Ladder Hopscotch: - | QD CV | GL | bw
-Ladder in and Out: - | QD CV | GL | bw
-Lat Roll: - | LT |  | time
-Lateral Bear Crawl: - | SH AB | QD OB | bw
-Lateral Bound: - | GL AD | QD CV | bw
-Lateral Triceps Extension: Cable | TR | 
-Lateral Ladder Two-Step: - | QD CV | GL | bw
-Lateral Leg Swing: - | AD GL | HF | bw
-Lateral Reaches: - | OB | QD GL | bw
-Lateral Shuffle with Hip Circle: Band | GL AD | QD CV
-Lateral Shuffles: - | QD AD | GL CV | bw
-Leaning Lateral Raise: Cable | SH | ~TP
-Leg Stretch: - | HM | GL | time
-Log Clean and Press: - | QD GL SH | TP TR HM ~AB
-Log Press: - | SH | TR TP ~AB
-Hip Abductor - Low: Cable | GL | 
-Low Leg Pull Facing Up: - | AB | HF | bw
-Low-Leg Hundred/Leg Splits: - | AB | HF | time
-Clean and Press: Medicine Ball | SH QD GL | TP TR ~AB
-Granny Toss: Medicine Ball | GL QD | SH ~AB
-Kneeling Overhead Throw: Medicine Ball | SH TR | AB LT
-Lunge: Medicine Ball | QD GL | HM ~AB
-Partner Russian Twist: Medicine Ball | OB | AB
-Rotational Throw: Medicine Ball | OB | AB SH
-Scoop Toss: Medicine Ball | GL QD | SH ~AB
-Shotput Throw: Medicine Ball | SH CH | TR QD ~AB
-Side Slam: Medicine Ball | OB | AB SH LT
-Snatch: Medicine Ball | QD GL SH | TP ~AB
-Squat: Medicine Ball | QD GL | ~AB
-Mountain Climber with Twist: - | AB OB | SH QD | bw
+Jump Squat/180° Turn: - | QD GL | CV ~AB | bw | VL VM +RF GM +GA
+Jumping Bulgarian Split Squat: - | QD GL | HM CV | bw | VL VM +RF GM +GE +BF +GA
+Jumping Pull Up: - | LT | BI ~FA | bw | UL LL +BR +BL
+Jefferson Curl: Kettlebell | LB HM | GL ~AB |  | BF IH +GM
+RFE Front-Rack Split Squat with Riser: Kettlebell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Bent Over Row: Kettlebell | UB LT TP | BI ~LB ~FA |  | RH +TE LL +UL MT +BR +BL
+Bottom Up Curl: Kettlebell | BI FA |  |  | BL BS +BR FF +FE
+Burpee Swing: Kettlebell | QD GL HM | CH SH ~AB |  | VL VM +RF GM BF IH +MC +FD
+Cross-Body Carry: Kettlebell | FA OB | TP ~AB | time | FF +FE +UT
+Curtsy Lunge: Kettlebell | GL QD | AD ~AB |  | GE GM VL VM +RF +AM
+Floor Press: Kettlebell | CH TR | SH |  | MC +UC +LC TA TL +TM +FD
+Front Raise: Kettlebell | SH | ~TP |  | FD ~SD
+Glute Bridge: Kettlebell | GL | HM |  | GM +BF
+Side Lunge: Kettlebell | QD GL AD | ~AB |  | VL VM +RF GM +GE AM +SA
+Push Press: Kettlebell | SH | TR QD ~AB |  | FD +SD +TA +TM +VL +VM
+Renegade Row: Kettlebell | UB LT TP | BI ~AB ~FA |  | RH +TE LL +UL MT +BR +BL
+Reverse Lunge: Kettlebell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Waiter Carry: Kettlebell | SH FA | TP ~AB | time | FD SD FF +FE +UT
+Walking Lunge: Kettlebell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Kicks: - | QD HF | AB | bw | VL VM +RF +UA
+Kneel to Stand: - | QD GL | HF | bw | VL VM +RF GM
+Kneeling Alternating Overhead Press: Dumbbell, Kettlebell | SH | TR ~AB |  | FD +SD +TA +TM
+Kneeling Landmine Press: Barbell | SH | TR CH ~AB |  | FD +SD +TA +TM +UC
+Kneeling Overhead: Dumbbell | SH | TR ~AB |  | FD +SD +TA +TM
+Kneeling Overhead Press: Kettlebell | SH | TR ~AB |  | FD +SD +TA +TM
+Kneeling Side Kick: - | GL AD | OB | bw | GE +GM SA +AM
+Ladder Hopscotch: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Ladder in and Out: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Lat Roll: - |  |  | time
+Lateral Bear Crawl: - | SH AB | QD OB | bw | FD SD UA LA +VL +VM
+Lateral Bound: - | GL AD | QD CV | bw | GE +GM AM +SA +VL +VM +GA
+Lateral Triceps Extension: Cable | TR |  |  | TA TL +TM
+Lateral Ladder Two-Step: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Lateral Leg Swing: - | AD GL | HF | bw | AM +SA GM
+Lateral Reaches: - | OB | QD GL | bw | +VL +VM +GM
+Lateral Shuffle with Hip Circle: Band | GL AD | QD CV |  | GE +GM AM +SA +VL +VM +GA +SO
+Lateral Shuffles: - | QD AD | GL CV | bw | VL VM +RF AM +SA +GE +GA
+Leaning Lateral Raise: Cable | SH | ~TP |  | SD ~FD
+Leg Stretch: - |  |  | time
+Log Clean and Press: - | QD GL SH | TP TR HM ~AB |  | VL VM +RF GM FD +SD +UT +LW +TA +TM +BF +IH
+Log Press: - | SH | TR TP ~AB |  | FD +SD +TL +TA +TM +UT +LW
+Hip Abductor - Low: Cable | GL |  |  | GE +GM
+Low Leg Pull Facing Up: - | AB | HF | bw | LA +UA
+Low-Leg Hundred/Leg Splits: - | AB | HF | time | UA +LA
+Clean and Press: Medicine Ball | SH QD GL | TP TR ~AB |  | FD +SD VL VM +RF GM +UT +LW +TA +TM
+Granny Toss: Medicine Ball | GL QD | SH ~AB |  | GM VL VM +RF +FD
+Kneeling Overhead Throw: Medicine Ball | SH TR | AB LT |  | FD SD TA TL +TM +UA +LL
+Lunge: Medicine Ball | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Partner Russian Twist: Medicine Ball | OB | AB |  | +UA
+Rotational Throw: Medicine Ball | OB | AB SH |  | +UA +FD
+Scoop Toss: Medicine Ball | GL QD | SH ~AB |  | GM VL VM +RF +FD
+Shotput Throw: Medicine Ball | SH CH | TR QD ~AB |  | FD SD MC +UC +LC +TA +TM +VL +VM
+Side Slam: Medicine Ball | OB | AB SH LT |  | +UA +FD +LL
+Snatch: Medicine Ball | QD GL SH | TP ~AB |  | VL VM +RF GM FD +SD +UT
+Squat: Medicine Ball | QD GL | AD ~AB |  | VL VM +RF GM +AM
+Mountain Climber with Twist: - | AB OB | SH QD | bw | LA +UA +FD +VL +VM
 Neck Harness Extension: - | NK | 
 Neck Pull: - | NK | 
 Neck Pull with Bent Knees: - | NK | 
 Neck Rotation: - | NK |  | bw
-Neck Side Stretch: - | NK |  | time
+Neck Side Stretch: - |  |  | time
 Neck-Harness Lateral Flexion: - | NK | 
-Negative Push Up: - | CH | SH TR ~AB | bw
-Oblique V Up: - | OB AB | HF | bw
-Offset Farmer's Walk: Dumbbell, Kettlebell | FA OB | TP ~AB | time
-One-Leg Pallof Lift: Cable | OB | AB
-One-Leg Pallof Press: Cable | OB | AB
-Open Book Stretch: - | UB CH | OB | time
-Open-Leg Bent-Knee Rocker: - | AB | HF | bw
-Open-Leg Rocker: - | AB | HF HM | bw
-Overhead Shoulder Stretch: - | SH TR |  | time
-Pancake Stretch: - | AD HM |  | time
-Partner Wheelbarrow Push Up: - | CH | SH TR AB | bw
-Paused Dip: - | CH TR | SH | bw
-Paused Air Squat: - | QD GL | HM | bw
-Paused Pull Up: - | LT | BI UB ~FA | bw
-Paused Push Up: - | CH | SH TR ~AB | bw
-Petersen Step-up: - | QD | GL | bw
-Pivot Lunge: - | QD GL | HM ~AB | bw
-Plank Alternating Leg Lift: - | AB GL | LB OB | bw
-Plank Body Saw: - | AB | SH | bw
-Plank Jacks: - | AB | SH QD CV | bw
-Plank Jacks with Hip Dips: - | AB OB | SH | bw
-Plank Jacks with Shoulder Taps: - | AB | SH OB | bw
-Plank Leg Lift: - | AB GL | LB | bw
-Plank Low Leg Lift: - | AB GL | LB | bw
-Plank Reach: - | AB | SH | bw
-Plank with Arm Lifts: - | AB | SH | bw
-Plank Hip Dips: - | OB AB | SH | bw
-Around the World: Plate | CH SH | 
-Standing Calf Raise: Plate | CV | 
+Negative Push Up: - | CH | SH TR ~AB | bw | MC +UC +LC +FD +TL +TA +TM
+Oblique V Up: - | OB AB | HF | bw | UA LA
+Offset Farmer's Walk: Dumbbell, Kettlebell | FA OB | TP ~AB | time | FF +FE +UT
+One-Leg Pallof Lift: Cable | OB | AB |  | +UA
+One-Leg Pallof Press: Cable | OB | AB |  | +UA
+Open Book Stretch: - |  |  | time
+Open-Leg Bent-Knee Rocker: - | AB | HF | bw | LA +UA
+Open-Leg Rocker: - | AB | HF HM | bw | LA +UA +BF
+Overhead Shoulder Stretch: - |  |  | time
+Pancake Stretch: - |  |  | time
+Partner Wheelbarrow Push Up: - | CH | SH TR AB | bw | MC +UC +LC +FD +TL +TA +TM +UA
+Paused Dip: - | CH TR | SH | bw | LC +MC TL TA +TM +FD
+Paused Air Squat: - | QD GL | HM AD | bw | VL VM +RF GM +AM ~BF
+Paused Pull Up: - | LT | BI UB ~FA | bw | UL LL +BR +BL +TE
+Paused Push Up: - | CH | SH TR ~AB | bw | MC +UC +LC +FD +TL +TA +TM
+Petersen Step-up: - | QD | GL | bw | VL VM +RF +GM +GE
+Pivot Lunge: - | QD GL | HM ~AB | bw | VL VM +RF GM +GE +BF
+Plank Alternating Leg Lift: - | AB GL | LB OB | bw | UA LA GM
+Plank Body Saw: - | AB | SH | bw | UA LA +FD
+Plank Jacks: - | AB | SH QD CV | bw | UA LA +FD +VL +VM +GA
+Plank Jacks with Hip Dips: - | AB OB | SH | bw | UA +LA +FD
+Plank Jacks with Shoulder Taps: - | AB | SH OB | bw | UA LA +FD
+Plank Leg Lift: - | AB GL | LB | bw | UA LA GM
+Plank Low Leg Lift: - | AB GL | LB | bw | UA LA GM
+Plank Reach: - | AB | SH | bw | UA LA +FD
+Plank with Arm Lifts: - | AB | SH | bw | UA LA +FD
+Plank Hip Dips: - | OB AB | SH | bw | UA +LA +FD
+Around the World: Plate | CH SH |  |  | MC +UC +LC FD +SD
+Standing Calf Raise: Plate | CV |  |  | GA +SO
 Neck Curl: Plate | NK | 
-Neck Extension: Plate | NK | TP
-Torture Twist: Plate | OB | AB
-Plyometric Dip: - | CH TR | SH | bw
-Pogo Jumps: - | CV | QD | bw
-Poliquin Step-up: - | QD | GL | bw
-Power Jacks: - | QD CV | SH | bw
-Prone I/T/W/Y: - | UB TP | SH RC | bw
-Prone I/Y/T: - | UB TP | SH | bw
-Prone Neck Extension: - | NK | TP | bw
-Pseudo Planche Push Up: - | CH SH | TR AB | bw
-Pull Up Hold: - | LT BI | UB ~FA | time
-Pulse Squat: - | QD GL | ~AB | bw
-Quad Pull: - | QD | HF | time
-Quad Roll: - | QD |  | time
-Quad Stretch: - | QD | HF | time
-Quadruped T Spine Rotation: - | UB OB |  | bw
-Quick Feet: - | QD CV | GL | bw
-RFE Split Squat with Riser: Kettlebell, Dumbbell | QD GL | HM ~AB
-RFE Split Squat with Riser: - | QD GL | HM ~AB | bw
-Radial Deviation: Dumbbell | FA | 
-Reverse Nordic Curl: - | QD | HF | bw
-Reverse Nordic Curl ALT: - | QD | HF | bw
-Reverse Wood Chop - Split Stance: Kettlebell, Dumbbell | OB | AB SH
-Reverse Lunge with Hop: - | QD GL | HM CV | bw
-Reverse Plank Low Leg Raise: - | GL LB | HM | bw
-Support Hold: Rings | TR CH | SH | time
-Rocking: - | LB AB |  | bw
-Rocking Prep: - | LB AB |  | bw
-Roll Over: - | AB | LB | bw
-Roll Up: - | AB | HF | bw
-Rolling Back: - | AB LB |  | bw
-Roman Chair Sit Up: - | AB | HF | bw
-Rotational Chop: Cable | OB | AB SH
-Rounded Spine Stretch: - | LB |  | time
-Sandbag Bear Hug Carry: - | FA TP | QD ~AB | time
-Sandbag Load to Platform: - | GL HM QD | LB TP ~FA
-Sandbag to Shoulder: - | GL HM QD | LB TP SH ~FA
-Saw: - | OB | AB | bw
-Scapular Push Up: - | SE | SH TR | bw
-Scissor Crossover Kick: - | AB | HF | bw
-Scissor Kicks: - | AB | HF | bw
-Scorpion Kick: - | GL LB | HM | bw
-Scorpion Pose: - | HF QD | CH LB | time
-Seal: - | AB | HF | bw
-Seal Jumps: - | QD CV | SH | bw
-Seated Knee Tuck: - | AB | HF | bw
-Seated Rope Pull: - | UB LT | BI ~FA
+Neck Extension: Plate | NK | TP |  | +UT
+Torture Twist: Plate | OB | AB |  | +UA
+Plyometric Dip: - | CH TR | SH | bw | LC +MC TL TA +TM +FD
+Pogo Jumps: - | CV | QD | bw | GA +SO +VL +VM
+Poliquin Step-up: - | QD | GL | bw | VL VM +RF +GM +GE
+Power Jacks: - | QD CV | SH | bw | VL VM +RF GA +SO +FD
+Prone I/T/W/Y: - | UB TP | SH RC | bw | RH +TE LW +MT +FD
+Prone I/Y/T: - | UB TP | SH | bw | RH +TE LW +MT +FD
+Prone Neck Extension: - | NK | TP | bw | +UT
+Pseudo Planche Push Up: - | CH SH | TR AB | bw | MC +UC +LC FD +SD +TL +TA +TM +UA
+Pull Up Hold: - | LT BI | UB ~FA | time | UL LL BR +BL +TE
+Pulse Squat: - | QD GL | ~AB | bw | VL VM +RF GM
+Quad Pull: - |  |  | time
+Quad Roll: - |  |  | time
+Quad Stretch: - |  |  | time
+Quadruped T Spine Rotation: - | UB OB |  | bw | RH +TE
+Quick Feet: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+RFE Split Squat with Riser: Kettlebell, Dumbbell | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+RFE Split Squat with Riser: - | QD GL | HM ~AB | bw | VL VM +RF GM +GE +BF
+Radial Deviation: Dumbbell | FA |  |  | FF FE
+Reverse Nordic Curl: - | QD | HF | bw | VL VM +RF
+Reverse Nordic Curl ALT: - | QD | HF | bw | VL VM +RF
+Reverse Wood Chop - Split Stance: Kettlebell, Dumbbell | OB | AB SH |  | +UA +FD
+Reverse Lunge with Hop: - | QD GL | HM CV | bw | VL VM +RF GM +GE +BF +GA
+Reverse Plank Low Leg Raise: - | GL LB | HM | bw | GM +BF
+Support Hold: Rings | TR CH | SH | time | TA TL +TM MC +UC +LC +FD
+Rocking: - | LB AB |  | bw | UA LA
+Rocking Prep: - | LB AB |  | bw | UA LA
+Roll Over: - | AB | LB | bw | LA +UA
+Roll Up: - | AB | HF | bw | LA +UA
+Rolling Back: - | AB LB |  | bw | UA LA
+Roman Chair Sit Up: - | AB | HF | bw | UA +LA
+Rotational Chop: Cable | OB | AB SH |  | +UA +FD
+Rounded Spine Stretch: - |  |  | time
+Sandbag Bear Hug Carry: - | FA TP | QD ~AB | time | FF +FE UT MT +VL +VM
+Sandbag Load to Platform: - | GL HM QD | LB TP ~FA |  | GM BF IH VL VM +RF +UT
+Sandbag to Shoulder: - | GL HM QD | LB TP SH ~FA |  | GM BF IH VL VM +RF +UT +FD
+Saw: - | OB | AB | bw | +UA
+Scapular Push Up: - | SE | SH TR | bw | +FD +TL +TA +TM
+Scissor Crossover Kick: - | AB | HF | bw | LA +UA
+Scissor Kicks: - | AB | HF | bw | LA +UA
+Scorpion Kick: - | GL LB | HM | bw | GM +BF
+Scorpion Pose: - |  |  | time
+Seal: - | AB | HF | bw | UA LA
+Seal Jumps: - | QD CV | SH | bw | VL VM +RF GA +SO +FD
+Seated Knee Tuck: - | AB | HF | bw | LA +UA
+Seated Rope Pull: - | UB LT | BI ~FA |  | RH +TE LL +UL +BR +BL
 Seated Toe Raise: - | TI | 
-Serratus Wall Slide: - | SE | SH | bw
-Shin Box: - | GL AD | HF | time
-Shotgun Row: - | UB LT | BI ~FA
-Shoulder CARs: - | SH RC |  | bw
-Shoulder Bridge with Leg Circle: - | GL | HM AB | bw
-Shoulder Bridge with Leg Extensions: - | GL | HM | bw
-Shoulder Stretch: - | SH |  | time
-Shrimp Squat: - | QD GL | HM | bw
+Serratus Wall Slide: - | SE | SH | bw | +FD
+Shin Box: - |  |  | time
+Shotgun Row: - | UB LT TP | BI ~FA |  | RH +TE LL +UL MT +BR +BL
+Shoulder CARs: - | SH RC |  | bw | FD SD
+Shoulder Bridge with Leg Circle: - | GL | HM AB | bw | GM +BF +LA
+Shoulder Bridge with Leg Extensions: - | GL | HM | bw | GM +BF
+Shoulder Stretch: - |  |  | time
+Shrimp Squat: - | QD GL | HM | bw | VL VM +RF GM +BF
 Shuttle Runs: - |  |  | cardio
-Side Kick: - | GL AD | OB | bw
-Side Kneeling Leg Lift: - | GL AD |  | bw
-Side Leg Lift: - | GL AD |  | bw
-Side Plank Thread the Needle: - | OB | AB SH | bw
-Side Stretch: - | OB LT |  | time
-Side Lying Hip Raise: - | GL AD | OB | bw
-Side Lying Leg Kick: - | GL AD |  | bw
-Single Run with Ladder: - | QD CV | GL | bw
-Single Arm Chest Press: Cable | CH | SH TR
-Single Arm Cross Body Triceps Extension: Cable | TR | 
-Single Arm Bench Press: Dumbbell | CH | SH TR ~AB
-Single Arm Thruster: Dumbbell | QD SH | GL TR ~AB
-Single Arm Incline Bench Press: Dumbbell | CH | SH TR ~AB
-Single Arm Farmer's Walk: Kettlebell | FA OB | TP ~AB | time
-Single Arm Swing: Kettlebell | GL HM | LB SH ~AB
-Lat Pulldown - Underhand: Single Arm | LT BI | UB ~FA
-Single Arm Suitcase Carry: - | FA OB | TP ~AB | time
-Single Leg Box Jump: - | QD GL | CV | bw
-Single Leg Chop: Cable | OB | AB GL
-Single Leg Lift: Cable | OB | AB GL
-Single Leg Stability Pull: Cable | OB | AB GL
-Single Leg Stability Push: Cable | OB | AB GL CH
-Single Leg Glute Bridge and Squeeze: - | GL | HM | bw
-Single Leg Hop: - | QD GL | CV | bw
-Single Leg Deadlift: Kettlebell | HM GL | LB ~AB
-Single Leg Push Up: - | CH | SH TR ~AB | bw
+Side Kick: - | GL AD | OB | bw | GE +GM SA +AM
+Side Kneeling Leg Lift: - | GL AD |  | bw | GM AM SA
+Side Leg Lift: - | GL AD |  | bw | GE +GM SA +AM
+Side Plank Thread the Needle: - | OB | AB SH | bw | +UA +FD
+Side Stretch: - |  |  | time
+Side Lying Hip Raise: - | GL AD | OB | bw | GE +GM SA +AM
+Side Lying Leg Kick: - | GL AD |  | bw | GE +GM SA +AM
+Single Run with Ladder: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Single Arm Chest Press: Cable | CH | SH TR |  | MC +UC +LC +FD +TL +TA +TM
+Single Arm Cross Body Triceps Extension: Cable | TR |  |  | TA TL +TM
+Single Arm Bench Press: Dumbbell | CH | SH TR ~AB |  | MC +UC +LC +FD +TL +TA +TM
+Single Arm Thruster: Dumbbell | QD SH | GL TR ~AB |  | VL VM +RF FD +SD +GM +TA +TM
+Single Arm Incline Bench Press: Dumbbell | CH | SH TR ~AB |  | UC +MC +FD +TL +TA +TM
+Single Arm Farmer's Walk: Kettlebell | FA OB | TP ~AB | time | FF +FE +UT
+Single Arm Swing: Kettlebell | GL HM | LB SH ~AB |  | GM BF IH +FD
+Lat Pulldown - Underhand: Single Arm | LT BI | UB ~FA |  | LL +UL BL BS +TE
+Single Arm Suitcase Carry: - | FA OB | TP ~AB | time | FF +FE +UT
+Single Leg Box Jump: - | QD GL | CV | bw | VL VM +RF GM +GE +GA
+Single Leg Chop: Cable | OB | AB GL |  | +UA +GM +GE
+Single Leg Lift: Cable | OB | AB GL |  | +UA +GM +GE
+Single Leg Stability Pull: Cable | OB | AB GL |  | +UA +GM +GE
+Single Leg Stability Push: Cable | OB | AB GL CH |  | +UA +GM +GE +MC
+Single Leg Glute Bridge and Squeeze: - | GL | HM | bw | GM +GE +BF
+Single Leg Hop: - | QD GL | CV | bw | VL VM +RF GM +GE +GA
+Single Leg Deadlift: Kettlebell | HM GL | LB ~AB |  | BF IH GM +GE
+Single Leg Push Up: - | CH | SH TR ~AB | bw | MC +UC +LC +FD +TL +TA +TM
 Sled Drag/Pull: - |  |  | cardio
-Sled Rope Row: - | UB LT | BI ~FA
-Slider Mountain Climber: - | AB | SH QD | bw
-Sliding Eccentric Leg Curl: - | HM | GL CV | bw
-Single Leg Hip Thrust: Smith Machine | GL | HM
-Split Squat: Smith Machine | QD GL | HM ~AB
-Snatch Grip Deadlift: Barbell | HM GL LB | TP QD ~FA ~AB
-Soleus Press: - | CV | 
-Speed Skater: - | GL AD | QD | bw
-Speed Skater with Touchdown: - | GL AD | QD HM | bw
-Spiderman Mountain Climber: - | AB OB | SH QD | bw
-Spiderman Plank Crunch: - | AB OB | SH | bw
-Spiderman Push Up: - | CH | SH TR ~AB OB | bw
-Spine Twist/Leg Lift: - | OB | AB | bw
-Spine Twist/Pulse: - | OB | AB | bw
-Split Jacks: - | QD GL | CV SH | bw
-Split Squat Jump: - | QD GL | HM CV | bw
-Split Stance Alternating Overhead Press: Kettlebell | SH | TR ~AB
-Split Stance Rotational Lift: Cable | OB | AB SH
-Split Stance Rotational Pull: Cable | OB UB | AB BI
-Split Stance Rotational Push: Cable | OB CH | AB TR SH
-Split Stance Rotational Wood Chop: Cable | OB | AB SH
-Split Stance Overhead Press: Kettlebell | SH | TR ~AB
-Split Stance Wood Chop: Kettlebell | OB | AB SH
-Squat Jacks with Reach: - | QD GL | SH CV | bw
-Stability Push: Cable | OB | AB CH
-Staggered Shotgun Row: - | UB LT | BI ~FA
-Standing Calf Stretch: - | CV |  | time
-Standing Chest Stretch: - | CH | SH | time
-Standing Hamstring Stretch: - | HM |  | time
-Standing Alternating Row: Cable | UB LT | BI ~FA
-Standing Single Arm Rotational Press: Cable | OB | AB CH SH
-Standing Single Arm Rotational Lift: - | OB | AB SH
-Star Jumps: - | QD GL | SH CV | bw
-Star Plank: - | OB AB | SH | time
-Stir the Pot: - | AB | SH | bw
-Chest Dip - Straight Bar: - | CH TR | SH | bw
-Straight Leg Kickback: Cable | GL | HM
-Suitcase Carry: - | FA OB | TP ~AB | time
-Superman/Flutter Kick: - | LB GL | HM | bw
-Swan Dive: - | LB | GL | bw
-Swim: - | LB GL | SH | bw
-Swimming on the Mat: - | LB GL | SH | bw
-T/Y/W Deltoid Fly: Suspension | SH UB | TP ~FA | bw
-Ab Rollout/Fallout: Suspension | AB | LT SH | bw
-Body Saw: Suspension | AB | SH | bw
-Hamstring Runner/Curl: Suspension | HM | GL | bw
-Incline Push Up: Suspension | CH | SH TR ~AB | bw
-Pike: Suspension | AB | SH | bw
-Pistol Squat: Suspension | QD GL | HM | bw
-Plank: Suspension | AB | SH | time
-Power Pull: Suspension | UB LT | BI ~FA | bw
-Pull Up: Suspension | LT | BI UB ~FA | bw
-Tabletop Hip Twist with Bent Knees: - | OB | AB | bw
-Tabletop Stretch: - | LB | SH | time
-Teaser: - | AB | HF | bw
-Teaser/Jackknife: - | AB | HF | bw
-Toe Reaches: - | HM | LB | bw
-Toe Elevated Romanian Deadlift: Barbell | HM GL | LB ~AB
-Torso Twist: - | OB | AB | bw
-Towel Hang: - | FA | LT | time
-Towel Pull Up: - | LT | BI FA | bw
-Towel Pull Up/Hang: - | LT | BI FA | bw
-Triceps Stretch: - | TR |  | time
-Tuck Jump: - | QD GL | CV AB | bw
-Tuck Jump with 180° Twist: - | QD GL | CV AB | bw
-Tuck Planche: - | SH CH | AB TR | time
-Typewriter Pull Up: - | LT | BI UB OB ~FA | bw
-Tyre Flip: - | GL HM QD | LB TP SH ~FA
-Ulnar Deviation: Dumbbell | FA | 
-V-Bar Lat Row: - | UB LT | BI ~FA
-W Drill with Cones: - | QD CV | GL | bw
-Walking Knee Hug: - | HF GL | HM | bw
-Wall Angel: - | SH UB |  | bw
-Wall Chest Stretch: - | CH | SH | time
-Wall Lat Stretch: - | LT |  | time
-Wall Tap Push Up: - | CH | SH TR ~AB | bw
-Lat Pulldown - Wide Neutral Grip: Cable | LT | BI UB ~FA
-Windmill: - | OB | AB | bw
-Windshield Wipers: - | AB OB | HF | bw
-World's Greatest Stretch: - | HF GL | HM SH | time
-X Drill with Cones: - | QD CV | GL | bw
-Yoga Thread the Needle: - | UB | SH OB | time
-Yoke Walk: - | FA TP | QD GL ~AB | time
-Farmer's Walk: Kettlebell | FA TP | ~AB | time
+Sled Rope Row: - | UB LT TP | BI ~FA |  | RH +TE LL +UL MT +BR +BL
+Slider Mountain Climber: - | AB | SH QD | bw | LA +UA +FD +VL +VM
+Sliding Eccentric Leg Curl: - | HM | GL CV | bw | BF IH +GM +GA
+Single Leg Hip Thrust: Smith Machine | GL | HM |  | GM +GE +BF
+Split Squat: Smith Machine | QD GL | HM ~AB |  | VL VM +RF GM +GE +BF
+Snatch Grip Deadlift: Barbell | HM GL LB | TP QD ~FA ~AB |  | BF IH GM +UT +MT +VL +VM
+Soleus Press: - | CV |  |  | SO ~GA
+Speed Skater: - | GL AD | QD | bw | GE +GM AM SA +VL +VM
+Speed Skater with Touchdown: - | GL AD | QD HM | bw | GE +GM AM SA +VL +VM +BF
+Spiderman Mountain Climber: - | AB OB | SH QD | bw | UA LA +FD +VL +VM
+Spiderman Plank Crunch: - | AB OB | SH | bw | UA LA +FD
+Spiderman Push Up: - | CH | SH TR ~AB OB | bw | MC +UC +LC +FD +TL +TA +TM
+Spine Twist/Leg Lift: - | OB | AB | bw | +UA
+Spine Twist/Pulse: - | OB | AB | bw | +UA
+Split Jacks: - | QD GL | CV SH | bw | VL VM +RF GM +GA +FD
+Split Squat Jump: - | QD GL | HM CV | bw | VL VM +RF GM +GE +BF +GA
+Split Stance Alternating Overhead Press: Kettlebell | SH | TR ~AB |  | FD +SD +TA +TM
+Split Stance Rotational Lift: Cable | OB | AB SH |  | +UA +FD
+Split Stance Rotational Pull: Cable | OB UB | AB BI |  | RH +TE +UA +BR +BL
+Split Stance Rotational Push: Cable | OB CH | AB TR SH |  | MC +UC +LC +UA +TA +TM +FD
+Split Stance Rotational Wood Chop: Cable | OB | AB SH |  | +UA +FD
+Split Stance Overhead Press: Kettlebell | SH | TR ~AB |  | FD +SD +TA +TM
+Split Stance Wood Chop: Kettlebell | OB | AB SH |  | +UA +FD
+Squat Jacks with Reach: - | QD GL | SH CV | bw | VL VM +RF GM +FD +GA
+Stability Push: Cable | OB | AB CH |  | +UA +MC
+Staggered Shotgun Row: - | UB LT TP | BI ~FA |  | RH +TE LL +UL MT +BR +BL
+Standing Calf Stretch: - |  |  | time
+Standing Chest Stretch: - |  |  | time
+Standing Hamstring Stretch: - |  |  | time
+Standing Alternating Row: Cable | UB LT TP | BI ~FA |  | RH +TE LL +UL MT +BR +BL
+Standing Single Arm Rotational Press: Cable | OB | AB CH SH |  | +UA +MC +FD +SD
+Standing Single Arm Rotational Lift: - | OB | AB SH |  | +UA +FD
+Star Jumps: - | QD GL | SH CV | bw | VL VM +RF GM +FD +GA
+Star Plank: - | OB AB | SH | time | UA +LA +FD
+Stir the Pot: - | AB | SH | bw | UA LA +FD
+Chest Dip - Straight Bar: - | CH TR | SH | bw | LC +MC TL TA +TM +FD
+Straight Leg Kickback: Cable | GL | HM |  | GM +BF
+Suitcase Carry: - | FA OB | TP ~AB | time | FF +FE +UT
+Superman/Flutter Kick: - | LB GL | HM | bw | GM +BF
+Swan Dive: - | LB | GL | bw | +GM
+Swim: - | LB GL | SH | bw | GM +FD
+Swimming on the Mat: - | LB GL | SH | bw | GM +FD
+T/Y/W Deltoid Fly: Suspension | SH UB | TP ~FA | bw | FD +SD RH +TE +LW
+Ab Rollout/Fallout: Suspension | AB | LT SH | bw | UA LA +LL +FD
+Body Saw: Suspension | AB | SH | bw | UA LA +FD
+Hamstring Runner/Curl: Suspension | HM | GL | bw | BF IH +GM
+Incline Push Up: Suspension | CH | SH TR ~AB | bw | LC +MC ~FD +TL +TA +TM
+Pike: Suspension | AB | SH | bw | LA +UA +FD
+Pistol Squat: Suspension | QD GL | HM | bw | VL VM +RF GM +GE +BF
+Plank: Suspension | AB | SH | time | UA LA +FD
+Power Pull: Suspension | UB LT | BI ~FA | bw | RH +TE LL +UL +BR +BL
+Pull Up: Suspension | LT | BI UB ~FA | bw | UL LL +BR +BL +TE
+Tabletop Hip Twist with Bent Knees: - | OB | AB | bw | +UA
+Tabletop Stretch: - |  |  | time
+Teaser: - | AB | HF | bw | UA LA
+Teaser/Jackknife: - | AB | HF | bw | UA LA
+Toe Reaches: - | HM | LB | bw | BF IH
+Toe Elevated Romanian Deadlift: Barbell | HM GL | LB ~AB |  | BF IH GM
+Torso Twist: - | OB | AB | bw | +UA
+Towel Hang: - | FA | LT | time | FF +FE +LL
+Towel Pull Up: - | LT | BI FA | bw | UL LL +BR +BL +FF
+Towel Pull Up/Hang: - | LT | BI FA | bw | UL LL +BR +BL +FF
+Triceps Stretch: - |  |  | time
+Tuck Jump: - | QD GL | CV AB | bw | VL VM +RF GM +GA +LA
+Tuck Jump with 180° Twist: - | QD GL | CV AB | bw | VL VM +RF GM +GA +UA
+Tuck Planche: - | SH CH | AB TR | time | FD +SD MC +UC +LC +LA +TL +TA +TM
+Typewriter Pull Up: - | LT | BI UB OB ~FA | bw | UL LL +BR +BL +TE
+Tyre Flip: - | GL HM QD | LB TP SH ~FA |  | GM BF IH VL VM +RF +UT +FD
+Ulnar Deviation: Dumbbell | FA |  |  | FF FE
+V-Bar Lat Row: - | UB LT TP | BI ~FA |  | +TE RH LL +UL MT +BR +BL
+W Drill with Cones: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Walking Knee Hug: - | HF GL | HM | bw | GM +BF
+Wall Angel: - | SH UB |  | bw | FD SD RH +TE
+Wall Chest Stretch: - |  |  | time
+Wall Lat Stretch: - |  |  | time
+Wall Tap Push Up: - | CH | SH TR ~AB | bw | MC +UC +LC +FD +TL +TA +TM
+Lat Pulldown - Wide Neutral Grip: Cable | LT | BI UB ~FA |  | UL +LL +BR +BL +TE
+Windmill: - | OB | AB | bw | +UA
+Windshield Wipers: - | AB OB | HF | bw | LA +UA
+World's Greatest Stretch: - |  |  | time
+X Drill with Cones: - | QD CV | GL | bw | VL VM +RF GA ~SO +GM
+Yoga Thread the Needle: - |  |  | time
+Yoke Walk: - | FA TP | QD GL ~AB | time | FF +FE UT MT +VL +VM +GM
+Farmer's Walk: Kettlebell | FA TP | ~AB | time | FF +FE UT +MT
 """
 
 internal val GOOGLE_TABLE: String get() = GOOGLE_TABLE_0

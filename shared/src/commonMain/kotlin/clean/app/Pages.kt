@@ -107,7 +107,7 @@ import clean.core.volumeOf
 import kotlinx.datetime.LocalDate
 import dev.chrisbanes.haze.hazeSource
 
-private val MONTH_TITLE = LocalePattern("MMMM yyyy")
+internal val MONTH_TITLE = LocalePattern("MMMM yyyy")
 private val MONTH_SHORT = LocalePattern("MMM")
 
 /** What a [LinkRow]'s title (or the first part of its line, the date) is on the page its card opens: the same role and [id] there make it one text that travels (see [MorphText]). */
@@ -181,8 +181,9 @@ fun prRollId(row: PrRow): String = "prroll:${row.date}:${row.exercise.replace(',
 @Composable
 fun PrLine(model: AppModel, row: PrRow, rollFrom: Double? = null, onClick: () -> Unit) {
     val kinds = PrKind.entries.filter { it in row.kinds }.joinToString(" · ") { it.label }
-    val unit = model.unitOf(row.exercise)
-    val set = setValues(row.set, unit)
+    val unit = model.shownUnitOf(row.exercise)
+    val rir = model.effortRir
+    val set = setValues(row.set, unit, rir)
     val weight = row.set.weight
     val rolls = rollFrom != null && weight != null && LocalMotion.current
     val roll = remember(rollFrom) { androidx.compose.animation.core.Animatable(if (rolls) 0f else 1f) }
@@ -192,7 +193,7 @@ fun PrLine(model: AppModel, row: PrRow, rollFrom: Double? = null, onClick: () ->
         roll.animateTo(1f, Motion.prRoll())
     }
     val shown = if (rollFrom != null && weight != null && roll.value < 1f) {
-        "${showWeight(rolledWeight(rollFrom, weight, roll.value, unit), unit)} $unit × ${row.set.reps}" + if (row.set.row.rpe.isBlank()) "" else " @${row.set.row.rpe}"
+        "${showWeight(rolledWeight(rollFrom, weight, roll.value, unit), unit)} $unit × ${row.set.reps}" + if (row.set.row.rpe.isBlank()) "" else if (rir) " · " + effortText(row.set.row.rpe, true) else " " + effortText(row.set.row.rpe, false)
     } else set
     LinkRow(
         row.exercise, "${prettyDay(row.date)} · ${row.sidePrefix}$shown", kinds,
@@ -372,7 +373,8 @@ fun PrTimelineScreen(model: AppModel, exercise: String) {
             }
         }
     }
-    val unit = model.unitOf(exercise)
+    val unit = model.shownUnitOf(exercise)
+    val rir = model.effortRir
     val byDate = remember(workouts) { workouts.associateBy { it.date } }
     val months = remember(oldest) { oldest.indices.reversed().groupBy { oldest[it].date.take(7) }.entries.toList() }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("PR history", model::back) }) { padding ->
@@ -397,7 +399,7 @@ fun PrTimelineScreen(model: AppModel, exercise: String) {
                     for (i in indices) item(key = "r$i") {
                         val row = oldest[i]
                         val kinds = PrKind.entries.filter { it in row.kinds }
-                        val set = setValues(row.set, unit)
+                        val set = setValues(row.set, unit, rir)
                         val gain = gains[i]
                         val said = kinds.mapNotNull { k -> gain[k]?.let { gainText(k, it, unit) } }
                         val line = if (said.isEmpty()) "First record" else said.joinToString(" · ")

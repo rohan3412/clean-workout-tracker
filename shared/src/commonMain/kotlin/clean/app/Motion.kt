@@ -359,9 +359,6 @@ object Motion {
      * there is no bounce. [visibilityThreshold] is how near its end it counts as there (a pixel; for a 0..1 share pass something finer).
      */
     fun sheetLeave(visibilityThreshold: Float = 1f): SpringSpec<Float> = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = visibilityThreshold)
-    /** The dock lowering and shortening while a page scrolls down. */
-    const val DOCK_SQUEEZE = 220
-    fun <T> dockSqueeze(): TweenSpec<T> = tween(scaled(DOCK_SQUEEZE), easing = FastOutSlowInEasing)
     /** The plus turning an eighth of a turn into a cross while a sheet is up. */
     const val PLUS_TURN = 220
     fun <T> plusTurn(): TweenSpec<T> = tween(scaled(PLUS_TURN), easing = FastOutSlowInEasing)
