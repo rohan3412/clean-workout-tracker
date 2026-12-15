@@ -179,10 +179,10 @@ class SettingsNow(
         "s-autofill" -> listOf("Warm-up sets · $warm", "Working sets · $working", "Drop sets · $drops")
         "s-during" -> listOf(
             "Suggest what to try · ${word("workout.hint", true)}", "Show PRs during a workout · ${word("workout.prs", true)}", "Celebrate on finishing · ${word("reward.celebrate", true)}", "Summary · ${word("workout.summary", true)}",
-            "RPE on the number pad · ${word("workout.rpe", true)}", "Show the next set · ${word("workout.highlight", true)}", "Shrink finished exercises · ${word("workout.compact", true)}",
+            "RPE on the number pad · ${word("workout.rpe", true)}", "Effort: RPE or RIR · ${if (model.effortRir) "RIR" else "RPE"}", "Weights · ${if (model.keepUnits) "as logged" else "my unit"}", "Show the next set · ${word("workout.highlight", true)}", "Shrink finished exercises · ${word("workout.compact", true)}",
             "Workout on the lock screen · ${word("workout.notif", true)}",
         )
-        "s-consistency" -> listOf("Weekly target · $goal a week", "Current split · ${word("split.on", false)}", "Program PRs · ${word("program.prs", true)}", "Previous from the same slot · ${word("program.slot", true)}")
+        "s-consistency" -> listOf("Weekly target · $goal a week", "Program PRs · ${word("program.prs", true)}", "Previous from the same slot · ${word("program.slot", true)}")
         "s-onerm" -> listOf("Formula · $formula", "Most reps it is used for · ${oneRm.maxReps}", "Factor in RPE · ${word("onerm.rpe", false)}")
         "ap-black" -> listOf("Background · $background", "Pure black background · ${word(clean.core.LOOK_BLACK_KEY, false)}")
         "ap-blur" -> listOf("Blur photos · ${word("photos.blur", false)}", "Lock photos · ${word("photos.lock", false)}")
@@ -210,7 +210,7 @@ fun rememberSettingsNow(model: AppModel): SettingsNow {
     val look by model.look.collectAsState()
     val range by model.defaultSetRange.collectAsState()
     val goals = model.targets.collectAsState().value.orEmpty()
-    val templates by model.templates.collectAsState()
+    val templates by model.plainTemplates.collectAsState()
     val profile by model.profile.collectAsState()
     var now by remember { mutableStateOf(currentLocalDateTime()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = currentLocalDateTime() } }

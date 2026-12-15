@@ -148,11 +148,12 @@ private val NO_SUGGESTION = Suggestion(MuscleUse(), LoadType.NORMAL)
 
 private fun guess(name: String): Suggestion? {
     // A built-in exercise has a definition; only names outside the library are guessed from their words.
-    (libraryExercise(name) ?: canonicalName(name)?.let(::libraryExercise))?.let { return Suggestion(it.muscles, it.loadType) }
+    // Its groups only: the library line's heads reach the exercise through `headsOf`, so a suggestion is never taken for stored heads.
+    (libraryExercise(name) ?: canonicalName(name)?.let(::libraryExercise))?.let { return Suggestion(it.muscles.copy(heads = emptyMap()), it.loadType) }
     // A rule-made variation trains what the exercise it was made from trains.
     variationBase(name)?.let { return suggest(it) }
     // Round 57: any other variation trains what its parent trains, when the parent is known (`Lat Row (Cable) (Single Arm) (Kneeling)`).
-    variationParent(name).takeIf { it != name }?.let { parent -> (libraryExercise(parent) ?: canonicalName(parent)?.let(::libraryExercise))?.let { return Suggestion(it.muscles, it.loadType) } }
+    variationParent(name).takeIf { it != name }?.let { parent -> (libraryExercise(parent) ?: canonicalName(parent)?.let(::libraryExercise))?.let { return Suggestion(it.muscles.copy(heads = emptyMap()), it.loadType) } }
     val words = name.lowercase().replace('-', ' ')
     val muscles = RULES.firstOrNull { (keys, _) -> keys.all { it in words } }?.second
     val load = when {
@@ -287,13 +288,17 @@ fun lastTrained(workouts: List<Workout>, musclesOf: (String) -> MuscleUse): Map<
 fun lastTrainedBySide(workouts: List<Workout>, musclesOf: (String) -> MuscleUse): Map<Side, Map<Muscle, LocalDateTime>> =
     Side.entries.associateWith { lastTrained(workouts, musclesOf, it) }
 
-private fun lastTrained(workouts: List<Workout>, musclesOf: (String) -> MuscleUse, side: Side?): Map<Muscle, LocalDateTime> {
-    val last = HashMap<Muscle, LocalDateTime>()
+private fun lastTrained(workouts: List<Workout>, musclesOf: (String) -> MuscleUse, side: Side?): Map<Muscle, LocalDateTime> =
+    lastTrainedOf(workouts, side) { musclesOf(it).shares.keys }
+
+/** [lastTrained] for any kind of part: [keysOf] says which parts an exercise trains (a muscle's groups, or its heads). */
+internal fun <K> lastTrainedOf(workouts: List<Workout>, side: Side?, keysOf: (String) -> Set<K>): Map<K, LocalDateTime> {
+    val last = HashMap<K, LocalDateTime>()
     for (w in workouts) {
         val t = time(w) ?: continue
         for (b in w.blocks) {
             if (b.sets.withIndex().none { (i, set) -> set.type != SetType.WARMUP && (side == null || b.setSides[i].let { it == null || it == side }) }) continue
-            for (muscle in musclesOf(b.exercise).shares.keys) if (last[muscle]?.let { t > it } != false) last[muscle] = t
+            for (key in keysOf(b.exercise)) if (last[key]?.let { t > it } != false) last[key] = t
         }
     }
     return last
@@ -318,8 +323,10 @@ fun retainedStrengthBySide(workouts: List<Workout>, now: LocalDateTime, musclesO
     return Muscle.entries.associateWith { SideCredit(left.getValue(it), right.getValue(it)) }
 }
 
-private fun retained(last: Map<Muscle, LocalDateTime>, now: LocalDateTime): Map<Muscle, Double> =
-    Muscle.entries.associateWith { muscle ->
+private fun retained(last: Map<Muscle, LocalDateTime>, now: LocalDateTime): Map<Muscle, Double> = retainedOf(Muscle.entries, last, now)
+
+internal fun <K> retainedOf(all: Collection<K>, last: Map<K, LocalDateTime>, now: LocalDateTime): Map<K, Double> =
+    all.associateWith { muscle ->
         val days = last[muscle]?.let { Duration.between(it, now).toMinutes() / 1440.0 } ?: return@associateWith STRENGTH_FLOOR
         if (days <= STRENGTH_FULL_DAYS) 1.0 else maxOf(STRENGTH_FLOOR, 0.5.pow((days - STRENGTH_FULL_DAYS) / STRENGTH_HALF_LIFE_DAYS))
     }
@@ -342,18 +349,27 @@ private fun fatigueSum(
     musclesOf: (String) -> MuscleUse,
     loadOf: LoadOf,
     side: Side? = null,
-): Map<Muscle, Double> {
-    val reference = HashMap<Muscle, Double>()
-    val level = HashMap<Muscle, Double>()
-    val at = HashMap<Muscle, LocalDateTime>()
+): Map<Muscle, Double> = fatigueSumOf(workouts, now, loadOf, side) { musclesOf(it).shares }
+
+/** [fatigueSum] for any kind of part: [sharesOf] gives what share of an exercise each part takes (a muscle's groups, or its heads). */
+internal fun <K> fatigueSumOf(
+    workouts: List<Workout>,
+    now: LocalDateTime,
+    loadOf: LoadOf,
+    side: Side?,
+    sharesOf: (String) -> Map<K, Double>,
+): Map<K, Double> {
+    val reference = HashMap<K, Double>()
+    val level = HashMap<K, Double>()
+    val at = HashMap<K, LocalDateTime>()
     fun decay(from: LocalDateTime, to: LocalDateTime) = 0.5.pow(Duration.between(from, to).toMinutes() / 60.0 / FATIGUE_HALF_LIFE_HOURS)
 
     for (w in workouts.sortedBy { time(it) }) {
         val t = time(w) ?: continue
         if (t < now.minusDays(FATIGUE_SCAN_DAYS) || t > now) continue
-        val stimulus = HashMap<Muscle, Double>()
+        val stimulus = HashMap<K, Double>()
         for ((exercise, blocks) in w.blocks.groupBy { it.exercise }) {
-            val shares = musclesOf(exercise).shares
+            val shares = sharesOf(exercise)
             if (shares.isEmpty()) continue
             val counted = blocks.flatMap { b ->
                 b.sets.withIndex().filter { it.value.type != SetType.WARMUP }.map { (i, set) ->

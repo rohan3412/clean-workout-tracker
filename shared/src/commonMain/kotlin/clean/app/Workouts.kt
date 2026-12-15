@@ -91,6 +91,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.sp
 import clean.core.LoadType
 import clean.core.NoteItem
@@ -266,12 +269,13 @@ private class Searchable(val workout: Workout) {
  * "100 kg = 220.5 lb", and letting go hides it. Nothing is switched or stored. A tap goes on to whatever is under it, as before.
  */
 @Composable
-fun SetValuesText(text: String, kg: Double?, unit: String, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium) {
+fun SetValuesText(text: String, kg: Double?, unit: String, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium, marked: Boolean = false) {
     val peek: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = kg?.takeIf { it > 0.0 }?.let { w ->
         val other = if (unit == "lb") "kg" else "lb"
         ({ Text("${showWeight(w, unit)} $unit = ${showWeight(w, other)} $other", fontWeight = FontWeight.Bold) })
     }
-    HoldPeekBox("unit peek", peek, modifier) { Text(text, style = style) }
+    // [marked]: the weight was logged in the other unit than the profile's, so its unit word is muted and slanted.
+    HoldPeekBox("unit peek", peek, modifier) { Text(markUnit(text, unit, marked), style = style) }
 }
 
 /** `1 PR`, `1.5 PRs`: a left and right workout's count can end in a half. */
@@ -358,8 +362,8 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
     }
     val sideTexts = workout.blocks.mapIndexedNotNull { at, b ->
         if (b.workingCount == 0.0) null
-        else if (b.paired) sidesOf[at]?.toList()?.map { kg -> if (kg == null) NONE else showWeight(kg, model.unitOf(b.exercise)) }
-        else listOf(estimates[at]?.let { showEstimate(it, model.unitOf(b.exercise)) } ?: NONE)
+        else if (b.paired) sidesOf[at]?.toList()?.map { kg -> if (kg == null) NONE else showWeight(kg, model.shownUnitOf(b.exercise)) }
+        else listOf(estimates[at]?.let { showEstimate(it, model.shownUnitOf(b.exercise)) } ?: NONE)
     }.flatten()
     val sideWidth = sideColumnWidth(sideTexts, if (hasPaired) "L 1RM" else "1RM")
     // The cards whose rows travel to these: Progress's History card, or Home's Recent workouts card (name and date only, it has no PR count).
@@ -386,6 +390,7 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
     Section("", Modifier.onPressStart { model.warm(Screen.WorkoutDetail(workout.date)) }, onClick = { model.open(Screen.WorkoutDetail(workout.date)) }, spacing = Space.s, inner = Space.m, outer = Space.xs, hold = workoutHold(model, workout)) {
         Column {
             // Nothing inside the card takes a tap of its own: the lines are too small to aim at, so the whole card opens the workout.
+            ProgramStripe(model, workout)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 // On the History page opened from Progress's History card, the name, the PR badge and the date are what that card's rows travel to.
                 val title = androidx.compose.ui.text.AnnotatedString(shownName(workout.name))
@@ -449,7 +454,7 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
                 val working = block.workingCount
                 if (working == 0.0) continue
                 if (block.paired) {
-                    val unit = model.unitOf(block.exercise)
+                    val unit = model.shownUnitOf(block.exercise)
                     val (left, right) = sidesOf[at] ?: (null to null)
                     fun shown(kg: Double?) = if (kg == null) NONE else showWeight(kg, unit)
                     fun said(side: String, kg: Double?) = if (kg == null) "$side no estimate" else "$side ${showWeight(kg, unit)} ${if (unit == "lb") "pounds" else "kilograms"}"
@@ -462,7 +467,7 @@ fun WorkoutCard(workout: Workout, model: AppModel, volume: Double, records: Doub
                     if (hasPaired) Spacer(Modifier.width(sideWidth))
                     // The best estimate is the figure the workout's page shows on that exercise's best set.
                     if (hasPaired || hasOneRm) MorphText(
-                        androidx.compose.ui.text.AnnotatedString(estimates[at]?.let { showEstimate(it, model.unitOf(block.exercise)) } ?: if (hasPaired) "" else NONE), "est", Modifier.width(sideWidth),
+                        androidx.compose.ui.text.AnnotatedString(estimates[at]?.let { showEstimate(it, model.shownUnitOf(block.exercise)) } ?: if (hasPaired) "" else NONE), "est", Modifier.width(sideWidth),
                         style = LocalTextStyle.current, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1, softWrap = false, id = at.toString(), alignment = Alignment.CenterEnd,
                     )
                 }
@@ -562,18 +567,20 @@ fun RoundHeads(oneRm: Boolean = false) {
  */
 @Composable
 fun RoundRow(model: AppModel, block: Block, round: Round, label: String, kinds: List<Set<PrKind>>, estimate: ((SetItem) -> Double?)? = null, program: List<Set<PrKind>> = emptyList(), onOpen: () -> Unit) {
-    val unit = model.unitOf(block.exercise)
+    val unit = model.shownUnitOf(block.exercise)
+    val other = model.loggedInOtherUnit(block.exercise)
+    val rir = model.effortRir
     val plus = if (model.loadTypeOf(block.exercise) == LoadType.BODYWEIGHT) "+" else ""
     val weightWord = if (unit == "lb") "pounds" else "kilograms"
     fun kindsOf(set: SetItem?): Set<PrKind> = set?.let { s -> kinds.getOrNull(block.sets.indexOfFirst { it === s }) }.orEmpty()
     fun programOf(set: SetItem?): Set<PrKind> = set?.let { s -> program.getOrNull(block.sets.indexOfFirst { it === s }) }.orEmpty()
-    fun shown(set: SetItem): String = (if (set.weight != null && set.reps != null) plus else "") + setValues(set, unit)
+    fun shown(set: SetItem): String = (if (set.weight != null && set.reps != null) plus else "") + setValues(set, unit, rir)
     fun said(side: String, set: SetItem?): String {
         val w = set?.weight
         return when {
             set == null -> "$side not done"
             w != null && set.reps != null -> "$side ${showWeight(w, unit)} $weightWord ${set.reps} reps"
-            else -> "$side ${setValues(set, unit)}"
+            else -> "$side ${setValues(set, unit, rir)}"
         }
     }
     // Halves of one kind are named by the round's label; halves that differ each show their own letter beside the value.
@@ -604,11 +611,11 @@ fun RoundRow(model: AppModel, block: Block, round: Round, label: String, kinds: 
         Text(label, Modifier.width(36.dp), style = MaterialTheme.typography.bodyMedium, color = typeColor(type), fontWeight = FontWeight.Bold)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             halfMark(Side.LEFT)
-            Text(round.left?.let(::shown) ?: "–", style = MaterialTheme.typography.bodyMedium, color = if (round.left == null) muted else Color.Unspecified)
+            Text(markUnit(round.left?.let(::shown) ?: "–", unit, other), style = MaterialTheme.typography.bodyMedium, color = if (round.left == null) muted else Color.Unspecified)
         }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             halfMark(Side.RIGHT)
-            Text(round.right?.let(::shown) ?: "–", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = if (round.right == null) muted else Color.Unspecified)
+            Text(markUnit(round.right?.let(::shown) ?: "–", unit, other), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = if (round.right == null) muted else Color.Unspecified)
             // Only a round done right first says so, quietly.
             if (round.rightFirst) Text("1st", Modifier.padding(start = Space.s), style = MaterialTheme.typography.labelSmall, color = muted)
         }
@@ -657,7 +664,7 @@ fun PrBadges(kinds: Set<PrKind>, modifier: Modifier = Modifier, sides: Map<PrKin
             // Colour alone says matched or new, so the spoken name says it too.
             // Round 55: a seasoned lifter's first session of an exercise is grey too, and says so.
             if (kind in programKinds) ProgramBadge(label, kind in kinds, Modifier.then(if (kind in kinds) Modifier.landing(kind in landing) else Modifier).semantics { contentDescription = if (kind in kinds) "$spoken, new PR, also a program PR" else "$spoken, program PR" }, tight = short)
-            else if (kind.matched) Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = if (kind.first) "$spoken, first time" else "$spoken, matched" }, MaterialTheme.colorScheme.onSurfaceVariant, compact = true, tight = short)
+            else if (kind.matched) Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = if (kind.first) "$spoken, first time" else "$spoken, matched" }, MaterialTheme.colorScheme.onSurfaceVariant, compact = true, tight = short, outlined = kind.first)
             else Badge(label, Modifier.landing(kind in landing).semantics { contentDescription = "$spoken, new PR" }, compact = true, tight = short)
         }
     }
@@ -723,7 +730,9 @@ fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: Lis
     Column(modifier.fillMaxWidth()) {
           for (blockIndex in card) {
             val block = workout.blocks[blockIndex]
-            val unit = model.unitOf(block.exercise)
+            val unit = model.shownUnitOf(block.exercise)
+            val other = model.loggedInOtherUnit(block.exercise)
+            val rir = model.effortRir
             val loadType = model.loadTypeOf(block.exercise)
             val plus = if (loadType == LoadType.BODYWEIGHT) "+" else ""
             val bodyweight = bodyweights.at(workout.date)
@@ -781,7 +790,7 @@ fun WorkoutCardSets(model: AppModel, workout: Workout, card: List<Int>, prs: Lis
                         val estimate = if (w != null && r != null && item.type != SetType.WARMUP) realLoad(loadType, w, bodyweight)?.let { estimate1Rm(it, r, rule.shown(), item.rpe) } else null
                         Row(Modifier.prWash(mine.any { !it.matched })) {
                             Text(setNames.getOrElse(setIndex - 1 - firstSet[blockIndex]) { item.row.setOrder }, Modifier.width(36.dp), style = MaterialTheme.typography.bodyMedium, color = typeColor(item.type), fontWeight = FontWeight.Bold)
-                            SetValuesText((if (w != null && r != null) plus else "") + setValues(item, unit), w, unit, Modifier.weight(1f))
+                            SetValuesText((if (w != null && r != null) plus else "") + setValues(item, unit, rir), w, unit, Modifier.weight(1f), marked = other)
                             if (estimate != null) MorphText(
                                 androidx.compose.ui.text.AnnotatedString(showWeight(roundHalfUp(estimate).toDouble(), unit)), if (setIndex - 1 - firstSet[blockIndex] == bestEstimate) "est" else null,
                                 Modifier.clickable { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }, onPage = true,
@@ -906,4 +915,16 @@ fun WorkoutDetailScreen(model: AppModel, date: String) {
             model.deleteWorkout(date)
         }, danger = true) { confirmDelete = false }
     }
+}
+
+/** Stage 4: a thin stripe in the colour of the program a workout was done in, at the top of its card; nothing for a workout outside every program. */
+@Composable
+private fun ProgramStripe(model: AppModel, workout: Workout) {
+    val of by model.workoutPrograms.collectAsState()
+    val programs by model.programs.collectAsState()
+    val program = of[workout.date]?.let { id -> programs.firstOrNull { it.id == id } } ?: return
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxWidth().padding(bottom = Space.s).height(3.dp).clip(androidx.compose.foundation.shape.CircleShape).background(programColour(program))
+            .testTag("program stripe").semantics { contentDescription = "Done in ${program.name}" },
+    )
 }

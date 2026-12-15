@@ -30,7 +30,9 @@ import clean.core.shortcutsShown
 import clean.core.weekMarks
 import clean.core.TemplateRef
 import clean.core.Workout
+import clean.core.ProgramTemplateRow
 import clean.core.decodeProgram
+import clean.core.rotationOf
 import clean.core.upNextTemplate
 import clean.core.overallName
 import clean.core.todayPlan
@@ -55,8 +57,8 @@ class WidgetData(
     val overalls: Map<String, String> = emptyMap(),
     /** The look's colours as stored (kv `widget.colors`, see [TodayColours]). */
     val colours: String? = null,
-    /** Whether the Current split switch is on (kv `split.on`). */
-    val splitOn: Boolean = false,
+    /** The current program's templates in order (kv `programs.current:<profileId>`), empty for none: what Up next goes round. */
+    val rotation: List<Triple<Long, String, String>> = emptyList(),
     /** The night set of the colours when the theme is "phone" (kv `widget.colors.dark`), else null. */
     val coloursNight: String? = null,
 ) {
@@ -65,10 +67,11 @@ class WidgetData(
             ensureFormats(context)
             val dao = CleanDb.open(context).dao()
             val id = dao.get("active")?.toLongOrNull() ?: return@runBlocking WidgetData(emptyList(), emptyList(), false)
+            val templates = dao.templatesNow(id)
             WidgetData(
-                buildWorkouts(dao.rowsNow(id).map { it.toRow() }), dao.templatesNow(id).map { Triple(it.id, it.name, it.folder) }, dao.get("draft:$id") != null, dao.get("goal.week:$id"),
+                buildWorkouts(dao.rowsNow(id).map { it.toRow() }), templates.filter { it.programId == 0L }.map { Triple(it.id, it.name, it.folder) }, dao.get("draft:$id") != null, dao.get("goal.week:$id"),
                 dao.get("program:$id"), dao.settingsNow(id).filter { it.overall.isNotEmpty() }.associate { it.name to it.overall },
-                dao.get("widget.colors"), dao.get("split.on") == "on", dao.get("widget.colors.dark"),
+                dao.get("widget.colors"), rotationOf(templates.map { ProgramTemplateRow(it.id, it.name, it.programId, it.copyOf, it.position, it.programNote) }, dao.get("programs.current:$id")?.toLongOrNull() ?: 0).map { Triple(it.id, it.name, "") }, dao.get("widget.colors.dark"),
             )
         }
     }
@@ -171,8 +174,8 @@ internal fun upNext(data: WidgetData): List<String> {
         val exists = data.templates.any { it.first == pick.day.templateId }
         return listOf("Up next · program", pick.day.label, note, if (exists) "template:${pick.day.templateId}" else "")
     }
-    // See [upNextTemplate]: with the Current split switch on, the rotation through that folder; off, the template done longest ago among those used lately.
-    val next = upNextTemplate(data.templates.map { TemplateRef(it.first, it.second, it.third) }, data.workouts, data.splitOn, CURRENT_SPLIT, today)
+    // See [upNextTemplate]: with a current program, the rotation through its templates; without one, the template done longest ago among those used lately.
+    val next = upNextTemplate(data.templates.map { TemplateRef(it.first, it.second, it.third) }, data.workouts, data.rotation.map { TemplateRef(it.first, it.second, it.third) }, today)
         ?: return listOf("Up next", "No template yet", "", "")
     return listOf(if (next.fromSplit) "Up next · current split" else "Up next", next.template.name, next.reason, "template:${next.template.id}")
 }

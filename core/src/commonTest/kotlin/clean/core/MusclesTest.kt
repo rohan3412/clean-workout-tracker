@@ -44,7 +44,7 @@ class MusclesTest {
         assertEquals(setOf(Muscle.TRICEPS), suggest("Triceps Extension (Cable)")?.muscles?.primary)
         assertEquals(setOf(Muscle.QUADS), suggest("Leg Extension (Machine)")?.muscles?.primary)
         assertEquals(setOf(Muscle.CALVES), suggest("Seated Calf Raise (Plate Loaded)")?.muscles?.primary)
-        assertEquals(setOf(Muscle.UPPER_BACK, Muscle.LATS), suggest("Iso-Lateral Row (Machine)")?.muscles?.primary)
+        assertEquals(setOf(Muscle.UPPER_BACK, Muscle.LATS, Muscle.TRAPS), suggest("Iso-Lateral Row (Machine)")?.muscles?.primary)
         assertEquals(LoadType.ASSISTED, suggest("Pull Up (Assisted)")?.loadType)
         assertEquals(LoadType.BODYWEIGHT, suggest("Pull Up")?.loadType)
         assertEquals(LoadType.NORMAL, suggest("Crunch (Machine)")?.loadType)

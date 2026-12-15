@@ -281,7 +281,7 @@ private fun programErasInputs(workouts: List<Workout>, entries: List<EraEntry>, 
     listOf(workouts, entries, live, templates, rule, bodyweights, settings)
 
 private fun AppModel.makeProgramEras(workouts: List<Workout>, entries: List<EraEntry>, live: EraEntry?, templates: List<Template>, rule: OneRm, bodyweights: Bodyweights, day: String) =
-    ProgramErasFigures(eraSummaries(workouts, programEras(entries, live, workouts, day), templates.map { SlotTemplate(it.name, it.blocks.map { b -> b.exercise }) }, rule, ::loadTypeOf, bodyweights::at))
+    ProgramErasFigures(eraSummaries(workouts, programEras(entries, live, workouts, day), emptyList(), rule, ::loadTypeOf, bodyweights::at, ::slotTemplatesOf))
 
 fun AppModel.programErasReady(workouts: List<Workout>, entries: List<EraEntry>, live: EraEntry?, templates: List<Template>, rule: OneRm, bodyweights: Bodyweights, settings: Any?, day: String): ProgramErasFigures? =
     pageKept(PROGRAM_ERAS_KEY, programErasInputs(workouts, entries, live, templates, rule, bodyweights, settings, day))

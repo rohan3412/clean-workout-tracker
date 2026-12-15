@@ -10,7 +10,7 @@ import org.junit.Test
 /** Every page reads back as it was written, so the back stack survives the process being killed. */
 class ScreenCodecTest {
     private val pages = listOf(
-        Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies, Screen.Program,
+        Screen.Active, Screen.Settings, Screen.ExerciseSetup, Screen.Chart, Screen.Trends, Screen.Explore, Screen.Bmi, Screen.Trophies,
         Screen.PersonalBests, Screen.History, Screen.Body, Screen.Measurements,
         Screen.Photos, Screen.Moments,
         Screen.TemplateEdit(null), Screen.TemplateEdit(12), Screen.WorkoutDetail("2026-10-01 18:00:00"),
@@ -30,6 +30,8 @@ class ScreenCodecTest {
     @Test
     fun `an unknown page is left out`() {
         assertNull(decodeScreen("NoSuchPage"))
+        // The weekly Program page was removed (stage 3b): a stack saved with it restores without it, so its place is Home or the page below.
+        assertNull(decodeScreen("Program"))
         assertNull(decodeScreen("MuscleDetail\u001FNOT_A_MUSCLE"))
     }
 }

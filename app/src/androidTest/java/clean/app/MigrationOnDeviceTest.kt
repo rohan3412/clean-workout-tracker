@@ -38,6 +38,7 @@ class MigrationOnDeviceTest {
             if (version >= 5) add("`overall` TEXT NOT NULL DEFAULT ''")
             if (version >= 6) add("`noteColor` TEXT NOT NULL DEFAULT ''")
             if (version >= 7) { add("`favourite` INTEGER NOT NULL DEFAULT 0"); add("`rest` INTEGER NOT NULL DEFAULT -1") }
+            if (version >= 9) add("`goal` TEXT NOT NULL DEFAULT ''")
         }
         db.execSQL("CREATE TABLE `exercise_setting` (${columns.joinToString()}, PRIMARY KEY(`profileId`, `name`))")
         if (version >= 2) {
@@ -55,7 +56,7 @@ class MigrationOnDeviceTest {
 
     @Test
     fun everyOlderVersionMigratesToTheCurrentOne() {
-        for (version in 1..8) {
+        for (version in 1..9) {
             context.deleteDatabase(name)
             SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name).apply { parentFile?.mkdirs() }, null).use { create(it, version) }
             val room = Room.databaseBuilder(context, CleanDb::class.java, name).addMigrations(*CleanDb.MIGRATIONS).build()

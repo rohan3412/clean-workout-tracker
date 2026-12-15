@@ -83,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import clean.core.SetItem
@@ -139,8 +140,40 @@ fun duration(seconds: Long): String = clean.core.durationText(seconds)
 fun clock(seconds: Long): String =
     if (seconds >= 3600) "${seconds / 3600}:${clean.core.zeroPad(seconds % 3600 / 60, 2)}:${clean.core.zeroPad(seconds % 60, 2)}" else "${seconds / 60}:${clean.core.zeroPad(seconds % 60, 2)}"
 
-/** `40 × 9`, `12 reps`, `0:59`, `9450 m · 30:32`, whatever the row holds. */
-fun setValues(set: SetItem, unit: String): String {
+/**
+ * How hard a set felt as it is shown (program revamp, stage 2). RPE reads `@8`; with [rir] the reps in reserve read `2 RIR`. RIR is only a way of writing
+ * RPE (RIR n is RPE 10 − n), so the stored value is always RPE and the CSV files do not change. A value that is not a number is shown as it is.
+ */
+fun effortText(rpe: String, rir: Boolean): String {
+    if (!rir) return "@$rpe"
+    val value = parseNumber(rpe) ?: return "@$rpe"
+    return "${shortNumber(10.0 - value)} RIR"
+}
+
+/** What a typed RIR is stored as: RPE 10 − RIR (RIR 2 is "8"). A value that is not a number is kept as it is. */
+fun rirToRpe(rir: String): String = parseNumber(rir)?.let { shortNumber(10.0 - it) } ?: rir
+
+/**
+ * [text] with each standalone [unit] word ("kg" or "lb") written muted and slanted when [marked]: the quiet sign that a weight was logged in the other
+ * unit than the profile's, a difference and not a highlight (program revamp, stage 2). Unmarked it is the text as it was.
+ */
+@Composable
+fun markUnit(text: String, unit: String, marked: Boolean): androidx.compose.ui.text.AnnotatedString {
+    if (!marked) return androidx.compose.ui.text.AnnotatedString(text)
+    val style = androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var at = 0
+        for (m in Regex("\\b" + unit + "\\b").findAll(text)) {
+            append(text.substring(at, m.range.first))
+            withStyle(style) { append(m.value) }
+            at = m.range.last + 1
+        }
+        append(text.substring(at))
+    }
+}
+
+/** `40 × 9`, `12 reps`, `0:59`, `9450 m · 30:32`, whatever the row holds; its effort is read as RPE, or as RIR when [rir]. */
+fun setValues(set: SetItem, unit: String, rir: Boolean = false): String {
     val parts = mutableListOf<String>()
     val w = set.weight
     val r = set.reps
@@ -152,7 +185,7 @@ fun setValues(set: SetItem, unit: String): String {
     set.distance?.let { parts += "${shortNumber(it)} m" }
     if (w == null || r == null) set.seconds?.let { parts += clock(it.toLong()) }
     // How hard the set felt, when that was noted.
-    return parts.joinToString(" · ") + if (set.row.rpe.isBlank()) "" else " @${set.row.rpe}"
+    return parts.joinToString(" · ") + if (set.row.rpe.isBlank()) "" else if (rir) " · " + effortText(set.row.rpe, true) else " " + effortText(set.row.rpe, false)
 }
 
 fun typeName(type: SetType) = when (type) {
@@ -198,8 +231,12 @@ fun BackBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit =
     val back: @Composable () -> Unit = { IconButton(onClick = onBack) { Icon(backIcon(), "Back") } }
     val colours = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent)
     // On the iPhone (audit round 11, P-3) the title is centred and Back is a chevron.
+    val trail = LocalTrail.current
+    Column {
     if (LocalPlatform.current.apple) CenterAlignedTopAppBar(title = titleText, navigationIcon = back, actions = { actions() }, colors = colours)
     else TopAppBar(title = titleText, navigationIcon = back, actions = { actions() }, colors = colours)
+    if (trail != null) Breadcrumb(trail)
+    }
     }
 }
 

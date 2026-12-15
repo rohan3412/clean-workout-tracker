@@ -55,22 +55,23 @@ class HeadsTest {
     @Test
     fun `named cases`() {
         assertEquals(mapOf(SOLEUS to 1.0, GASTROCNEMIUS to MINOR_SHARE), heads("Seated Calf Raise (Machine)"))
-        assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to MINOR_SHARE), heads("Standing Calf Raise (Machine)"))
-        assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to MINOR_SHARE), heads("Calf Press on Seated Leg Press"))
+        assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to SECONDARY_SHARE), heads("Standing Calf Raise (Machine)"))
+        assertEquals(mapOf(GASTROCNEMIUS to 1.0, SOLEUS to SECONDARY_SHARE), heads("Calf Press on Seated Leg Press"))
         assertTrue(heads("Lateral Leg Raises").isEmpty())
         assertTrue(heads("Incline Row (Dumbbell)").isEmpty())
         assertEquals(mapOf(UPPER_CHEST to 1.0, LOWER_CHEST to MINOR_SHARE), heads("Incline Bench Press (Barbell)"))
         assertEquals(mapOf(LOWER_CHEST to 1.0, UPPER_CHEST to MINOR_SHARE), heads("Decline Chest Fly (Cable)"))
         assertEquals(mapOf(TRICEPS_LATERAL to 1.0, TRICEPS_MEDIAL to SECONDARY_SHARE), heads("Triceps Pushdown (Cable) (Rope)"))
-        assertEquals(mapOf(BICEPS_SHORT to 1.0), heads("Preacher Curl (EZ Bar)"))
+        // The rule that gave a preacher curl the short head was dropped (audit 2026-12-14): the name rules say nothing, the library line names both heads.
+        assertTrue(heads("Preacher Curl (EZ Bar)").isEmpty())
         assertEquals(mapOf(FOREARM_EXTENSORS to 1.0), heads("Reverse Wrist Curl (Barbell)"))
         assertEquals(mapOf(FOREARM_FLEXORS to 1.0), heads("Wrist Curl (Barbell)"))
         assertEquals(mapOf(LOWER_ABS to 1.0), heads("Reverse Crunch"))
         assertEquals(mapOf(UPPER_ABS to 1.0), heads("Crunch"))
-        assertEquals(mapOf(BRACHIALIS to 1.0, FOREARM_EXTENSORS to 1.0), heads("Reverse Curl (Barbell)"))
+        assertEquals(mapOf(BRACHIORADIALIS to 1.0, BRACHIALIS to 1.0, FOREARM_EXTENSORS to SECONDARY_SHARE, BICEPS_LONG to SECONDARY_SHARE), heads("Reverse Curl (Barbell)"))
         assertEquals(mapOf(REAR_DELT to 1.0, RHOMBOIDS to SECONDARY_SHARE), heads("Face Pull (Cable)"))
         assertEquals(mapOf(GLUTEUS_MAXIMUS to 1.0), heads("Glute Kickback (Cable)"))
-        assertEquals(mapOf(TRICEPS_LATERAL to 1.0, TRICEPS_LONG to SECONDARY_SHARE), heads("Triceps Kickback (Dumbbell)"))
+        assertEquals(mapOf(TRICEPS_LONG to 1.0, TRICEPS_LATERAL to 1.0, TRICEPS_MEDIAL to SECONDARY_SHARE), heads("Triceps Kickback (Dumbbell)"))
         assertEquals(setOf(BICEPS_FEMORIS, INNER_HAMSTRINGS), heads("Lying Leg Curl (Machine)").keys)
         assertEquals(setOf(RECTUS_FEMORIS, VASTUS_LATERALIS, VASTUS_MEDIALIS), heads("Leg Extension (Machine)").keys)
         // Rule-made variations fall out of the same words.
@@ -114,7 +115,7 @@ class HeadsTest {
         for (m in Muscle.entries) assertEquals(all[m] ?: 0.0, muscleBreakdown(log, null, with, m).exercises.sumOf { it.counted }, 1e-9)
 
         val sets = headSets(log, null, with)
-        assertEquals(3.0 + 2 * MINOR_SHARE, sets.getValue(SOLEUS), 1e-9)
+        assertEquals(3.0 + 2 * SECONDARY_SHARE, sets.getValue(SOLEUS), 1e-9)
         assertEquals(3 * MINOR_SHARE + 2.0, sets.getValue(GASTROCNEMIUS), 1e-9)
         // The mystery exercise names no calf head, so all four of its sets are other work; the heads do not add up to the group.
         assertEquals(4.0, otherWork(CALVES, log, null, with), 1e-9)

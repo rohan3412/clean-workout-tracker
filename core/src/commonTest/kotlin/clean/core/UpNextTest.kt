@@ -15,8 +15,8 @@ class UpNextTest {
     private fun done(name: String, daysAgo: Long) =
         Workout("1", "${today.minusDays(daysAgo)} 18:00:00", name, 3600, emptyList())
 
-    private fun pick(templates: List<TemplateRef>, workouts: List<Workout>, on: Boolean = false, skipped: Set<Long> = emptySet()) =
-        upNextTemplate(templates, workouts, on, "Current split", today, skipped)
+    private fun pick(templates: List<TemplateRef>, workouts: List<Workout>, rotation: List<TemplateRef> = emptyList(), skipped: Set<Long> = emptySet()) =
+        upNextTemplate(templates, workouts, rotation, today, skipped)
 
     @Test fun `the template done longest ago among those used in 28 days`() {
         val next = pick(listOf(push, pull, legs), listOf(done("Push", 3), done("Pull", 20), done("Legs", 40)))
@@ -24,7 +24,7 @@ class UpNextTest {
         assertEquals("last done 20 days ago", next?.reason)
     }
 
-    @Test fun `the split folder is ordinary while the switch is off`() {
+    @Test fun `a folder name means nothing without a current program`() {
         assertEquals(push, pick(listOf(push, legs), listOf(done("Legs", 2), done("Push", 10)))?.template)
     }
 
@@ -53,9 +53,9 @@ class UpNextTest {
         assertEquals(pull, pick(listOf(push, pull), workouts, skipped = setOf(1L, 2L))?.template)
     }
 
-    @Test fun `with the switch on the old rotation decides`() {
-        val next = pick(listOf(push, legs), listOf(done("Legs", 2), done("Push", 10)), on = true)
-        assertEquals(legs, next?.template)
+    @Test fun `a current program rotates in its order`() {
+        val next = pick(listOf(push, pull, legs), listOf(done("Legs", 2), done("Push", 10)), rotation = listOf(push, legs))
+        assertEquals(push, next?.template)
         assertEquals(true, next?.fromSplit)
     }
 }

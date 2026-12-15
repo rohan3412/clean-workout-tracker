@@ -20,7 +20,7 @@ class SettingsIndexTest {
         assertTrue(searchSettings("pure black").any { it.key == "ap-black" })
         assertTrue(searchSettings("colour-blind").any { it.title == "Colour-blind safe colours" })
         assertTrue(searchSettings("restore").any { it.title == "Restore a backup" })
-        assertTrue(searchSettings("current split").any { it.title == "Current split" && it.page == PAGE_TRAINING })
+        assertTrue(searchSettings("current split").none { it.title == "Current split" })
         assertTrue(searchSettings("accent").any { it.title == "Theme" })
         for (name in clean.app.ui.theme.THEMES.keys) assertTrue(name, searchSettings(name.lowercase()).any { it.key == "ap-theme" })
         assertEquals(emptyList<SettingPlace>(), searchSettings("  "))

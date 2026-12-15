@@ -36,7 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import clean.core.Muscle
 import clean.core.SetType
@@ -63,7 +66,7 @@ fun TemplateScreen(model: AppModel, id: Long) {
     val scaleColours = LocalLook.current.scale
     val template = templates.firstOrNull { it.id == id }
     Scaffold(containerColor = pageContainer(), topBar = {
-        BackBar(template?.name ?: "Template", model::back) { if (template != null) TextButton(onClick = { model.open(Screen.TemplateEdit(id)) }) { Text("Edit") } }
+        BackBar(template?.name ?: "Template", model::back) { if (template != null) TextButton(onClick = { model.requestEdit(id) }) { Text("Edit") } }
     }, bottomBar = {
         // Start is the page's one main button, at the bottom.
         if (template != null) MainButton(
@@ -96,14 +99,30 @@ fun TemplateScreen(model: AppModel, id: Long) {
                 val round = lastBlock?.takeIf { it.paired }?.let { bestRound(it.rounds) }
                 val estimates = progressOf(sessions, rule, model.loadTypeOf(b.exercise), bodyweights::at).mapNotNull { it.estimated1Rm }.takeLast(2)
                 val trend = if (estimates.size < 2) "" else if (estimates[1] > estimates[0]) "↑" else if (estimates[1] < estimates[0]) "↓" else "→"
-                TemplateLine(b.exercise, b.sets.count { it != SetType.WARMUP }, (if (round != null) "Last time: " + roundLine(round) { setValues(it, unit) } else best?.let { "Last time: " + setValues(it, unit) }) ?: "Not done yet", trend)
+                TemplateLine(b.exercise, b.sets.count { it != SetType.WARMUP }, (if (round != null) "Last time: " + roundLine(round) { setValues(it, unit, model.effortRir) } else best?.let { "Last time: " + setValues(it, unit, model.effortRir) }) ?: "Not done yet", trend)
             }
         }
         val openOn = { day: LocalDate -> list.lastOrNull { it.day == day.toString() }?.let { model.open(Screen.WorkoutDetail(it.date)) }; Unit }
         fun kg(value: Double) = model.volume(value)
 
         val seen = remember { HashSet<String>() }
+        val program = programOf(model, template)
+        var noting by remember { mutableStateOf(false) }
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            // Stage 3a: the page opens on its program's tag (a copy), when it was last done and how long it usually takes.
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.xs).testTag("template header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    ProgramTag(program)
+                    Text(
+                        listOfNotNull(
+                            list.lastOrNull()?.let { "Last done ${ago(it.date, model.today).lowercase()}" } ?: "Not done yet",
+                            clean.core.templateDurations(list)[template.name]?.let { clean.core.estimateText(it) },
+                            "$working sets",
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             item {
                 // Round 24: the template in three figures; each is as tall as its content.
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = Space.l, vertical = Space.s).settleIn(0), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -115,10 +134,10 @@ fun TemplateScreen(model: AppModel, id: Long) {
                 }
             }
             val usually = clean.core.templateDurations(list)[template.name]
-            if (usually != null || template.folder.isNotEmpty()) item {
+            if (usually != null || program != null) item {
                 Section("Plan", Modifier.settleIn(1)) {
                     usually?.let { LabelValue("Usually takes", clean.core.estimateText(it)) }
-                    if (template.folder.isNotEmpty()) LabelValue("Folder", template.folder)
+                    if (program != null) LabelValue("Note in ${program.name}", template.programNote.ifEmpty { "None" }) { noting = true }
                 }
             }
             item {
@@ -151,6 +170,8 @@ fun TemplateScreen(model: AppModel, id: Long) {
                     }
                 }
             }
+            // Stage 4: this template's own time and progress per exercise, since its program began (a plain template: since it was first done).
+            item { TemplateProgress(model, template, list) }
             if (muscles.isNotEmpty()) item {
                 Section("What it trains", Modifier.settleIn(3)) {
                     val palette = scaleColours
@@ -239,8 +260,44 @@ fun TemplateScreen(model: AppModel, id: Long) {
             }
             item { Spacer(Modifier.height(96.dp)) }
         }
+        // The author's note for this template in its program: the quiet line at the top of the workout started from it.
+        if (noting && program != null) {
+            var note by remember { mutableStateOf(template.programNote) }
+            CleanDialog(
+                onDismissRequest = { noting = false },
+                title = { Text("Note in ${program.name}") },
+                text = { CleanTextField(note, { note = it }, label = { Text("Note") }, placeholder = { Text("Shown at the top of the workout") }, modifier = Modifier.fillMaxWidth().testTag("program note field")) },
+                confirmButton = { TextButton(onClick = { model.save(template.copy(programNote = note)); noting = false }) { Text("Save") } },
+                dismissButton = { TextButton(onClick = { noting = false }) { Text("Cancel") } },
+            )
+        }
     }
 }
 
 /** What a template line's arrow says, for a screen reader; null when it has none. */
 private fun trendWords(trend: String): String? = when (trend) { "↑" -> "up on the session before"; "↓" -> "down on the session before"; "→" -> "level with the session before"; else -> null }
+
+/**
+ * Stage 4: a template's own time and its lifts since its program began (for a copy: the workouts done under its name in the program's eras; for a plain
+ * template: all of those under its name). Nothing while there is none.
+ */
+@Composable
+private fun TemplateProgress(model: AppModel, template: Template, all: List<clean.core.Workout>) {
+    val eras by model.allEras.collectAsState()
+    val programs by model.programs.collectAsState()
+    val rule by model.oneRm.collectAsState()
+    val bodyweights by model.bodyweights.collectAsState()
+    val program = programs.firstOrNull { it.id == template.programId }
+    val mine = remember(all, eras, programs, program) { if (program == null) all else clean.core.workoutsOfEras(clean.core.erasOfProgram(eras, program.id, programs), all) }
+    if (mine.isEmpty()) return
+    val lifts = remember(mine, rule, bodyweights) { clean.core.liftProgress(mine, rule, model::loadTypeOf, bodyweights::at) }
+    val first = mine.first().day
+    val f = remember(mine) { clean.core.programFigures(mine, first, model.today.toString()) }
+    Section(if (program != null) "Since ${program.name} began" else "Progress", Modifier.testTag("template progress")) {
+        LabelValue("Done", if (mine.size == 1) "once" else "${mine.size} times")
+        if (f.averageSeconds > 0) LabelValue("Average time", duration(f.averageSeconds) + if (f.durationTrend != null) " ${trendArrow(f.durationTrend)}" else "")
+        val order = template.blocks.map { it.exercise }
+        for (lift in lifts.sortedBy { l -> order.indexOf(l.exercise).let { if (it < 0) Int.MAX_VALUE else it } }.take(12)) LiftLine(model, lift)
+        Text("The arrow is the change in estimated 1RM from the first session to the last.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

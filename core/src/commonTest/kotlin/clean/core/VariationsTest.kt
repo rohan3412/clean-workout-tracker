@@ -99,7 +99,7 @@ class VariationsTest {
     @Test
     fun `muscles and load type come from the exercise it was made from`() {
         val made = suggest("Lat Pulldown (Machine) (Wide Grip)")!!
-        assertEquals(libraryExercise("Lat Pulldown (Machine)")!!.muscles, made.muscles)
+        assertEquals(libraryExercise("Lat Pulldown (Machine)")!!.muscles.copy(heads = emptyMap()), made.muscles)
         assertEquals(LoadType.NORMAL, made.loadType)
         // The words alone would call this a bodyweight lift.
         assertEquals(LoadType.NORMAL, suggest("Back Extension (Machine) (Lower Back Focus)")?.loadType)

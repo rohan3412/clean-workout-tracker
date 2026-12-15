@@ -82,7 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun ago(date: String?, today: LocalDate): String {
+internal fun ago(date: String?, today: LocalDate): String {
     val day = date?.let(::parseDate)?.toLocalDate() ?: return "Not done yet"
     return when (val days = ChronoUnit.DAYS.between(day, today)) {
         0L -> "Today"
@@ -102,10 +102,12 @@ private fun ago(date: String?, today: LocalDate): String {
 fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
-    val templates by model.templates.collectAsState()
+    val templates by model.plainTemplates.collectAsState()
+    val allTemplates by model.templates.collectAsState()
+    val rotation by model.rotation.collectAsState()
+    val programs by model.programs.collectAsState()
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val workouts by model.workouts.collectAsState()
-    val splitOn by model.splitOn.collectAsState()
-    val plan by model.programToday.collectAsState()
     val skipped = model.skippedTemplates
     // The last time a workout of each name was done, which is when its template was last used.
     val lastDone = remember(workouts) { workouts.associate { it.name to it.date } }
@@ -116,20 +118,26 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
     val query = search.query
     var picking by remember { mutableStateOf(false) }
     var proposing by remember { mutableStateOf(false) }
-    val folders = remember(templates){ templates.map { it.folder }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() } }
-    // The program decides first, else the Up next rule (see [upNextTemplate]).
-    val upNextId = remember(plan, templates, workouts, splitOn, skipped) {
-        plan?.candidates?.firstOrNull { it.day.templateId !in skipped }?.day?.templateId?.takeIf { id -> templates.any { it.id == id } }
-            ?: upNextTemplate(templates.map { it.ref() }, workouts, splitOn, CURRENT_SPLIT, LocalDate.now(), skipped)?.template?.id
+    // Up next goes round the current program (see [upNextTemplate]).
+    val upNextId = remember(templates, workouts, rotation, skipped) {
+        upNextTemplate(templates.map { it.ref() }, workouts, rotation, LocalDate.now(), skipped)?.template?.id
     }
 
-    val open = platform.rememberFilePicker { uri ->
+    // The rotation holds the program's copies; the list shows the plain templates, so the copy's original carries the mark.
+    val upNextShown = upNextId?.let { id -> if (templates.any { it.id == id }) id else allTemplates.firstOrNull { it.id == id }?.let { c -> templates.firstOrNull { it.name == c.name }?.id } }
+
+    /** A program file (Share on a program's page) is told from a templates file by its version key; either may arrive from the picker or another app. */
+    suspend fun readIncoming(uri: String) {
+        val text = try { platform.readFile(uri).decodeToString() } catch (e: Exception) { model.message = "That file could not be read"; return }
+        if ("\"clean_program\"" in text) model.importProgramText(text)?.let { model.openFromSheet(Screen.ProgramPage(it)) }
+        else try { incoming = model.readTemplatesFile(text) } catch (e: Exception) { model.message = "That is not a Clean templates file" }
+    }
+    val open = platform.rememberFilePicker { uri -> if (uri != null) scope.launch { readIncoming(uri) } }
+    // "Import a program" refuses anything that is not a program file, and says why.
+    val openProgram = platform.rememberFilePicker { uri ->
         if (uri != null) scope.launch {
-            try {
-                incoming = model.readTemplatesFile(platform.readFile(uri).decodeToString())
-            } catch (e: Exception) {
-                model.message = "That is not a Clean templates file"
-            }
+            val text = try { platform.readFile(uri).decodeToString() } catch (e: Exception) { model.message = "That file could not be read"; return@launch }
+            model.importProgramText(text)?.let { model.openFromSheet(Screen.ProgramPage(it)) }
         }
     }
     val save = platform.rememberFileSaver("application/json") { uri ->
@@ -139,15 +147,11 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
         }
     }
 
-    // A templates file handed over by another app is read like one picked here.
+    // A file handed over by another app is read like one picked here.
     LaunchedEffect(model.sharedFile) {
         model.sharedFile?.let { uri ->
             model.sharedFile = null
-            try {
-                incoming = model.readTemplatesFile(platform.readFile(uri).decodeToString())
-            } catch (e: Exception) {
-                model.message = "That is not a Clean templates file"
-            }
+            readIncoming(uri)
         }
     }
     // Settings can send the user here to pick a templates file.
@@ -170,9 +174,10 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
         if (menu) Sheet({ menu = false }, "Templates") {
             SheetRow("Make from past workouts", CleanIcons.History) { menu = false; proposing = true }
             SheetRow("Import templates", CleanIcons.Down) { menu = false; open() }
+            SheetRow("Import a program", CleanIcons.Down) { menu = false; openProgram() }
             SheetRow("Export templates", CleanIcons.Up) { menu = false; save("clean_templates_${LocalDate.now()}.json") }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = Space.xxl)) {
+        LazyColumn(Modifier.fillMaxSize().testTag("sheet list"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = Space.xxl)) {
             item {
                 // Round 28: two ways to begin, side by side: nothing planned, or the exercises chosen first.
                 // The two are as tall as each other whatever their lines come to (2026-12-10, L-17: with Inter's own spacing one line fits where the other wraps): the row is as tall as the taller and each fills it.
@@ -181,8 +186,17 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
                     StartCard("Pick exercises", "Choose them first, then start", CleanIcons.Add, Modifier.weight(1f).fillMaxHeight().testTag("start pick")) { picking = true }
                 }
             }
+            // Layout 1B (stage 3a): the programs, then Recent, then the list with its chip; Search narrows the list.
+            item { ProgramCards(model, lastDone) }
+            item { RecentCards(model, lastDone) }
             item { SearchBox(search, "Search templates", Modifier.padding(horizontal = Space.l, vertical = Space.s)) }
-            if (templates.isEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    CleanChip(!showAll, { showAll = false }, { Text("Not in a program") }, Modifier.testTag("chip not in a program"))
+                    CleanChip(showAll, { showAll = true }, { Text("All") }, Modifier.testTag("chip all"))
+                }
+            }
+            if (allTemplates.isEmpty()) {
                 item {
                     Column(Modifier.padding(horizontal = Space.xl, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                         SectionTitle("No templates yet")
@@ -197,15 +211,11 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
                     }
                 }
             }
-            val shown = templates.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
-            if (templates.isNotEmpty() && shown.isEmpty()) item { Text("Nothing matches “${query.trim()}”", Modifier.padding(horizontal = Space.xl, vertical = Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            // Each folder under its name; with the Current split switch on, that folder comes first. Without folders there is one list.
-            val grouped = shown.sortedByDescending { lastDone[it.name] ?: "" }.groupBy { it.folder }
-                .sortedMergedBy(compareBy<String> { it.isEmpty() }.thenBy { !(splitOn && it.equals(CURRENT_SPLIT, ignoreCase = true)) }.thenBy { it.lowercase() })
-            for ((folder, list) in grouped) {
-                item(key = "f:$folder") { SectionTitle(folder.ifEmpty { if (folders.isEmpty()) "Templates" else "No folder" }, Modifier.padding(start = Space.xl, end = Space.xl, top = Space.l)) }
-                items(list, key = { it.id }) { template -> TemplateRow(model, template, lastDone[template.name], folders, template.id == upNextId) }
-            }
+            // Not in a program (the default) lists the plain templates; All lists every template, a program's copies with their tag. A to Z.
+            val shown = (if (showAll) allTemplates else templates).filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }.sortedBy { it.name.lowercase() }
+            if (allTemplates.isNotEmpty() && shown.isEmpty()) item { Text(if (query.isBlank()) "Every template is in a program." else "Nothing matches “${query.trim()}”", Modifier.padding(horizontal = Space.xl, vertical = Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (shown.isNotEmpty()) item(key = "list title") { SectionTitle(if (showAll) "All templates · ${shown.size}" else "Templates · ${shown.size}", Modifier.padding(start = Space.xl, end = Space.xl, top = Space.l)) }
+            items(shown, key = { it.id }) { template -> TemplateRow(model, template, lastDone[template.name], template.id == upNextShown, programs.firstOrNull { it.id == template.programId }) }
         }
     }
 
@@ -220,37 +230,18 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
 /** One template in the Workout sheet: its name, when it was last done and, quietly, whether it is Up next. A tap opens its page; a hold or the ⋮ opens its menu. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, folders: List<String>, upNext: Boolean) {
+private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, upNext: Boolean, program: clean.core.TrainingProgram? = null) {
     val platform = LocalPlatform.current
     var menu by remember { mutableStateOf(false) }
-    var moving by remember { mutableStateOf(false) }
-    if (moving) {
-        var name by remember { mutableStateOf(template.folder) }
-        CleanDialog(
-            onDismissRequest = { moving = false },
-            title = { Text("Folder") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    CleanTextField(name, { name = it }, label = { Text("Folder name") }, placeholder = { Text("Push") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    // "Current split" is always on offer: with its switch on in Settings, Up next goes round the templates in it.
-                    for (f in (listOf(CURRENT_SPLIT) + folders).distinctBy { it.lowercase() }) Text(f, Modifier.fillMaxWidth().clickable { name = f }.padding(vertical = Space.s), color = MaterialTheme.colorScheme.primary)
-                    Text("With “Current split” switched on in Settings, Up next goes round the templates in $CURRENT_SPLIT.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (template.folder.isNotEmpty()) Text("No folder", Modifier.fillMaxWidth().clickable { name = "" }.padding(vertical = Space.s), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            confirmButton = { TextButton(onClick = { model.save(template.copy(folder = name.trim())); moving = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { moving = false }) { Text("Cancel") } },
-        )
-    }
     var deleting by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth()
-            .clickable { model.open(Screen.TemplateStats(template.id)) }
+            .clickable { model.openFromSheet(Screen.TemplateStats(template.id)) }
             .holdMenu(cardShape(), {
                 listOf(
-                    HoldAction("Open", CleanIcons.Forward) { model.open(Screen.TemplateStats(template.id)) },
+                    HoldAction("Open", CleanIcons.Forward) { model.openFromSheet(Screen.TemplateStats(template.id)) },
                     HoldAction("Start", CleanIcons.Play) { model.start(template) },
-                    HoldAction("Edit", CleanIcons.Edit) { model.open(Screen.TemplateEdit(template.id)) },
+                    HoldAction("Edit", CleanIcons.Edit) { model.requestEdit(template.id) },
                     HoldAction("Delete", CleanIcons.Delete, danger = true) { deleting = true },
                 )
             }, peek = { templatePeek(template, lastDone) })
@@ -258,7 +249,10 @@ private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = Space.s)) {
-            Text(template.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Text(template.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                ProgramTag(program)
+            }
             Text(ago(lastDone, model.today), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (upNext) Text("Up next", Modifier.padding(horizontal = Space.s), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -269,8 +263,7 @@ private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, 
     }
     if (menu) Sheet({ menu = false }, template.name) {
         SheetRow("Start", CleanIcons.Play) { menu = false; model.start(template) }
-        SheetRow("Edit", CleanIcons.Edit) { menu = false; model.open(Screen.TemplateEdit(template.id)) }
-        SheetRow("Folder", CleanIcons.Folder, value = template.folder.ifEmpty { "None" }) { menu = false; moving = true }
+        SheetRow("Edit", CleanIcons.Edit) { menu = false; model.requestEdit(template.id) }
         SheetRow("Share as a file", CleanIcons.Share) { menu = false; platform.shareFile("${template.name}.clean.json", model.templatesFile(listOf(template)).encodeToByteArray(), "application/json") }
         SheetGap()
         SheetRow("Delete", CleanIcons.Delete, danger = true) { menu = false; deleting = true }
@@ -297,7 +290,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
         BackBar(if (original == null) "New template" else "Edit template", leave) {
             // A template with no name is called Workout.
             TextButton(enabled = blocks.isNotEmpty(), onClick = {
-                model.save(Template(original?.id ?: 0, name.trim().ifEmpty { "Workout" }, blocks, original?.folder.orEmpty()))
+                model.save(original?.copy(name = name.trim().ifEmpty { "Workout" }, blocks = blocks) ?: Template(0, name.trim().ifEmpty { "Workout" }, blocks))
                 model.back()
             }) { Text("Save") }
         }

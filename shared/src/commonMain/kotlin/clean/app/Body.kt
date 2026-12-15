@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import clean.core.time.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import clean.app.ui.theme.LocalLook
+import clean.core.creditsNoMuscles
 import clean.core.fatigueWord
 import clean.core.Side
 import clean.core.SideCredit
@@ -104,6 +105,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -144,7 +146,7 @@ fun shown(entry: MeasurementEntity, profileUnit: String): String {
 fun BodyScreen(model: AppModel) {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
-    val unset = remember(workouts, settings) { exerciseSummaries(workouts).count { model.musclesOf(it.name).isEmpty && model.loadTypeOf(it.name) != LoadType.CARDIO } }
+    val unset = remember(workouts, settings) { exerciseSummaries(workouts).count { model.musclesOf(it.name).isEmpty && model.loadTypeOf(it.name) != LoadType.CARDIO && !creditsNoMuscles(it.name) } }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Body", model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             if (unset > 0) {
@@ -289,7 +291,7 @@ internal fun measurementChange(values: List<Pair<LocalDate, Double>>, poundsShow
 }
 
 /** The names of up to three muscles at [min] or more, the highest first, for the figure's spoken summary. */
-private fun topMuscles(values: Map<Muscle, Double>, min: Double): String =
+internal fun topMuscles(values: Map<Muscle, Double>, min: Double): String =
     values.entries.filter { it.value >= min }.sortedByDescending { it.value }.take(3).joinToString(", ") { it.key.label }
 
 /** The Fatigue view's colour for a level: red when fatigued, amber while recovering, green when ready. */
@@ -306,10 +308,10 @@ fun SideCredit.of(side: Side) = if (side == Side.LEFT) left else right
 fun sideWord(side: Side) = if (side == Side.LEFT) "left" else "right"
 
 /** A set count to one decimal, with no trailing zero. */
-private fun oneDecimal(value: Double) = shortNumber(roundHalfUp(value * 10) / 10.0)
+internal fun oneDecimal(value: Double) = shortNumber(roundHalfUp(value * 10) / 10.0)
 
 /** How far apart the sides are as a share of the larger, 0 when even; what the Sides view orders its rows by. */
-private fun gapShare(c: SideCredit): Double = maxOf(c.left, c.right).let { if (it <= 0.0) 0.0 else kotlin.math.abs(c.left - c.right) / it }
+internal fun gapShare(c: SideCredit): Double = maxOf(c.left, c.right).let { if (it <= 0.0) 0.0 else kotlin.math.abs(c.left - c.right) / it }
 
 private val MINI_VIEWS = listOf("Balance", "Fatigue", "Strength")
 
@@ -386,6 +388,9 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
     // On Progress the rows are the first few of the view and "All muscles" opens the Body page.
     fun <T> List<T>.top() = if (limit != null) take(limit) else this
     var mode by model.remembered("bodyMode", "Balance")
+    // Simple (the groups, a group's row opening into its heads) or Detailed (every group by its parts, every part on the figure); kept like the view.
+    var detail by model.remembered("bodyDetail", "Simple")
+    val detailed = detail == "Detailed"
     val days = model.muscleDays
     val open = { muscle: Muscle -> model.open(Screen.MuscleDetail(muscle)) }
     val palette = LocalLook.current.scale
@@ -393,6 +398,9 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
     val figures by model.muscleFigures.collectAsState()
     val headData by model.headFigures.collectAsState()
     val sideData by model.muscleSides.collectAsState()
+    val levels by model.headLevels.collectAsState()
+    val setCounts by model.muscleSetCounts.collectAsState()
+    val setRanges by model.setRanges.collectAsState()
     // Worked out off the main thread; fresh figures are asked for each time the card comes on screen.
     LaunchedEffect(Unit) { model.refreshMuscles() }
 
@@ -431,26 +439,37 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
         onPrevious = { modes.getOrNull(modes.indexOf(view) - 1)?.let { slide.dir = -1; mode = it } },
         onNext = { modes.getOrNull(modes.indexOf(view) + 1)?.let { slide.dir = 1; mode = it } },
     )
-    LaunchedEffect(view) { openGroup = null }
+    LaunchedEffect(view, detailed) { openGroup = null }
+    // The Detailed page's rows and figure colours for this view.
+    val d = if (detailed) remember(view, setCounts, headData, sideData, figures, levels, setRanges, days, palette, meaning) {
+        detailView(view, DetailInput(palette, meaning, setCounts, headData, sideData, figures, levels, setRanges, days))
+    } else null
+    // Under the figure in every view, so the figure and the switch stay where they are from one view to the next.
+    val toggle = @Composable { Segmented(listOf("Simple", "Detailed"), detail, { it }) { detail = it } }
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Segmented(modes, view, { it }, morph = "view") { mode = it }
         when (view) {
             "Balance" -> {
                 val sets by model.muscleSetCounts.collectAsState()
                 val max = sets.values.maxOrNull() ?: 0.0
-                Box(swipe) {
+                if (d != null) DetailedFigure(
+                    d, model, open, swipe, lastTrainedLine,
+                    topMuscles(sets, 0.01).let { if (it.isEmpty()) "Body figure: nothing trained" else "Body figure: most worked $it" }, null,
+                ) { m -> sets[m]?.let { setsText(shortNumber(roundHalfUp(it * 10) / 10.0)) } ?: "not trained" }
+                else Box(swipe) {
                     BodyFigure(
                         sets.mapValues { (_, v) -> shade(palette, v / max) }, open,
                         headColours = headColours(palette.first(), true), open = openGroup, onHead = openHead, headTip = headTip, zoomable = true, slide = slide, peekMore = lastTrainedLine,
                         description = topMuscles(sets, 0.01).let { if (it.isEmpty()) "Body figure: nothing trained" else "Body figure: most worked $it" },
                     ) { m -> sets[m]?.let { setsText(shortNumber(roundHalfUp(it * 10) / 10.0)) } ?: "not trained" }
                 }
+                toggle()
                 // The time frame sits under the figure, so the figure stays where it is from one view to the next.
                 Segmented(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
                 Legend("Less", palette, "More", blended = true)
                 val ranked = Muscle.entries.sortedByDescending { sets[it] ?: 0.0 }
                 val ranges by model.setRanges.collectAsState()
-                for (muscle in ranked.top()) {
+                if (d != null) DetailedRows(d.blocks, model) else for (muscle in ranked.top()) {
                     val v = sets[muscle] ?: 0.0
                     // Each bar is the colour its muscle has on the figure.
                     val colour = if (max > 0) shade(palette, v / max) else palette.first()
@@ -469,7 +488,11 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                 // A limb reads its own side's level; for ordinary work the two sides are the muscle's.
                 fun levelOf(m: Muscle, side: Side) = bySide[m]?.of(side) ?: levels[m] ?: 0.0
                 val limbs = Muscle.entries.flatMap { m -> Side.entries.map { (m to it) to colour(levelOf(m, it)) } }.toMap()
-                Box(swipe) {
+                if (d != null) DetailedFigure(
+                    d, model, open, swipe, lastTrainedLine, topMuscles(levels, FATIGUE_RECOVERING).let { if (it.isEmpty()) "Body figure: every muscle ready" else "Body figure: most tired $it" },
+                    { m, s -> fatigueWord(levelOf(m, s)) },
+                ) { m -> fatigueWord(levels[m] ?: 0.0) }
+                else Box(swipe) {
                     BodyFigure(
                         Muscle.entries.associateWith { colour(levels[it] ?: 0.0) }, open,
                         headColours = headColours(openGroup?.let { colour(levels[it] ?: 0.0) } ?: meaning.ready, false), open = openGroup, onHead = openHead, headTip = headTip, zoomable = true, slide = slide, peekMore = lastTrainedLine,
@@ -481,12 +504,13 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         fatigueWord(v)
                     }
                 }
+                toggle()
                 Legend("Fatigued", listOf(meaning.fatigued), "")
                 Legend("Recovering", listOf(meaning.recovering), "")
                 Legend("Ready", listOf(meaning.ready), "")
                 Text("An estimate from the weight and reps of recent sets, against what has been a normal session for each muscle. It fades over about a day and a half.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val worst = { m: Muscle -> maxOf(levels[m] ?: 0.0, levelOf(m, Side.LEFT), levelOf(m, Side.RIGHT)) }
-                for (muscle in Muscle.entries.filter { worst(it) >= 0.05 }.sortedByDescending(worst).top()) {
+                if (d != null) DetailedRows(d.blocks, model) else for (muscle in Muscle.entries.filter { worst(it) >= 0.05 }.sortedByDescending(worst).top()) {
                     val v = levels[muscle] ?: 0.0
                     val l = fatigueWord(levelOf(muscle, Side.LEFT))
                     val r = fatigueWord(levelOf(muscle, Side.RIGHT))
@@ -507,7 +531,11 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                 fun colour(v: Double) = strengthColour(v, meaning, palette)
                 fun levelOf(m: Muscle, side: Side) = bySide[m]?.of(side) ?: strength[m] ?: STRENGTH_FLOOR
                 val limbs = Muscle.entries.filter { it in last }.flatMap { m -> Side.entries.map { (m to it) to colour(levelOf(m, it)) } }.toMap()
-                Box(swipe) {
+                if (d != null) DetailedFigure(
+                    d, model, open, swipe, lastTrainedLine, "Body figure, retained strength",
+                    { m, s -> "${clean.core.percentText(roundHalfUp(levelOf(m, s) * 100))} retained" },
+                ) { m -> "${clean.core.percentText(roundHalfUp((strength[m] ?: STRENGTH_FLOOR) * 100))} retained" }
+                else Box(swipe) {
                     BodyFigure(
                         strength.filterKeys { it in last }.mapValues { (_, v) -> colour(v) }, open,
                         headColours = headColours(openGroup?.let { colour(strength[it] ?: STRENGTH_FLOOR) } ?: meaning.full, false), open = openGroup, onHead = openHead, headTip = headTip, zoomable = true, slide = slide, peekMore = lastTrainedLine,
@@ -515,10 +543,11 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         sideTip = { m, s -> "${clean.core.percentText(roundHalfUp(levelOf(m, s) * 100))} retained" },
                     ) { m -> "${clean.core.percentText(roundHalfUp((strength[m] ?: STRENGTH_FLOOR) * 100))} retained" }
                 }
+                toggle()
                 Legend("Full", listOf(meaning.full) + palette.reversed(), "Faded")
                 Text("Retained strength: full for two weeks after a muscle is trained, then fading until it is trained again. A model, not a measurement.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val faded = { m: Muscle -> minOf(strength[m] ?: 0.0, levelOf(m, Side.LEFT), levelOf(m, Side.RIGHT)) }
-                for (muscle in Muscle.entries.sortedBy(faded).filter { faded(it) < 1.0 }.top()) {
+                if (d != null) DetailedRows(d.blocks, model) else for (muscle in Muscle.entries.sortedBy(faded).filter { faded(it) < 1.0 }.top()) {
                     val v = strength[muscle] ?: STRENGTH_FLOOR
                     if (faded(muscle) >= 1.0) continue
                     val weeks = last[muscle]?.let { Duration.between(it, now).toDays() / 7 }
@@ -542,7 +571,12 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                 val limbs = credits.flatMap { (m, c) -> Side.entries.map { (m to it) to shadeOf(c.of(it)) } }.toMap()
                 // The open group's heads, two bars each, against the group's largest head side.
                 val headLines = openGroup?.let { headSideLines(headData, it) { v -> shade(palette, v) } } ?: emptyList()
-                Box(swipe) {
+                if (d != null) DetailedFigure(
+                    d, model, open, swipe, lastTrainedLine,
+                    biggest?.let { (m, c) -> "Body figure, sides: largest gap ${sideWord(c.shortfall()!!.lagging)} ${m.label.lowercase()}, ${c.shortfall()!!.percent} percent less" } ?: "Body figure, sides: no difference",
+                    { m, s -> credits[m]?.let { setsText(oneDecimal(it.of(s))) } ?: "not trained" },
+                ) { m -> credits[m]?.let { "left ${oneDecimal(it.left)} · right ${oneDecimal(it.right)}" } ?: "not trained" }
+                else Box(swipe) {
                     BodyFigure(
                         credits.mapValues { (_, c) -> shadeOf((c.left + c.right) / 2) }, open,
                         headColours = headLines.mapNotNull { l -> l.head?.let { it to l.colour } }.toMap(), open = openGroup, onHead = openHead, headTip = headTip, zoomable = true, slide = slide, peekMore = lastTrainedLine,
@@ -556,6 +590,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         } ?: "Body figure, sides: no difference",
                     ) { m -> credits[m]?.let { "left ${oneDecimal(it.left)} · right ${oneDecimal(it.right)}" } ?: "not trained" }
                 }
+                toggle()
                 Segmented(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
                 Legend("Less", palette, "More", blended = true)
                 Text("Gap: how far the lagging side is below the larger one, in % of the larger side.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -566,7 +601,7 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                         Modifier.fillMaxWidth().minTouch().clickable { open(m) }.padding(vertical = Space.xs), color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                for ((muscle, c) in ranked.top()) {
+                if (d != null) DetailedRows(d.blocks, model) else for ((muscle, c) in ranked.top()) {
                     val short = c.shortfall()
                     MuscleRow(
                         muscle.label, 0f, "L ${oneDecimal(c.left)} · R ${oneDecimal(c.right)}", shadeOf(maxOf(c.left, c.right)),
@@ -605,17 +640,21 @@ fun Legend(start: String, colors: List<Color>, end: String, blended: Boolean = f
 }
 
 /** One head under its group on the Body tab, or the group's other work when [head] is null; [sided] in the Sides view. */
-private class HeadLine(val head: Head?, val sets: Double, val fraction: Float, val colour: Color, val sided: SidedLine? = null)
+internal class HeadLine(
+    val head: Head?, val sets: Double, val fraction: Float, val colour: Color, val sided: SidedLine? = null,
+    /** The Detailed page's rows say their own value (a fatigue word, weeks since training) and may have a quiet line under them and a spoken form. */
+    val text: String? = null, val note: String? = null, val spoken: String? = null,
+)
 
 /** A head's two sides: each as a share of the group's largest head side, with the colour that side has on the figure. */
-private class SidedLine(val credit: SideCredit, val left: Float, val right: Float, val leftColour: Color, val rightColour: Color)
+internal class SidedLine(val credit: SideCredit, val left: Float, val right: Float, val leftColour: Color, val rightColour: Color)
 
 /** A row's two thin bars in the Sides view: left and right as shares of the larger side of any muscle, each in its side's colour on the figure. */
-private class SideBars(val left: Float, val right: Float, val leftColour: Color, val rightColour: Color)
+internal class SideBars(val left: Float, val right: Float, val leftColour: Color, val rightColour: Color)
 
 /** What opens a group's row: its heads, whether they show, the chevron, and a tap on a line (null is "Other work"). */
 /** [press]: Round 51, as a finger lands on a head's line its page starts working out what it shows (other work: the group's page). */
-private class Opening(val lines: List<HeadLine>, val expanded: Boolean, val toggle: () -> Unit, val open: (Head?) -> Unit, val press: (Head?) -> Unit = {})
+internal class Opening(val lines: List<HeadLine>, val expanded: Boolean, val toggle: () -> Unit, val open: (Head?) -> Unit, val press: (Head?) -> Unit = {})
 
 /**
  * The heads of [group] with sets in the time frame, each coloured by [colourOf] its share of the
@@ -654,7 +693,7 @@ fun ThinBar(fraction: Float, color: Color, height: androidx.compose.ui.unit.Dp, 
  * a pair, left over right; a [note] is a quiet line under the value; [spoken] is the row as one sentence for a screen reader.
  */
 @Composable
-private fun MuscleRow(
+internal fun MuscleRow(
     label: String, fraction: Float, value: String, color: Color, opening: Opening? = null, mark: RangeState? = null,
     bars: SideBars? = null, note: String? = null, spoken: String? = null,
     /** Round 50: as a finger lands, the muscle's page starts working out what it shows. */
@@ -695,33 +734,44 @@ private fun MuscleRow(
             val motion = LocalMotion.current
             AnimatedVisibility(opening.expanded, enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
                 Column {
-                    for (line in opening.lines) {
-                        val sided = line.sided
-                        Row(
-                            Modifier.onPressStart { opening.press(line.head) }.clickable { opening.open(line.head) }.padding(start = Space.l).then(
-                                if (sided != null && line.head != null) Modifier.semantics(mergeDescendants = true) {
-                                    contentDescription = "${line.head.label}, left ${setsText(oneDecimal(sided.credit.left))}, right ${setsText(oneDecimal(sided.credit.right))}"
-                                } else Modifier,
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(line.head?.label ?: "Other work", Modifier.width(80.dp).padding(vertical = Space.xs), style = MaterialTheme.typography.bodyMedium, color = if (line.head != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                            // Each head's bar is the colour it has on the figure; other work has no part of the figure.
-                            if (sided != null) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                                ThinBar(sided.left, sided.leftColour, 3.dp)
-                                ThinBar(sided.right, sided.rightColour, 3.dp)
-                            } else if (line.head != null) LinearProgressIndicator(progress = { line.fraction }, modifier = Modifier.weight(1f).height(4.dp), color = line.colour, trackColor = MaterialTheme.colorScheme.surfaceVariant, drawStopIndicator = {})
-                            else Spacer(Modifier.weight(1f))
-                            Text(
-                                sided?.let { "L ${oneDecimal(it.credit.left)} · R ${oneDecimal(it.credit.right)}" } ?: setsText(shortNumber(roundHalfUp(line.sets * 10) / 10.0)),
-                                Modifier.width(100.dp).padding(start = Space.s), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                            )
-                            Spacer(Modifier.width(48.dp))
-                        }
-                    }
+                    for (line in opening.lines) PartRow(line, { opening.press(line.head) }) { opening.open(line.head) }
                 }
             }
         }
+    }
+}
+
+/**
+ * One part of a group: a head's line under its group's row (a bar in the colour it has on the figure and its value), or the group's
+ * other work when [HeadLine.head] is null. Under an opened row on the Body page and in every group of the Detailed one.
+ */
+@Composable
+internal fun PartRow(line: HeadLine, onPress: () -> Unit, onClick: () -> Unit) {
+    val sided = line.sided
+    Column {
+        Row(
+            Modifier.onPressStart(onPress).clickable(onClick = onClick).padding(start = Space.l).then(
+                if (line.spoken != null) Modifier.semantics(mergeDescendants = true) { contentDescription = line.spoken }
+                else if (sided != null && line.head != null) Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = "${line.head.label}, left ${setsText(oneDecimal(sided.credit.left))}, right ${setsText(oneDecimal(sided.credit.right))}"
+                } else Modifier,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(line.head?.label ?: "Other work", Modifier.width(80.dp).padding(vertical = Space.xs), style = MaterialTheme.typography.bodyMedium, color = if (line.head != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            // Each head's bar is the colour it has on the figure; other work has no part of the figure.
+            if (sided != null) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
+                ThinBar(sided.left, sided.leftColour, 3.dp)
+                ThinBar(sided.right, sided.rightColour, 3.dp)
+            } else if (line.head != null) LinearProgressIndicator(progress = { line.fraction }, modifier = Modifier.weight(1f).height(4.dp), color = line.colour, trackColor = MaterialTheme.colorScheme.surfaceVariant, drawStopIndicator = {})
+            else Spacer(Modifier.weight(1f))
+            Text(
+                line.text ?: sided?.let { "L ${oneDecimal(it.credit.left)} · R ${oneDecimal(it.credit.right)}" } ?: setsText(shortNumber(roundHalfUp(line.sets * 10) / 10.0)),
+                Modifier.width(100.dp).padding(start = Space.s), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.width(48.dp))
+        }
+        if (line.note != null) Text(line.note, Modifier.fillMaxWidth().padding(end = 48.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -847,7 +897,8 @@ private const val BREATH_BRIGHTEN = 0.4f
  *
  * With [open] a group, its heads are drawn over it in [headColours] (a head without a colour is not
  * drawn) and every other group steps back to 40%. Only then do heads take taps: [onHead], through
- * [headTip] in the same way as a muscle's.
+ * [headTip] in the same way as a muscle's. With [allHeads] (the Detailed Body page) every head is drawn at once and takes taps, a head
+ * with no colour in the neutral of an untrained muscle, and no group steps back.
  *
  * A part that lies on one side of the body is shaded from [sideColours] (or [headSideColours] for a head) where it has an
  * entry, so the two limbs of a muscle can read differently; otherwise from [colors] as before. A tap on such a limb names the
@@ -861,6 +912,7 @@ private const val BREATH_BRIGHTEN = 0.4f
 fun BodyFigure(
     colors: Map<Muscle, Color>, onTap: ((Muscle) -> Unit)? = null,
     headColours: Map<Head, Color> = emptyMap(), open: Muscle? = null, onHead: ((Head) -> Unit)? = null, headTip: ((Head) -> String)? = null,
+    allHeads: Boolean = false,
     sideColours: Map<Pair<Muscle, Side>, Color> = emptyMap(), headSideColours: Map<Pair<Head, Side>, Color> = emptyMap(),
     sideTip: ((Muscle, Side) -> String)? = null, headSideTip: ((Head, Side) -> String)? = null,
     zoomable: Boolean = false, onZoom: ((Float) -> Unit)? = null,
@@ -902,7 +954,7 @@ fun BodyFigure(
     // The colours ease over when something opens or changes; without animations they snap.
     val motion = LocalMotion.current
     val spec = if (motion) Motion.short<Color>() else snap()
-    val heads = Head.entries.associateWith { animateColorAsState(headColours[it] ?: Color.Transparent, spec, label = "head").value }
+    val heads = Head.entries.associateWith { animateColorAsState(headColours[it] ?: if (allHeads) neutral else Color.Transparent, spec, label = "head").value }
     // A swipe slides the colours in from the side: one run for each change of colours, started in composition so its first frame is
     // already the old colours (no frame of the new ones first). Without a swipe, or without animations, the colours change as they did.
     val layer = SlideLayer(colors, sideColours)
@@ -954,7 +1006,7 @@ fun BodyFigure(
         // Later outlines are drawn on top, so the last match is the one under the finger. A head
         // is under it only when its group is open and it is drawn.
         val part = (if (back) figure.back else figure.front).lastOrNull {
-            it.muscle != null && it.region.contains(x, y) && (it.head == null || (it.muscle == opened && it.head in headsShown))
+            it.muscle != null && it.region.contains(x, y) && (it.head == null || allHeads || (it.muscle == opened && it.head in headsShown))
         } ?: return null
         val target: Any = part.head ?: part.muscle!!
         // A limb that has its own colour and tip is named by its side.
@@ -969,7 +1021,9 @@ fun BodyFigure(
         // A double tap would delay every single tap, so it is listened for only while there is something to undo.
         // Only the live figure glides between pages; a small copy sits inside a card, which opens into its page as a whole.
         // The same figure on a card and on the page that card opens: it moves and grows between the two, as one thing.
-        Canvas(Modifier.morphs("figure", same = true).onGloballyPositioned { val at = it.positionInRoot(); origin[0] = at.x; origin[1] = at.y }.semantics { contentDescription = description; role = Role.Image }.fillMaxWidth().aspectRatio(2 * VIEW_WIDTH / VIEW_HEIGHT).onSizeChanged { canvasWidth = it.width }.then(
+        Canvas(Modifier.morphs("figure", same = true).onGloballyPositioned { val at = it.positionInRoot(); origin[0] = at.x; origin[1] = at.y }.semantics { contentDescription = description; role = Role.Image }
+            // With every head drawn, an untrained one is painted over its group's colour in place of blending with it, so the canvas is composed as one layer.
+            .then(if (allHeads) Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen } else Modifier).fillMaxWidth().aspectRatio(2 * VIEW_WIDTH / VIEW_HEIGHT).onSizeChanged { canvasWidth = it.width }.then(
             // Round 18: holding on a muscle shows its card above the finger, sliding on updates it, lifting dismisses; the held touch is not a tap.
             if (!interactive) Modifier else Modifier.holdAndSlide(
                 key = zoomed,
@@ -1049,10 +1103,11 @@ fun BodyFigure(
                     for (part in parts) {
                         if (part.head != null) {
                             val colour = heads.getValue(part.head)
-                            if (part.muscle == open && colour.alpha > 0f) {
+                            if ((allHeads || part.muscle == open) && colour.alpha > 0f) {
                                 // A head's colour on its own side fades in with the head's.
                                 val own = part.side?.let { headSideShown[part.head!! to it] }
-                                drawPath(part.path, if (own != null) own.copy(alpha = own.alpha * colour.alpha) else colour)
+                                val trained = headsShown[part.head] != null || own != null
+                                drawPath(part.path, if (own != null) own.copy(alpha = own.alpha * colour.alpha) else colour, blendMode = if (allHeads && !trained) androidx.compose.ui.graphics.BlendMode.Src else androidx.compose.ui.graphics.BlendMode.SrcOver)
                             }
                         } else {
                             val own = part.muscle?.let { m -> part.side?.let { sideShown[m to it] } }
@@ -1156,7 +1211,7 @@ fun ExerciseSetupScreen(model: AppModel) {
     val workouts by model.workouts.collectAsState()
     val settings by model.settings.collectAsState()
     val unset = remember(workouts, settings) {
-        exerciseSummaries(workouts).filter { model.musclesOf(it.name).isEmpty && model.loadTypeOf(it.name) != LoadType.CARDIO }
+        exerciseSummaries(workouts).filter { model.musclesOf(it.name).isEmpty && model.loadTypeOf(it.name) != LoadType.CARDIO && !creditsNoMuscles(it.name) }
     }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Muscles to set", model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {

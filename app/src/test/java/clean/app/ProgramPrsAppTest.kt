@@ -80,10 +80,10 @@ class ProgramPrsAppTest {
             dao.put(Kv(clean.core.LOOK_DONE_KEY, "1"))
             dao.put(Kv(clean.core.LOOK_ACCENT_KEY, "Cobalt"))
             dao.put(Kv(clean.core.LOOK_V2_KEY, "1"))
-            if (splitOn) dao.put(Kv("split.on", "on"))
             if (!programPrs) dao.put(Kv("program.prs", "off"))
             dao.put(TemplateEntity(profileId = profile, name = "Push A", blocks = blocks(bench, incline, pushdown), folder = CURRENT_SPLIT))
             dao.put(TemplateEntity(profileId = profile, name = "Pull A", blocks = blocks(pulldown), folder = CURRENT_SPLIT))
+            dao.migratedSplit(profile, listOf("Push A", "Pull A"), current = splitOn)
             val rows = ArrayList<WorkoutRow>()
             fun row(n: Int, daysAgo: Long, name: String, exercise: String, kg: Double, reps: Int) =
                 rows.add(WorkoutRow(n.toString(), at(daysAgo), name, "3600", exercise, "1", decimalText(kg), reps.toString(), "", "", "", "", ""))
@@ -179,7 +179,7 @@ class ProgramPrsAppTest {
         launch()
         openNewest()
         assertTrue(described("program PR") > 0)
-        go { model.setOption("split.on", "off") }
+        go { model.setCurrentProgram(null) }
         waitReal("program PRs gone") { model.programPrs.value.kinds.isEmpty() }
         settle()
         assertEquals(0, described("program PR"))
@@ -189,7 +189,7 @@ class ProgramPrsAppTest {
         settle()
         assertEquals(0, described("program PR"))
         // Switched on again, they come back: nothing about them was stored.
-        go { model.setOption("split.on", "on") }
+        go { model.setCurrentProgram(model.programs.value.first { it.name == CURRENT_SPLIT }.id) }
         waitReal("program PRs back") { model.programPrs.value.kinds.isNotEmpty() }
     }
 
@@ -274,7 +274,7 @@ class ProgramPrsAppTest {
         fun stored() = decodeEras(runBlocking { Repo(CleanDb.open(ApplicationProvider.getApplicationContext<android.app.Application>())).dao.get("program.eras:$profile") })
         waitReal("the first era", 60_000) { stored().isNotEmpty() }
         assertEquals(setOf("Push A", "Pull A"), stored().last().templates.toSet())
-        go { model.setOption("split.on", "off") }
+        go { model.setCurrentProgram(null) }
         waitReal("the stop", 60_000) { stored().last().stopped }
         assertEquals(2, stored().size)
     }

@@ -162,7 +162,10 @@ fun PersonalBestsScreen(model: AppModel) {
                     if (!whole) TopFirstProbe.bests = maxOf(TopFirstProbe.bests, index + 1)
                     val r = lift.record
                     val w = r.weight
-                    val set = (if (w != null && r.reps != null) "${lift.sign}${showWeight(w, lift.unit)} ${lift.unit} × ${r.reps} · " else "") + prettyDay(r.date)
+                    // Program revamp, stage 2: every lift in the profile's unit (or the unit it is logged in, with that setting), a weight logged in the other unit marked.
+                    val unit = model.shownUnitOf(lift.name)
+                    val other = model.loggedInOtherUnit(lift.name)
+                    val set = (if (w != null && r.reps != null) "${lift.sign}${showWeight(w, unit)} ${unit} × ${r.reps} · " else "") + prettyDay(r.date)
                     // The line opens the exercise on its PRs.
                     // Round 19: holding the line peeks at the workout the record was set in.
                     val setIn = byDate[r.date]
@@ -174,23 +177,23 @@ fun PersonalBestsScreen(model: AppModel) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             MorphText(androidx.compose.ui.text.AnnotatedString(lift.name), "pr:name", onPage = true, id = lift.name)
-                            Text(set, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(markUnit(set, unit, other), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             // 2026-12-10 (audit D-12): a lift that has stalled says so, quietly, in grey (no colour; the exercise page's "Stalled" section has the advice).
                             if (lift.stalled) Text("No new best in 5 sessions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             // Done left and right: each side's own best under the weaker side's.
                             if (lift.sided) {
-                                fun side(r: Record?) = r?.let { showWeight(roundHalfUp(it.value * 10) / 10.0, lift.unit) }
+                                fun side(r: Record?) = r?.let { showWeight(roundHalfUp(it.value * 10) / 10.0, unit) }
                                 val l = side(lift.left)
                                 val rt = side(lift.right)
                                 Text(
-                                    sidesLine(l, rt).orEmpty(), Modifier.semantics { contentDescription = "${sidesSpoken(l, rt)} ${lift.unit}" },
+                                    sidesLine(l, rt).orEmpty(), Modifier.semantics { contentDescription = "${sidesSpoken(l, rt)} ${unit}" },
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                         if (lift.history.size >= 2) Sparkline(lift.sparkHistory, Modifier.width(64.dp), height = 28.dp, minSpan = clean.core.liftSparkSpan(lift.sparkHistory))
                         Text(
-                            "${countUpOnce(seen, "lift:${lift.name}", 0, lift.record.value) { v -> showWeight(roundHalfUp(v * 10) / 10.0, lift.unit) }} ${lift.unit}", fontWeight = FontWeight.Bold,
+                            markUnit("${countUpOnce(seen, "lift:${lift.name}", 0, lift.record.value) { v -> showWeight(roundHalfUp(v * 10) / 10.0, unit) }} ${unit}", unit, other), fontWeight = FontWeight.Bold,
                             style = LocalTextStyle.current,
                         )
                     }
@@ -217,7 +220,7 @@ fun PersonalBestsScreen(model: AppModel) {
                         Row(
                             Modifier.fillMaxWidth().onPressStart { model.warm(Screen.WorkoutDetail(row.date)) }.clickable { model.open(Screen.WorkoutDetail(row.date)) }
                                 .then(if (row.side == null) Modifier else Modifier.semantics(mergeDescendants = true) {
-                                    contentDescription = "${row.exercise}, ${prettyDay(row.date)}, ${row.sideWord}set ${setValues(row.set, model.unitOf(row.exercise))}, " +
+                                    contentDescription = "${row.exercise}, ${prettyDay(row.date)}, ${row.sideWord}set ${setValues(row.set, model.shownUnitOf(row.exercise), model.effortRir)}, " +
                                         PrKind.entries.filter { it in row.kinds }.joinToString(", ") { it.label }
                                 })
                                 .padding(horizontal = Space.l, vertical = Space.s),
@@ -225,7 +228,7 @@ fun PersonalBestsScreen(model: AppModel) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(row.exercise)
-                                Text("${prettyDay(row.date)} · ${row.sidePrefix}${setValues(row.set, model.unitOf(row.exercise))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(markUnit("${prettyDay(row.date)} · ${row.sidePrefix}${setValues(row.set, model.shownUnitOf(row.exercise), model.effortRir)}", model.shownUnitOf(row.exercise), model.loggedInOtherUnit(row.exercise)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             PrBadges(row.kinds)
                         }
