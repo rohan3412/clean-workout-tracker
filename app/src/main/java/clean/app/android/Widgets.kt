@@ -93,19 +93,34 @@ abstract class CleanWidget : AppWidgetProvider() {
     abstract fun content(data: WidgetData): List<String>
 
     /** Everything this widget shows from [data], as text (Round 48): when the app's refresh finds it the same as last drawn, the widget is left alone. */
-    open fun signature(data: WidgetData): String = content(data).joinToString("\u0001")
+    open fun signature(data: WidgetData): String = content(data).joinToString("\u0001") + "\u0001" + lookSignature(data)
 
-    /** Draws this widget on each of [ids] from [data], which the caller has already read. */
-    open fun render(context: Context, manager: AppWidgetManager, ids: IntArray, data: WidgetData) {
+    /** The widget as it is drawn from [data]: the shared card in the look's colours (by day and by night), three lines of text and a tap. */
+    open fun build(context: Context, data: WidgetData): RemoteViews {
+        ensureFormats(context)
         val (title, main, small, action) = content(data)
         val views = RemoteViews(context.packageName, R.layout.widget)
+        val look = Look.of(data)
         views.setTextViewText(R.id.widget_title, title)
         views.setTextViewText(R.id.widget_main, main)
         views.setTextViewText(R.id.widget_small, small)
+        look.paint(views, R.id.widget_bg, "setColorFilter") { it.page }
+        look.paint(views, R.id.widget_title, "setTextColor") { it.muted }
+        look.paint(views, R.id.widget_main, "setTextColor") { it.text }
+        look.paint(views, R.id.widget_small, "setTextColor") { it.accent }
         val open = Intent(context, MainActivity::class.java).putExtra("widget", action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, javaClass.name.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        return views
+    }
+
+    /** Draws this widget on each of [ids] from [data], which the caller has already read. */
+    open fun render(context: Context, manager: AppWidgetManager, ids: IntArray, data: WidgetData) {
+        val views = build(context, data)
         for (id in ids) manager.updateAppWidget(id, views)
     }
+
+    /** What [build] draws from besides [content]: the look's colours, day and night. */
+    open fun lookSignature(data: WidgetData): String = "${data.colours}\u0001${data.coloursNight}"
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         WidgetMidnight.schedule(context)
@@ -197,6 +212,27 @@ class TodayColours(val page: Int, val raised: Int, val text: Int, val muted: Int
 private fun withAlpha(colour: Int, alpha: Int) = (colour and 0x00FFFFFF) or (alpha shl 24)
 
 /**
+ * The look's colours for a widget: the day set, and from Android 12 the night set too when the theme is "phone" (the launcher picks the set
+ * itself when the phone's mode changes). [paint] sets a colour through [method] of a view as [colour] picks it from a set.
+ */
+internal class Look(val day: TodayColours, val night: TodayColours?) {
+    companion object {
+        fun of(data: WidgetData) = Look(TodayColours.of(data.colours), if (Build.VERSION.SDK_INT >= 31) TodayColours.ofNight(data.coloursNight) else null)
+    }
+
+    fun paint(views: RemoteViews, id: Int, method: String, colour: (TodayColours) -> Int) {
+        if (night != null && Build.VERSION.SDK_INT >= 31) views.setColorInt(id, method, colour(day), colour(night)) else views.setInt(id, method, colour(day))
+    }
+}
+
+/** The Today layout for a widget [widthDp] by [heightDp] (a cell is about 73 dp): name and button only, plus the week's dots, plus the streak and the week line. */
+internal fun todayLayoutFor(widthDp: Int, heightDp: Int): Int = when {
+    widthDp < 250 -> R.layout.widget_today_2x1
+    heightDp < 110 -> R.layout.widget_today_4x1
+    else -> R.layout.widget_today
+}
+
+/**
  * Today's template and a Start button, the seven days of the week and the week streak, in the colours of the look (stored by the
  * app whenever the look changes). The slot is the one the Today card shows; with a workout running the button reads Resume.
  */
@@ -209,11 +245,6 @@ class TodayWidget : CleanWidget() {
         R.id.day4_letter to R.id.day4_dot, R.id.day5_letter to R.id.day5_dot, R.id.day6_letter to R.id.day6_dot,
     )
 
-    override fun render(context: Context, manager: AppWidgetManager, ids: IntArray, data: WidgetData) {
-        val views = build(context, data)
-        for (id in ids) manager.updateAppWidget(id, views)
-    }
-
     /** What [build] draws from: the slot, the streak, the week's dots and the look's colours. */
     override fun signature(data: WidgetData): String {
         val today = LocalDate.now()
@@ -222,22 +253,28 @@ class TodayWidget : CleanWidget() {
         return listOf(data.inProgress, upNext(data), streak, marks, data.colours, data.coloursNight).joinToString("\u0001")
     }
 
-    /** The widget as it is drawn from [data]. */
-    internal fun build(context: Context, data: WidgetData): RemoteViews {
+    /** The widget as it is drawn from [data]: on Android 12 and later all three layouts, the launcher picking by the size it gives the widget; before, the 4 by 2 one. */
+    override fun build(context: Context, data: WidgetData): RemoteViews =
+        if (Build.VERSION.SDK_INT >= 31) RemoteViews(mapOf(
+            android.util.SizeF(110f, 40f) to fill(context, data, R.layout.widget_today_2x1),
+            android.util.SizeF(250f, 40f) to fill(context, data, R.layout.widget_today_4x1),
+            android.util.SizeF(250f, 110f) to fill(context, data, R.layout.widget_today),
+        )) else fill(context, data, R.layout.widget_today)
+
+    /** The layout for a widget of this size, drawn from [data]. */
+    internal fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int): RemoteViews = fill(context, data, todayLayoutFor(widthDp, heightDp))
+
+    private fun fill(context: Context, data: WidgetData, layout: Int): RemoteViews {
         ensureFormats(context)
-        val colours = TodayColours.of(data.colours)
-        // With the theme "phone" a night set is stored too; from Android 12 the launcher picks the set itself when the phone's mode changes.
-        val night = if (Build.VERSION.SDK_INT >= 31) TodayColours.ofNight(data.coloursNight) else null
+        val look = Look.of(data)
         val next = upNext(data)
         val today = LocalDate.now()
         val running = data.inProgress
         val action = if (running) "workout" else next[3].ifEmpty { "start" }
-        val streak = consistency(data.workouts, targetsOrDefault(decodeTargets(data.goal), data.workouts, today), today).streak.length
-        val views = RemoteViews(context.packageName, R.layout.widget_today)
-        /** Sets a colour through [method] of the view, as [colour] picks it from a set (the night set too when there is one). */
-        fun paint(id: Int, method: String, colour: (TodayColours) -> Int) {
-            if (night != null && Build.VERSION.SDK_INT >= 31) views.setColorInt(id, method, colour(colours), colour(night)) else views.setInt(id, method, colour(colours))
-        }
+        val c = consistency(data.workouts, targetsOrDefault(decodeTargets(data.goal), data.workouts, today), today)
+        val streak = c.streak.length
+        val views = RemoteViews(context.packageName, layout)
+        fun paint(id: Int, method: String, colour: (TodayColours) -> Int) = look.paint(views, id, method, colour)
         paint(R.id.today_bg, "setColorFilter") { it.page }
         paint(R.id.today_pill, "setColorFilter") { it.accent }
         views.setTextViewText(R.id.today_title, if (running) "In progress" else "Today")
@@ -245,6 +282,8 @@ class TodayWidget : CleanWidget() {
         views.setTextViewText(R.id.today_streak, "$streak wk streak")
         paint(R.id.today_streak, "setTextColor") { it.accent }
         views.setContentDescription(R.id.today_streak, "$streak week streak")
+        views.setTextViewText(R.id.today_week_line, "${c.now.count} of ${c.now.target} this week")
+        paint(R.id.today_week_line, "setTextColor") { it.muted }
         views.setTextViewText(R.id.today_name, if (running) "Workout" else next[1])
         paint(R.id.today_name, "setTextColor") { it.text }
         views.setTextViewText(R.id.today_note, if (running) "one is in progress" else next[2])
