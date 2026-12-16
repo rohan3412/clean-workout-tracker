@@ -59,7 +59,16 @@ class WidgetData(
     val coloursNight: String? = null,
     /** The running workout as stored (kv `draft:<profileId>`), null for none: its name, start and sets are what Workout live shows. */
     val draftJson: String? = null,
+    /** The profile's unit, `kg` or `lb`. */
+    val unit: String = "kg",
+    /** Kv `units.keep` is "on": weights show in the unit each exercise is logged in. */
+    val keepUnits: Boolean = false,
+    /** The unit an exercise is logged in where it differs from the profile's, by exercise name. */
+    val units: Map<String, String> = emptyMap(),
 ) {
+    /** The unit a weight of [exercise] is shown in, as the app's History and exercise pages choose it (`AppModel.shownUnitOf`). */
+    fun shownUnitOf(exercise: String): String = if (keepUnits) units[exercise] ?: unit else unit
+
     /** The running workout, null when none runs or it cannot be read. */
     val draft: Draft? by lazy { draftJson?.let { runCatching { Draft.fromJson(it) }.getOrNull() } }
 
@@ -70,10 +79,12 @@ class WidgetData(
             val id = dao.get("active")?.toLongOrNull() ?: return@runBlocking WidgetData(emptyList(), emptyList(), false)
             val templates = dao.templatesNow(id)
             val draftJson = dao.get("draft:$id")
+            val settings = dao.settingsNow(id)
             WidgetData(
                 buildWorkouts(dao.rowsNow(id).map { it.toRow() }), templates.filter { it.programId == 0L }.map { Triple(it.id, it.name, it.folder) }, draftJson != null, dao.get("goal.week:$id"),
-                dao.get("program:$id"), dao.settingsNow(id).filter { it.overall.isNotEmpty() }.associate { it.name to it.overall },
+                dao.get("program:$id"), settings.filter { it.overall.isNotEmpty() }.associate { it.name to it.overall },
                 dao.get("widget.colors"), rotationOf(templates.map { ProgramTemplateRow(it.id, it.name, it.programId, it.copyOf, it.position, it.programNote) }, dao.get("programs.current:$id")?.toLongOrNull() ?: 0).map { Triple(it.id, it.name, "") }, dao.get("widget.colors.dark"), draftJson,
+                dao.profilesNow().firstOrNull { it.id == id }?.unit ?: "kg", dao.get("units.keep") == "on", settings.mapNotNull { s -> s.unit?.let { s.name to it } }.toMap(),
             )
         }
     }

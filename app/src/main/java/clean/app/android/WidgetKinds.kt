@@ -16,7 +16,6 @@ import clean.core.Workout
 import clean.core.consistency
 import clean.core.decodeTargets
 import clean.core.durationLong
-import clean.core.shortNumber
 import clean.core.targetsOrDefault
 import clean.core.weekMarks
 import kotlinx.datetime.LocalDate
@@ -202,7 +201,8 @@ private fun score(weight: Double?, reps: Int?) = (weight ?: 0.0) * (1 + (reps ?:
 /** A line of the last workout: the exercise with its best set, and whether that set beat everything done before in that exercise. */
 internal class LastLine(val text: String, val pr: Boolean)
 
-internal fun lastLines(workouts: List<Workout>): List<LastLine> {
+internal fun lastLines(data: WidgetData): List<LastLine> {
+    val workouts = data.workouts
     val last = workouts.lastOrNull() ?: return emptyList()
     val before = workouts.dropLast(1)
     return last.blocks.mapNotNull { block ->
@@ -211,7 +211,7 @@ internal fun lastLines(workouts: List<Workout>): List<LastLine> {
         val pr = earlier.isNotEmpty() && score(best.weight, best.reps) > earlier.maxOf { score(it.weight, it.reps) }
         val weight = best.weight?.takeIf { it > 0 }
         val text = when {
-            weight != null && best.reps != null -> "${block.exercise} ${shortNumber(weight)} kg x ${best.reps}"
+            weight != null && best.reps != null -> data.shownUnitOf(block.exercise).let { unit -> "${block.exercise} ${showWeight(weight, unit)} $unit x ${best.reps}" }
             best.reps != null -> "${block.exercise} ${best.reps} reps"
             else -> block.exercise
         }
@@ -223,7 +223,7 @@ private fun lastDay(day: String): String = java.time.LocalDate.parse(day).format
 
 internal fun lastSignature(data: WidgetData): String {
     val last = data.workouts.lastOrNull()
-    return listOf(last?.name, last?.day, last?.durationSeconds, lastLines(data.workouts).map { it.text to it.pr }, data.colours, data.coloursNight).joinToString("\u0001")
+    return listOf(last?.name, last?.day, last?.durationSeconds, lastLines(data).map { it.text to it.pr }, data.colours, data.coloursNight).joinToString("\u0001")
 }
 
 internal fun lastViews(widget: CleanWidget, context: Context, data: WidgetData): RemoteViews = sized(widget, context, data, listOf(
@@ -247,7 +247,7 @@ private fun lastFill(context: Context, data: WidgetData): RemoteViews {
     look.paint(views, R.id.last_line1, "setTextColor") { it.text }
     look.paint(views, R.id.last_line2, "setTextColor") { it.text }
     views.setTextViewText(R.id.last_head, "Last workout")
-    val lines = lastLines(data.workouts)
+    val lines = lastLines(data)
     views.setTextViewText(R.id.last_name, last?.name ?: "No workouts yet")
     views.setTextViewText(R.id.last_sub, last?.let { "${lastDay(it.day)} · ${durationLong(it.durationSeconds / 60)}" } ?: "")
     for ((i, ids) in listOf(R.id.last_line1 to R.id.last_pr1, R.id.last_line2 to R.id.last_pr2).withIndex()) {
