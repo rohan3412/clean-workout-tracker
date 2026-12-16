@@ -414,7 +414,7 @@ fun SettingsScreen(model: AppModel) {
             "s-health" -> section("s-health") {
                 if (platform.hasHealth) SettingsGroup(
                     "Health Connect", Modifier.settleNext(),
-                    footer = "Health Connect is the store on this phone that health apps share. With the first switch on, Clean keeps it in line with the app: each finished workout (as strength training, with its name, times and a short summary of its sets), each weigh-in and each body fat figure is written, and one you edit or delete is changed or removed there too. Only records Clean wrote are ever touched. With the second switch on, Clean reads today's steps from it, for one quiet line on Home, and nothing else. None of it goes online.",
+                    footer = "Health Connect is the store on this phone that health apps share. With the first switch on, Clean keeps it in line with the app: each finished workout (as strength training, with its name, times and a short summary of its sets), each weigh-in and each body fat figure is written, and one you edit or delete is changed or removed there too. Only records Clean wrote are ever touched. With the second switch on, Clean reads today's steps from it, for one quiet line on Home, and nothing else. It sends the active profile's data, and the switches are shared by all profiles on this phone. None of it goes online.",
                 ) {
                     if (!platform.healthAvailable()) NoteRow("Health Connect is not available on this phone.", quiet = true)
                     else {

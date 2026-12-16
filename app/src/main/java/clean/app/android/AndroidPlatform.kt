@@ -188,6 +188,7 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun applyAppIcon(theme: String) { if (AppIcon.applyIcon(app, theme)) clean.app.refreshWidgets(app) }
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency?) = AutoBackup.schedule(app, frequency)
     override suspend fun backupNow(force: Boolean): String? = AutoBackup.attempt(app, force)
+    override suspend fun backupProfile(id: Long): String? = AutoBackup.attemptProfile(app, id)
 
     // ---- Sounds and buzzes
 

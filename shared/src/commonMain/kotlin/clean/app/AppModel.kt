@@ -2144,7 +2144,30 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         }
     }
 
+    /** Whether another profile already has [name] (case ignored, spaces at the ends ignored): two profiles with one name cannot be told apart in a list or a backup folder (B10, IP-20). */
+    fun profileNameTaken(name: String, exceptId: Long? = null): Boolean = nameClash(name, profiles.value, exceptId)
+
+    /** What a profile holds, said in the Switch profile list and before it is deleted (B10, IP-20). */
+    class ProfileSummary(val workouts: Int, val weighIns: Int, val templates: Int, val last: String?)
+
+    suspend fun profileSummary(id: Long): ProfileSummary {
+        val dates = dao.datesNow(id)
+        return ProfileSummary(dates.size, dao.measurementsNow(id).count { it.file == "weight.csv" }, dao.templatesNow(id).size, dates.maxOrNull())
+    }
+
+    /** The "Back up this profile" and "Back up first" buttons: this profile's backup into the chosen folder, said in a notice. */
+    fun backUpProfile(id: Long) {
+        val name = profiles.value.firstOrNull { it.id == id }?.name ?: return
+        viewModelScope.launch {
+            val why = try { platform.backupProfile(id) } catch (e: Exception) { e.message ?: "The backup could not be made" }
+            notice = if (why == null) Notice("Backed up $name") else Notice("Backup failed. ${why.trimEnd('.')}.")
+        }
+    }
+
     fun createProfile(name: String) = viewModelScope.launch {
+        val name = name.trim()
+        if (name.isEmpty()) return@launch
+        if (nameClash(name, dao.profilesNow())) { message = "$name already exists"; return@launch }
         val id = repo.createProfile(name)
         dao.put(Kv("named:$id", "on"))
         requestSwitch(id)
@@ -2152,7 +2175,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
     fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
     fun update(profile: Profile) = viewModelScope.launch { dao.update(profile) }
-    fun setProfileName(id: Long, name: String) = viewModelScope.launch { dao.setProfileName(id, name) }
+    fun setProfileName(id: Long, name: String) = viewModelScope.launch {
+        if (nameClash(name, dao.profilesNow(), id)) { message = "${name.trim()} already exists"; return@launch }
+        dao.setProfileName(id, name)
+    }
     fun setProfileUnit(id: Long, unit: String) = viewModelScope.launch { dao.setProfileUnit(id, unit) }
     fun setProfileHeight(id: Long, heightCm: Double?) = viewModelScope.launch { dao.setProfileHeight(id, heightCm) }
     fun deleteProfile(id: Long) = viewModelScope.launch {
@@ -3757,3 +3783,6 @@ fun <T> Flow<Long?>.perId(empty: T, query: (Long) -> Flow<T>): Flow<T> =
 
 /** Whether a handed-over file named [name] is a templates file (JSON); anything else is history to import. */
 fun isTemplatesFile(name: String?): Boolean = name?.endsWith(".json", ignoreCase = true) == true
+
+/** Whether a profile other than [exceptId] already has [name] (case ignored, spaces at the ends ignored), B10. */
+fun nameClash(name: String, profiles: List<clean.app.data.Profile>, exceptId: Long? = null): Boolean = profiles.any { it.id != exceptId && it.name.trim().equals(name.trim(), ignoreCase = true) }

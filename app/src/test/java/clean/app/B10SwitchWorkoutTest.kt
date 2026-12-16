@@ -43,6 +43,7 @@ class B10SwitchWorkoutTest {
     @After fun closeTheApp() { runCatching { launched?.close() }; launched = null }
 
     private fun launch(samUnit: String = "kg") {
+        CleanDb.close()
         runBlocking {
             val repo = Repo(CleanDb.open(ApplicationProvider.getApplicationContext()))
             rohan = repo.createProfile("Rohan")

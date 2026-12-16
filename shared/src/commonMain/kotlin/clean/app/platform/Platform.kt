@@ -285,6 +285,9 @@ interface Platform {
      */
     fun applyProfileBackup(path: String, replace: Long?): String = throw BackupFormat.Refused("Restoring one profile is not on the iPhone yet")
 
+    /** Backs up profile [id] into its folder inside the chosen backup folder; null when it worked, else the sentence that says why not. */
+    suspend fun backupProfile(id: Long): String? = "Backing up one profile is not on the iPhone yet"
+
     /** Takes everything the app keeps off the phone; then [restartApp]. Blocking. */
     fun wipeEverything()
 

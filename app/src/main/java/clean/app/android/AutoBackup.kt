@@ -145,6 +145,23 @@ object AutoBackup {
         return wrote
     }
 
+    /** One profile's backup into its own folder now (the profile's menu and Delete's "Back up first"); null when it worked or its data was already backed up, else the sentence that says why not. */
+    suspend fun attemptProfile(context: Context, id: Long): String? {
+        val dao = CleanDb.open(context).dao()
+        val tree = dao.get(FOLDER)?.takeIf { it.isNotEmpty() } ?: return "No backup folder is chosen. Choose one in Settings, Backup"
+        return try {
+            val root = openFolder(context, tree) ?: throw IllegalStateException("The backup folder is not there any more")
+            withContext(Dispatchers.IO) {
+                val p = dao.profilesNow().firstOrNull { it.id == id } ?: throw IllegalStateException("That profile is not on this phone")
+                val uuid = Backup.identity(context, id)
+                backupZip(context, profileFolder(context, root, id, uuid, p.name), LocalDateTime.now(), AUTO_BACKUP_KEEP, false, profileNames(p.name), id, "$FINGERPRINT:$uuid")
+            }
+            null
+        } catch (e: Exception) {
+            if (e is SecurityException) AutoBackupKeys.FOLDER_LOST else e.message?.takeIf { it.isNotBlank() } ?: "The backup could not be made"
+        }
+    }
+
     /**
      * The folder of profile [id] inside [root]: the one whose `profile.json` has [uuid], renamed to the profile's present name when it can be (a provider that
      * refuses keeps the old name, and the old folder is still the one used); else a new one with its `profile.json`.
