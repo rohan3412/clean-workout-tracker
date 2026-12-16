@@ -119,7 +119,7 @@ private val SHORT_MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul
 private fun monthText(key: String) = "${SHORT_MONTHS[key.substring(5, 7).toInt() - 1]} ${key.take(4)}"
 /** A day with its year, as the mockup has it: "6 Jan 2021". */
 internal fun dayText(d: LocalDate) = "${d.dayOfMonth} ${SHORT_MONTHS[d.monthNumber - 1]} ${d.year}"
-internal fun sizeText(bytes: Int) = if (bytes >= 1_000_000) "${"%.1f".format(bytes / 1_000_000.0)} MB".replace(',', '.') else "${maxOf(1, bytes / 1000)} KB"
+internal fun sizeText(bytes: Int) = if (bytes >= 1_000_000) "${oneDecimal(bytes / 1_000_000.0)} MB" else "${maxOf(1, bytes / 1000)} KB"
 private fun dayOf(date: String?): LocalDate? = date?.let { parseStrongDate(it)?.date }
 
 private val WINDOWS = listOf(ImportFrom.ALL, ImportFrom.LAST_YEAR, ImportFrom.SINCE_LAST, ImportFrom.PICK)

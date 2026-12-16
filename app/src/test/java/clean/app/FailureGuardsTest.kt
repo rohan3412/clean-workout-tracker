@@ -41,6 +41,21 @@ class FailureGuardsTest {
     }
 
     /**
+     * 2026-12-16: the import page used `"%.1f".format(...)`, which exists only on the JVM, so the iPhone build failed on GitHub
+     * while every local test passed. Common code may not call JVM-only formatting or import `java.*`.
+     */
+    @Test fun `common code uses nothing that exists only on the JVM`() {
+        val bad = Regex("""\"\.format\(|String\.format\(|^import java\.""")
+        val out = listOf("core/src/commonMain", "shared/src/commonMain").flatMap { dir ->
+            File(root, dir).walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
+                f.readLines().withIndex().filter { (_, l) -> bad.containsMatchIn(l) && !l.trimStart().startsWith("//") && !l.trimStart().startsWith("*") && !l.trimStart().startsWith("/*") }
+                    .map { (i, l) -> "${f.relativeTo(root)}:${i + 1}: ${l.trim()}" }
+            }.toList()
+        }
+        assertEquals("JVM-only calls in common code (the iPhone build cannot compile them)", "", out.joinToString("\n"))
+    }
+
+    /**
      * 2026-12-15: the placeholder icon (11A) was redrawn simplified instead of using the researcher's artwork.
      * The artwork's shape is locked: every accent icon has the same outline as the drawing, and keeps its shading. Since 2026-12-15 (evening)
      * the drawing is the spring-collar c Rohan chose (`tools/logo/art/spring_collar.png`, cut by `tools/logo/icon_spring.py`).
