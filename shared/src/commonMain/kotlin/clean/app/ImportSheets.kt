@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,7 +42,11 @@ import clean.core.parseStrongDate
 sealed interface ImportSheet {
     /** A running import. [cancel] is null once saving has begun: from there it is written whole, never half. */
     class Progress(val title: String, step: ImportStep, cancel: (() -> Unit)?) : ImportSheet {
+        /** How many workouts are being added, for "Saving N workouts"; 0 when not known. */
+        var workouts = 0
         var step by mutableStateOf(step)
+        /** The step line: "Saving 1,240 workouts" when the count is known. */
+        val stepLabel: String get() = if (step == ImportStep.SAVING && workouts > 0) "Saving ${plural(workouts, "workout")}" else step.label
         var fraction by mutableStateOf(0f)
         var cancel by mutableStateOf(cancel)
     }
@@ -51,6 +56,30 @@ sealed interface ImportSheet {
 
     /** A file Clean could not read; [again] picks another. */
     class Failed(val error: PlainImportError, val again: (() -> Unit)?) : ImportSheet
+}
+
+/**
+ * Shows Reading file, Checking, Saving N workouts over at least [minMs] (UI only: [work] starts at once and is never slowed). The real step reports
+ * (the argument of [work]) are held back until the first two steps have had their turn, and "Saving" shows once whatever the save has reached; a save that takes longer than [minMs] adds no wait.
+ */
+suspend fun ImportSheet.Progress.paced(minMs: Long, work: suspend (report: (ImportStep, Float) -> Unit) -> Unit) = kotlinx.coroutines.coroutineScope {
+    var open = false
+    var real = ImportStep.SAVING
+    var fraction = 0f
+    fun show() { step = real; this@paced.fraction = fraction }
+    val floor = this.launch {
+        step = ImportStep.READING
+        kotlinx.coroutines.delay(minMs / 3)
+        step = ImportStep.CHECKING
+        kotlinx.coroutines.delay(minMs / 3)
+        open = true
+        step = ImportStep.SAVING
+        this@paced.fraction = fraction
+        kotlinx.coroutines.delay(minMs - 2 * (minMs / 3))
+    }
+    work { s, f -> real = s; fraction = f; if (open) show() }
+    floor.join()
+    show()
 }
 
 /** The sheet [AppModel.importSheet] holds, over everything. */
@@ -75,7 +104,7 @@ private fun ProgressSheet(run: ImportSheet.Progress) {
                 progress = { run.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp).testTag("import progress bar"),
                 color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant, drawStopIndicator = {},
             )
-            Text(run.step.label, Modifier.testTag("import step"), style = MaterialTheme.typography.bodySmall, color = quiet)
+            Text(run.stepLabel, Modifier.testTag("import step"), style = MaterialTheme.typography.bodySmall, color = quiet)
             run.cancel?.let { QuietButton("Cancel", it, Modifier.fillMaxWidth().testTag("import cancel")) }
         }
     }

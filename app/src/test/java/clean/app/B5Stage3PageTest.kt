@@ -165,7 +165,7 @@ Pull,"23 Mar 2026, 18:05","23 Mar 2026, 19:00",,Barbell Row,,,1,normal,57.5,8,,,
             compose.runOnIdle { model.importSheet = ImportSheet.Progress("Reading the file", ImportStep.READING) { model.importSheet = null }.also { it.fraction = 0.15f } }
             settle()
             assertTrue(exists("import cancel"))
-            assertEquals("Reading", textOf("import step"))
+            assertEquals("Reading file", textOf("import step"))
             shot("import-reading$suffix")
             compose.runOnIdle { model.importSheet = ImportSheet.Progress("Adding 1,240 workouts", ImportStep.SAVING, null).also { it.fraction = 0.55f } }
             settle()

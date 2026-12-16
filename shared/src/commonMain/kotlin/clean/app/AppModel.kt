@@ -1999,15 +1999,17 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
      */
     fun importWorkouts(profileId: Long, import: WorkoutImport, then: () -> Unit = {}): Job {
         if (importRunning) { message = "An import is already running"; return viewModelScope.launch { } }
-        val run = ImportSheet.Progress("Adding ${plural(import.workouts, "workout")}", clean.app.data.ImportStep.SAVING, null)
+        val run = ImportSheet.Progress("Adding ${plural(import.workouts, "workout")}", clean.app.data.ImportStep.READING, null).also { it.workouts = import.workouts }
         importSheet = run
         return viewModelScope.launch {
             try {
-                withContext(NonCancellable) {
-                    repo.commit(profileId, import, progress = { step, f ->
-                        run.step = step
-                        run.fraction = when (step) { clean.app.data.ImportStep.SAVING -> 0.7f * f; clean.app.data.ImportStep.NUMBERING -> 0.7f + 0.15f * f; else -> 0.85f }
-                    })
+                // Reading file, Checking, Saving N workouts are shown for at least 0.7 s (B5 follow-up); the save itself runs at once, unslowed.
+                run.paced(700) { report ->
+                    withContext(NonCancellable) {
+                        repo.commit(profileId, import, progress = { step, f ->
+                            report(step, when (step) { clean.app.data.ImportStep.SAVING -> 0.7f * f; clean.app.data.ImportStep.NUMBERING -> 0.7f + 0.15f * f; else -> 0.85f })
+                        })
+                    }
                 }
                 run.step = clean.app.data.ImportStep.RECORDS
                 run.fraction = 0.85f
