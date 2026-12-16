@@ -232,7 +232,7 @@ fun RoutineScreen(model: AppModel, name: String) {
                         val volumeUnit = model.profile.value?.unit ?: "kg"
                         val points = days.zip(volumes).mapNotNull { (d, v) -> d?.let { it to volumeIn(v, volumeUnit) } }
                         if (points.size < 2) Text("Not enough workouts to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else LineChart(points, volumeUnit, onTap = openOn)
+                        else LineChart(points, volumeUnit, title = "Volume", onTap = openOn)
                     }
                 }
                 item {
@@ -309,14 +309,15 @@ fun MonthScreen(model: AppModel, month: String) {
                 val timeBefore = earlier.sumOf { it.durationSeconds }
                 val time = list.sumOf { it.durationSeconds }
                 val prNow = prCount(prs)
-                val versus = runCatching { shownMonth.minusMonths(1).format(MONTH_SHORT) }.getOrDefault("last month")
+                val versus = clean.core.monthVersusWord(shownMonth, today)
+                val statVersus = runCatching { shownMonth.minusMonths(1).format(MONTH_SHORT) }.getOrDefault("last month")
                 PeriodHero(
                     countUpOnce(seen, "volume", 0, volume) { model.volume(it) }, percentDelta(volume, volumeBefore), volume >= volumeBefore, versus,
                     listOf(
-                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (earlier.isEmpty()) null else signed((list.size - earlier.size).toDouble()), list.size > earlier.size, "${signed((list.size - earlier.size).toDouble())} against $versus"),
+                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (earlier.isEmpty()) null else workoutsDelta((list.size - earlier.size).toDouble()), list.size > earlier.size, "${signed((list.size - earlier.size).toDouble())} against $versus"),
                         HeroStat("Time", countUpOnce(seen, "time", 2, time.toDouble()) { duration(roundHalfUp(it)) }, percentDelta(time.toDouble(), timeBefore.toDouble()), time > timeBefore, "against $versus"),
-                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { shortNumber(roundHalfUp(it * 2) / 2.0) }, if (prsBefore > 0) signed(prNow - prsBefore, 1) else null, prNow > prsBefore, "${signed(prNow - prsBefore, 1)} against $versus"),
-                    ),
+                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { prsFigure(it) }, if (prsBefore > 0) prsDelta(prNow - prsBefore) else null, prNow > prsBefore, "${signed(prNow - prsBefore, 1)} against $versus", note = prsSideNote(prNow)),
+                    ), statVersus = statVersus, caption = heroCaption(versus),
                 )
             }
             item {
@@ -953,8 +954,8 @@ fun SummaryScreen(model: AppModel, date: String) {
                     NoteLine(note, { note = it }, onDone = { model.setWorkoutNote(workout.date, note) })
                     LabelValue("Time", countUp(play, 0, workout.durationSeconds.toDouble()) { duration(roundHalfUp(it)) } + change(workout.durationSeconds / 60.0, before?.durationSeconds?.div(60.0), "min"))
                     LabelValue("Volume", countUp(play, 1, volume) { model.volume(it) } + volumeChange(volume, volumeBefore)) { model.open(Screen.WorkoutDetail(workout.date)) }
-                    LabelValue("Working sets", countUp(play, 2, sets) { shortNumber(roundHalfUp(it * 2) / 2.0) } + change(sets, before?.workingCount, "sets", 0.5))
-                    LabelValue("PRs", countUp(play, 3, prCount(prs)) { shortNumber(roundHalfUp(it * 2) / 2.0) })
+                    LabelValue("Working sets", countUp(play, 2, sets) { prsFigure(it) } + change(sets, before?.workingCount, "sets", 0.5))
+                    LabelValue("PRs", countUp(play, 3, prCount(prs)) { prsFigure(it) })
                     // Round 56 (the user's pick): first-time PRs are grey and not counted once the lifter is seasoned, so new exercises get a line of
                     // their own here; the PR count stays as it is. A tap opens the first of them.
                     val firsts = clean.core.firstTimes(workout, allPrs[workout.date].orEmpty())
@@ -1127,14 +1128,15 @@ fun WeekScreen(model: AppModel, monday: String) {
                 val usualCount = earlier.size / 8.0
                 val prNow = prCount(prs)
                 val has = earlier.isNotEmpty()
-                val versus = "8-week avg"
+                val weekCut = clean.core.weekCut(start, LocalDate.now())
+                val versus = "8-week average" + (if (weekCut != null) " by ${start.plusDays(weekCut - 1L).dayOfWeek.englishName()}" else "")
                 PeriodHero(
                     countUpOnce(seen, "volume", 0, volume) { model.volume(it) }, if (has) percentDelta(volume, usualVolume) else null, volume >= usualVolume, versus,
                     listOf(
-                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (has) signed(list.size - usualCount, 1) else null, list.size > usualCount, "${signed(list.size - usualCount, 1)} against the $versus"),
+                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (has) workoutsDelta(list.size - usualCount) else null, list.size > usualCount, "${signed(list.size - usualCount, 1)} against the $versus"),
                         HeroStat("Time", countUpOnce(seen, "time", 2, time.toDouble()) { duration(roundHalfUp(it)) }, if (has) percentDelta(time.toDouble(), usualTime) else null, time > usualTime, "against the $versus"),
-                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { shortNumber(roundHalfUp(it * 2) / 2.0) }, if (has && usualPrs > 0) signed(prNow - usualPrs, 1) else null, prNow > usualPrs, "${signed(prNow - usualPrs, 1)} against the $versus"),
-                    ),
+                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { prsFigure(it) }, if (has && usualPrs > 0) prsDelta(prNow - usualPrs) else null, prNow > usualPrs, "${signed(prNow - usualPrs, 1)} against the $versus", note = prsSideNote(prNow)),
+                    ), caption = heroCaption("the $versus"),
                 )
             }
             item {

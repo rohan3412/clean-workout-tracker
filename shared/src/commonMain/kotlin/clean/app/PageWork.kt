@@ -142,14 +142,18 @@ internal fun AppModel.makeWeek(start: LocalDate, workouts: List<Workout>, prs: M
     val from = start.toString()
     val end = start.plusDays(7).toString()
     val before = start.minusWeeks(8).toString()
-    return makePeriod(workouts, prs, { it >= from && it < end }, { it >= before && it < from })
+    // B3 (UX-6): a week still running is read against the same weekdays of the eight before.
+    val cut = clean.core.weekCut(start, LocalDate.now())
+    return makePeriod(workouts, prs, { it >= from && it < end }, { it >= before && it < from && clean.core.inEarlierWeekPart(LocalDate.parse(it), start, cut) })
 }
 
 /** The calendar month [month], read against the month before. */
 internal fun AppModel.makeMonth(month: YearMonth, workouts: List<Workout>, prs: Map<String, List<Set<clean.core.PrKind>>>): PeriodFigures {
     val key = month.toString()
     val earlierKey = month.minusMonths(1).toString()
-    return makePeriod(workouts, prs, { it.startsWith(key) }, { it.startsWith(earlierKey) })
+    // B3 (UX-6): a month still running is read against the month before up to the same day.
+    val cut = clean.core.earlierMonthCut(month, LocalDate.now())
+    return makePeriod(workouts, prs, { it.startsWith(key) }, { it.startsWith(earlierKey) && (cut == null || it.substring(8, 10).toInt() <= cut) })
 }
 
 fun AppModel.weekNow(start: LocalDate, workouts: List<Workout>, settings: Any?, bodyweights: Any?, prs: Map<String, List<Set<clean.core.PrKind>>>): PeriodFigures? =

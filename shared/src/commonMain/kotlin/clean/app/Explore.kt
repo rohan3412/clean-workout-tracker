@@ -101,6 +101,7 @@ fun ExploreScreen(model: AppModel) {
             if (gym.isEmpty() && byGym.any { it.key.isNotEmpty() }) item {
                 Section("Workouts by gym") { for ((name, count) in byGym) Figure(name.ifEmpty { "No gym" }, thousands(count.toLong())) }
             }
+            if (stats.workouts.isNotEmpty()) item { Section(exploreHeading(stats.workouts.size)) { } }
             items(stats.workouts.asReversed(), key = { it.date }) { w ->
                 Row(Modifier.fillMaxWidth().clickable { model.open(Screen.WorkoutDetail(w.date)) }.padding(horizontal = Space.xl).minTouch(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                     Text(w.name, Modifier.weight(1f))

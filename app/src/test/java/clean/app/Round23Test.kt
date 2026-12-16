@@ -368,7 +368,7 @@ class Round23Test {
         val monday = clean.core.weekStart(LocalDate.now().minusWeeks(1))
         open(Screen.Week(monday.toString()))
         see("Week before"); see("Week after")
-        see("vs 8-week avg")
+        see("vs 8-week average"); see("Change against the 8-week average")
         see("Sets per muscle")
         assertTrue("no bar says what is usual", compose.onAllNodes(SemanticsMatcher("usual") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> d.contains("usual") } == true }, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertEquals("the old bracket notation is gone", 0, compose.onAllNodes(SemanticsMatcher("bracket") { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> Regex("[0-9] +[(][0-9]").containsMatchIn(t.text) } == true }, useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -460,11 +460,12 @@ class Round23Test {
     }
 
     @Test fun theTrendLineHasOneSpaceTheAppsMinusAndNamesItsUnit() {
-        assertEquals("Trend: −0.03 workouts a week, per month", trendLine(-0.001, "", "workouts a week"))
+        assertEquals("Trend: level", trendLine(-0.001, "", "workouts a week"))
+        assertEquals("Down about 3 workouts a week each month", trendLine(-0.1, "", "workouts a week"))
         assertEquals("Trend: +0.3 a month", trendLine(0.01, ""))
         assertEquals("Trend: +1.5 kg a month", trendLine(0.05, "kg"))
         assertEquals("Trend: level", trendLine(0.0, "kg"))
-        for (line in listOf(trendLine(-0.001, "", "workouts a week"), trendLine(0.01, ""), trendLine(-0.2, "kg"))) {
+        for (line in listOf(trendLine(-0.1, "", "workouts a week"), trendLine(0.01, ""), trendLine(-0.2, "kg"))) {
             assertFalse("double space in '$line'", line.contains("  "))
             assertFalse("a hyphen as a minus in '$line'", line.contains("-"))
         }
@@ -478,7 +479,8 @@ class Round23Test {
         val untrained = clean.core.Muscle.entries.first { it !in trained }
         open(Screen.MuscleDetail(untrained))
         see("not trained yet")
-        see("Retained strength")
+        see(neverTrainedLine(untrained.label))
+        assertEquals("no retained strength row", 0, textCount("Retained strength"))
         assertEquals("no made-up percentage", 0, textCount("50%"))
         s.close()
     }

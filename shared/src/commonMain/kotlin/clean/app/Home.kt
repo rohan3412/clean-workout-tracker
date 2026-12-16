@@ -263,7 +263,7 @@ private fun WeightTile(model: AppModel, modifier: Modifier) {
         TileNumberAdd("Log body weight", { logging = true }, { origin[0] = it }) { TileNumber(showWeight(current.second, unit), unit, "tile:home:weight") }
         if (base != null) {
             val change = current.second - base.second
-            TileLine(homeWeightLine(change, unit, base.first.format(SHORT_DAY)))
+            TileLine(homeWeightLine(change, unit, base.first, today, recent.size < 2))
         }
         val line = weightLine(weights).takeIf { it.size >= 2 } ?: weights.takeLast(12).map { it.second }
         val reveal = rememberNewPoint(model, "home:weight", weights.size)
@@ -322,7 +322,7 @@ private fun ThisWeekTile(model: AppModel, modifier: Modifier) {
             ProgressRing(held.toFloat() / now.target, Modifier.size(46.dp).morphs("ring").clearAndSetSemantics { }, from = if (replay) 0.7f else null, closeSpring = true)
             Box(Modifier.weight(1f)) { TileNumber("${now.count} of ${now.target}", null, "tile:home:week") }
         }
-        TileLine(if (streak > 0) "$streak-week streak" else "No streak yet")
+        TileLine(weekTargetLine(streak))
     }
 }
 
@@ -471,8 +471,12 @@ class PullDown(private val limit: Float) {
 }
 
 /** The Weight tile's line under the number: how far it moved since [since], "no change" when it did not (UX-15). */
-fun homeWeightLine(change: Double, unit: String, since: String): String {
+fun homeWeightLine(change: Double, unit: String, base: LocalDate, today: LocalDate, previousEntry: Boolean): String {
     val moved = showWeight(change, unit)
     // The real minus, as the Weight page writes it, not the hyphen the number carries.
-    return if (moved == "0" || moved == "-0") "no change since $since" else "${if (change > 0) "+" else ""}${if (moved.startsWith("-")) "\u2212" + moved.drop(1) else moved} since $since"
+    val text = if (moved == "0" || moved == "-0") null else (if (change > 0) "+" else "") + (if (moved.startsWith("-")) "\u2212" + moved.drop(1) else moved)
+    return weightChangeLine(text, base, today, previousEntry)
 }
+
+/** B3 (UX-13): the line under the Home week ring says the 2 in "0 of 2" is the weekly target. */
+fun weekTargetLine(streak: Int) = "weekly target · " + if (streak > 0) "$streak-week streak" else "no streak yet"

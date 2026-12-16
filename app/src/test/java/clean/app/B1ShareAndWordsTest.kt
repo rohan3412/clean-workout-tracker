@@ -108,8 +108,9 @@ class B1ShareAndWordsTest {
     // --- UX-15 ---
 
     @Test fun `the Home weight line writes a loss with the real minus`() {
-        assertEquals("−0.9 since 16 Nov", homeWeightLine(-0.9, "kg", "16 Nov"))
-        assertEquals("+0.4 since 16 Nov", homeWeightLine(0.4, "kg", "16 Nov"))
-        assertEquals("no change since 16 Nov", homeWeightLine(0.0, "kg", "16 Nov"))
+        if (!Formats.ready) Formats.platform = AndroidPlatform(ApplicationProvider.getApplicationContext())
+        assertEquals("−0.9 vs a month ago (16 Nov)", homeWeightLine(-0.9, "kg", LocalDate(2026, 11, 16), today, false))
+        assertEquals("+0.4 vs a month ago (16 Nov)", homeWeightLine(0.4, "kg", LocalDate(2026, 11, 16), today, false))
+        assertEquals("no change vs a month ago (16 Nov)", homeWeightLine(0.0, "kg", LocalDate(2026, 11, 16), today, false))
     }
 }

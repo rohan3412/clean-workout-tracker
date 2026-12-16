@@ -279,7 +279,7 @@ private fun StatChips(model: AppModel) {
         // A lifetime total reads in tonnes (or thousands of pounds) once it is large: "683 t", not "682,830 kg".
         val unit = model.profile.value?.unit ?: "kg"
         val inUnit = if (unit == "lb") clean.core.kgToLb(volume) else volume
-        val lifted = if (inUnit < 10_000) model.volume(volume) else if (unit == "lb") thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb" else thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "t"
+        val lifted = lifetimeLifted(inUnit, unit) ?: model.volume(volume)
         Chip(lifted, "lifted") { model.open(Screen.Trends) }
         if (best > 0) Chip("$best${clean.core.NBSP}wk", "best streak") { model.open(Screen.Trophies) }
     }
@@ -309,14 +309,14 @@ private fun BodySection(model: AppModel) {
             val change = before?.let { b ->
                 val d = (last.value.toDoubleOrNull() ?: return@let "") - (b.value.toDoubleOrNull() ?: return@let "")
                 val text = shortNumber(roundHalfUp(d * 10) / 10.0)
-                "${if (d > 0) "+" else ""}$text since ${parseDate(b.date)?.toLocalDate()?.format(SHORT_DAY) ?: b.date}"
+                parseDate(b.date)?.toLocalDate()?.let { day -> weightChangeLine(if (text == "0" || text == "-0") null else (if (d > 0) "+" else "") + text, day, LocalDate.now(), true, "reading") } ?: ""
             }.orEmpty()
             ValueRow(label, "${shown(last, unit)} $fileUnit".trim(), change) { model.open(Screen.MeasurementDetail(file.name)) }
         }
         if (rows.isEmpty()) AddLine("Add a measurement") { adding = true }
         when {
             height == null -> AddLine("Add your height") { model.editProfile() }
-            kg != null -> ValueRow("Height · BMI", "${shortNumber(height)} cm · ${shortNumber(roundHalfUp(bmi(kg, height) * 10) / 10.0)}") { model.open(Screen.Bmi) }
+            kg != null -> ValueRow("Height · BMI", heightBmiText(height, roundHalfUp(bmi(kg, height) * 10) / 10.0)) { model.open(Screen.Bmi) }
             else -> ValueRow("Height", "${shortNumber(height)} cm") { model.editProfile() }
         }
     }
@@ -345,12 +345,7 @@ private fun WeightCard(model: AppModel, weights: List<Pair<LocalDate, Double>>, 
     val recent = weights.filter { it.first >= LocalDate.now().minusDays(30) }
     // As Home's tile: from the first weigh-in of the last 30 days; with only one in that time, from the one before it.
     val base = if (recent.size >= 2) recent.first() else weights.getOrNull(weights.size - 2)
-    val moved = base?.let { showWeight(current.second - it.second, unit) }
-    val change = when {
-        base == null -> null
-        moved == "0" || moved == "-0" -> "no change since ${base.first.format(SHORT_DAY)}"
-        else -> "${if (current.second > base.second) "+" else ""}$moved since ${base.first.format(SHORT_DAY)}"
-    }
+    val change = base?.let { homeWeightLine(current.second - it.second, unit, it.first, LocalDate.now(), recent.size < 2) }
     Tile("Weight", Modifier.fillMaxWidth(), "profile:weight", onClick = { model.open(Screen.MeasurementDetail("weight.csv")) }) {
         TileNumberAdd("Log body weight", { logging = true }, { origin[0] = it }) { TileNumber(showWeight(current.second, unit), unit, "tile:profile:weight") }
         TileLine(listOfNotNull(change, goal?.let { "goal ${showWeight(it.targetKg, unit)}" }).joinToString(" · "))
@@ -551,3 +546,13 @@ private fun SwitchRow(model: AppModel) {
         }
     }
 }
+
+/** B3 (UX-50): a lifetime total once it is large, written out ("566 tonnes", "1,250k lb"); null while it is small enough to read as it is. [inUnit] is in the profile's unit. */
+fun lifetimeLifted(inUnit: Double, unit: String): String? = when {
+    inUnit < 10_000 -> null
+    unit == "lb" -> thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb"
+    else -> thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "tonnes"
+}
+
+/** B3 (UX-52): "170 cm · BMI 20.4", so the second figure says what it is. */
+fun heightBmiText(heightCm: Double, bmi: Double) = "${shortNumber(heightCm)} cm · BMI ${shortNumber(bmi)}"

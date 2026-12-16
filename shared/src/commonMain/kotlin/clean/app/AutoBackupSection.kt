@@ -82,7 +82,7 @@ fun AutoBackupSection(model: AppModel) {
             "Folder", value = if (folder.isEmpty()) "Not chosen" else null, summary = folderName, onClick = { pick() }, chevron = folder.isEmpty(),
             trailing = if (folder.isEmpty()) null else ({
                 SmallButton(
-                    if (model.backingUpNow) "Backing up" else "Back up", { model.backUpNow(chooseFolder = pick) }, Modifier.testTag("back up now"),
+                    if (model.backingUpNow) "Backing up" else BACK_UP_NOW, { model.backUpNow(chooseFolder = pick) }, Modifier.testTag("back up now"),
                     enabled = !model.backingUpNow, busy = model.backingUpNow, description = if (model.backingUpNow) "Backing up now" else "Back up now",
                 )
             }),

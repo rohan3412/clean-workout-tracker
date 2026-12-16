@@ -322,6 +322,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
         val motion = LocalMotion.current
         LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list, contentPadding = room) {
             item { CleanTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(Space.l)) }
+            item { Text(SET_LETTER_LEGEND, Modifier.padding(horizontal = Space.l), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             itemsIndexed(blocks, key = { i, _ -> keys[i] }) { index, block ->
                 val at by rememberUpdatedState(index)
                 fun change(sets: List<SetType>?) {
@@ -343,7 +344,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
                         Text(block.sets.joinToString(" ") { it.letter.ifEmpty { "•" } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(enabled = block.sets.size > 1, onClick = { change(block.sets.dropLast(1)) }) { Text("−") }
-                    Text(plural(block.sets.size, "set"))
+                    Text(templateSetsText(block.sets))
                     TextButton(onClick = { change(block.sets + SetType.NORMAL) }) { Text("+") }
                     IconButton(onClick = { change(null) }) { Icon(CleanIcons.Close, "Remove exercise", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }

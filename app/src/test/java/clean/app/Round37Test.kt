@@ -157,7 +157,7 @@ class Round37Test {
             "s-rest-end" to listOf("When a rest ends", "Buzz"), "s-rest-sound" to listOf("Rest sound", "Finish chime"), "ap-haptic" to listOf("Haptic ticks"),
         ),
         PAGE_PRIVACY to listOf("ap-blur" to listOf("Blur photos", "Lock photos")),
-        PAGE_BACKUP to listOf("s-autobackup" to listOf("Automatic backup", "Folder"), "s-backup" to listOf("Back up everything", "Restore a backup"), "s-delete" to listOf("Delete everything…")),
+        PAGE_BACKUP to listOf("s-autobackup" to listOf("Automatic backup", "Folder"), "s-backup" to listOf("Save a backup file", "Restore a backup"), "s-delete" to listOf("Delete everything…")),
         PAGE_TRANSFER to listOf("s-import" to listOf("Import"), "s-export" to listOf("Workouts", "Measurements", "Write rest timers")),
         PAGE_LIBRARY to listOf("s-templates" to listOf("Export templates", "Import templates"), "s-tidy" to listOf("Turn notes into variations")),
         PAGE_ABOUT to listOf("s-changes" to listOf("Open the What's new page"), "s-source" to listOf("Source code"), "s-credits" to listOf("Licences and credits"), "s-tips" to listOf("Tips"), "s-speed" to listOf("Speed check")),

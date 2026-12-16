@@ -239,7 +239,7 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Text("Activity", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            if (first != null) Text("since ${first.format(SINCE)}", Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.bodySmall, color = quiet)
+            if (first != null) Text(activityScrollHint(first.format(SINCE)), Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.bodySmall, color = quiet)
         }
         Segmented(listOf(false, true), byVolume, { if (it) "Volume" else "Time" }, Modifier.width(184.dp)) { model.activityByVolume = it }
         val values: Map<LocalDate, Double> = remember(workouts, byVolume) {
@@ -794,10 +794,11 @@ fun LineChart(
     partialLast: Boolean = false,
     /** What the trend's figure counts, in words, when [unit] does not say ("workouts a week"); the trend reads "per month" after it. */
     trendUnit: String? = null,
+    trendLead: String? = null,
     onTap: ((LocalDate) -> Unit)? = null,
 ) {
     val plain = remember(points) { points.map { ChartPoint(it.first, it.second) } }
-    SplitLineChart(plain, unit, range, bands, title, height, trend, goal, onTap = onTap, morph = morph, selector = selector, partialLast = partialLast, trendUnit = trendUnit)
+    SplitLineChart(plain, unit, range, bands, title, height, trend, goal, onTap = onTap, morph = morph, selector = selector, partialLast = partialLast, trendUnit = trendUnit, trendLead = trendLead)
 }
 
 /**
@@ -834,6 +835,7 @@ fun SplitLineChart(
     /** Round 23: see [LineChart]. */
     partialLast: Boolean = false,
     trendUnit: String? = null,
+    trendLead: String? = null,
     /** Program PRs, stage B: the day the running program era began, drawn as a thin line in the theme's outline colour where it falls inside the chart; none when null. */
     eraStart: LocalDate? = null,
 ) {
@@ -1102,7 +1104,7 @@ fun SplitLineChart(
     // The goal is named by its teal level on the axis (and by the page that set it); the trend and the way to the full screen share one quiet line.
     FullScreenLink(FullChart(title, listOf(ChartSeries(title, unit, null, allPoints, imbalance, names)))) {
         Column {
-            fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit, allPoints.map { it.value }.average().takeIf { !it.isNaN() }, trendLead), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // 2026-12-10 (audit D-13): the "Dashed: this week so far" line is gone from here; Trends says it once at the top, and the chart's own "so far" label above names the week.
         }
     }
@@ -1197,19 +1199,22 @@ fun trendOf(points: List<ChartPoint>, partialLast: Boolean = false): Pair<Double
 }
 
 /**
- * What the trend says under a chart: "Trend: +1.5 kg a month", "Trend: −0.03 workouts a week, per month" with a [unitWords] that names what is counted, "Trend: level".
- * [slope] is the rise per day. The minus is the app's own (U+2212) and nothing is left double-spaced when the unit is empty.
+ * What the trend says under a chart (B3, UX-3): "Trend: +1.5 kg a month"; with a [unitWords] that names what is counted, one rate in words, "Up about 3 sets a week
+ * each month"; "Trend: level" when it moves less than about 2 % of [typical] (the chart's average) a month. [slope] is the rise per day. The minus is the app's
+ * own (U+2212) and nothing is left double-spaced when the unit is empty. A large figure is rounded to the figure's own precision (1196, not 1195.74).
  */
-fun trendLine(slope: Double, unit: String, unitWords: String? = null): String {
+fun trendLine(slope: Double, unit: String, unitWords: String? = null, typical: Double? = null, lead: String? = null): String {
     val month = roundHalfUp(slope * 30 * 100) / 100.0
-    if (month == 0.0) return "Trend: level"
-    val amount = (if (month > 0) "+" else "−") + shortNumber(kotlin.math.abs(month))
-    val per = when {
-        unitWords != null -> "$amount $unitWords, per month"
-        unit.isEmpty() -> "$amount a month"
-        else -> "$amount $unit a month"
+    if (month == 0.0 || (typical != null && typical > 0.0 && kotlin.math.abs(month) < typical * 0.02)) return if (lead == null) "Trend: level" else "$lead: level"
+    val size = kotlin.math.abs(month)
+    if (unitWords != null) {
+        val about = if (size >= 2.0) roundHalfUp(size).toDouble() else roundHalfUp(size * 10) / 10.0
+        if (about == 0.0) return if (lead == null) "Trend: level" else "$lead: level"
+        return "${if (month > 0) "Up" else "Down"} about ${shortNumber(about)} $unitWords each month"
     }
-    return "Trend: $per"
+    val shown = if (size >= 100.0) roundHalfUp(size).toDouble() else size
+    val amount = (if (month > 0) "+" else "−") + shortNumber(shown)
+    return (if (lead == null) "Trend: " else "$lead ") + if (unit.isEmpty()) "$amount a month" else "$amount $unit a month"
 }
 
 /** What a chart's small card says about one point: its figure, the workout's name when it has one, the day, and "Open" when a tap opens the day. */
@@ -1607,3 +1612,6 @@ fun Modifier.placeAbove(at: Offset, parentX: Float = 0f): Modifier {
  * ([recentDays]) and how to choose an option. A double tap on the chart sets it to the 3 months and, again, back to the option it had.
  */
 class RangeSelector(val days: Long, val set: (Long) -> Unit, val recentDays: Long = 90L)
+
+/** B3 (UX-11): the Activity calendar opens at the present and scrolls back; the hint says so instead of reading like the window ("since Nov 2025"). */
+fun activityScrollHint(firstMonth: String) = "Scroll back to $firstMonth"

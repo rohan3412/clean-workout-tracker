@@ -629,7 +629,7 @@ fun PhotoGate(model: AppModel, content: @Composable () -> Unit) {
     val shut = model.photosShut()
     if (!shut) { content(); return }
     androidx.compose.runtime.LaunchedEffect(Unit) { model.unlockPhotos() }
-    androidx.compose.material3.Scaffold(containerColor = pageContainer(), topBar = { BackBar("Locked", model::back) }) { padding ->
+    androidx.compose.material3.Scaffold(containerColor = pageContainer(), topBar = { BackBar("Photos", model::back) }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize(), verticalArrangement = Arrangement.Center) {
             EmptyState("Photos are locked", "They open with the phone's own lock. Nothing is shown until then.", "Unlock", { model.unlockPhotos() })
         }

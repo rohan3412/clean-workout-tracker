@@ -253,7 +253,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
             item {
                 Section("Now") {
                     LabelValue("Last trained", last?.let { "${prettyDay(it.toLocalDate())} · ${Duration.between(it, now).toDays()} days ago" } ?: "never", valueColor = if (last == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
-                    LabelValue("Fatigue", fatigueWord(tired)) { explaining = true }
+                    if (last != null) LabelValue("Fatigue", fatigueWord(tired)) { explaining = true }
                     if (tiredSides != null && fatigueWord(tiredSides.left) != fatigueWord(tiredSides.right)) {
                         val l = fatigueWord(tiredSides.left)
                         val r = fatigueWord(tiredSides.right)
@@ -272,7 +272,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
                         }
                         ready?.let { LabelValue("Ready", readyText(it, f.at, LocalPlatform.current.use24HourClock) + (slower?.let { s -> " (${sideWord(s)})" } ?: "")) }
                     }
-                    if (last == null) LabelValue("Retained strength", NONE, valueColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (last == null) QuietLine(neverTrainedLine(muscle.label), neverTrainedLine(muscle.label))
                     else LabelValue("Retained strength", clean.core.percentText(roundHalfUp(strength * 100)))
                     if (last != null && strengthSides != null && roundHalfUp(strengthSides.left * 100) != roundHalfUp(strengthSides.right * 100)) {
                         val l = roundHalfUp(strengthSides.left * 100)
