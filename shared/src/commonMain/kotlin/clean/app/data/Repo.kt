@@ -28,6 +28,9 @@ import clean.core.IdRow
 import clean.core.IsoRowPlan
 import clean.core.WorkoutRow
 import clean.core.renameInProgram
+import clean.core.membersOf
+import clean.core.reordered
+import clean.core.ProgramTemplateRow
 import clean.core.renamedPlaces
 import clean.core.rewrittenRows
 import clean.core.renameRows
@@ -325,6 +328,49 @@ class Repo(private val db: CleanDb) {
         true
     }
 
+    // --- Programs: each edit is one transaction (KB-9) ---
+
+    /** Makes [program] with [templates] as its copies, in the order given, and returns the program's id; all or nothing. */
+    suspend fun importProgram(profileId: Long, program: ProgramEntity, templates: List<TemplateEntity>): Long = db.withTransaction {
+        val id = dao.insert(program.copy(profileId = profileId))
+        for (t in templates) dao.insert(t.copy(profileId = profileId, programId = id))
+        id
+    }
+
+    /** Makes [made] a copy of the program [sourceId]: a copy of each of its templates, in order, linked to the one it copies. Null when the source is gone. */
+    suspend fun copyProgram(profileId: Long, sourceId: Long, made: ProgramEntity): Long? = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val id = dao.insert(made.copy(profileId = profileId))
+        membersOf(have.map { it.row() }, sourceId).forEachIndexed { i, r ->
+            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = id, copyOf = it.id, position = i)) }
+        }
+        id
+    }
+
+    /** Deletes the program and its copies; the program stops being current when it was. */
+    suspend fun deleteProgram(profileId: Long, id: Long) = db.withTransaction {
+        if (dao.get(currentProgramKey(profileId))?.toLongOrNull() == id) dao.remove(currentProgramKey(profileId))
+        dao.deleteProgramTemplates(id)
+        dao.deleteProgram(id)
+    }
+
+    /** Moves the program's template [id] to place [to], reading the order as it is now. */
+    suspend fun reorderProgram(profileId: Long, programId: Long, id: Long, to: Int) = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val before = membersOf(have.map { it.row() }, programId).associate { it.id to it.position }
+        for (r in reordered(have.map { it.row() }, programId, id, to)) if (before[r.id] != r.position) have.firstOrNull { it.id == r.id }?.let { dao.put(it.copy(position = r.position)) }
+    }
+
+    /** Takes the copy [id] out of its program and closes the gap in the order. */
+    suspend fun removeFromProgram(profileId: Long, id: Long) = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val gone = have.firstOrNull { it.id == id && it.programId != 0L } ?: return@withTransaction
+        dao.deleteTemplate(id)
+        membersOf(have.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) have.firstOrNull { it.id == r.id }?.let { dao.put(it.copy(position = i)) } }
+    }
+
+    fun currentProgramKey(profileId: Long) = "programs.current:$profileId"
+
     /** Where a correction in progress is kept between starts of the app, and the workout as it was when it was opened. */
     fun correctionKey(profileId: Long) = "draft:correct:$profileId"
     fun correctionFromKey(profileId: Long) = "draft:correct0:$profileId"
@@ -581,3 +627,6 @@ class Repo(private val db: CleanDb) {
     suspend fun addMeasurement(profileId: Long, file: String, date: String, value: Double) =
         dao.insertMeasurements(listOf(MeasurementEntity(profileId = profileId, file = file, date = date, value = Measurements.newText(value))))
 }
+
+/** The template as programs read it. */
+private fun TemplateEntity.row() = ProgramTemplateRow(id, name, programId, copyOf, position, programNote)

@@ -73,6 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import clean.core.SetItem
 import clean.core.NoteItem
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -650,8 +651,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val source = this
         return firstPageDone.filter { it }.take(1).flatMapLatest { source }.state(initial)
     }
-    private fun <T> perProfile(empty: T, query: (Long) -> Flow<T>) =
-        activeId.flatMapLatest { id -> if (id == null) flowOf(empty) else query(id) }
+    private fun <T> perProfile(empty: T, query: (Long) -> Flow<T>) = activeId.perId(empty, query)
 
     val profiles = dao.profiles().state(emptyList())
     // Room reads the table again after every write to it, a workout's draft included (each tick and each number typed); the map is made
@@ -2074,6 +2074,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
     fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
     fun update(profile: Profile) = viewModelScope.launch { dao.update(profile) }
+    fun setProfileName(id: Long, name: String) = viewModelScope.launch { dao.setProfileName(id, name) }
+    fun setProfileUnit(id: Long, unit: String) = viewModelScope.launch { dao.setProfileUnit(id, unit) }
+    fun setProfileHeight(id: Long, heightCm: Double?) = viewModelScope.launch { dao.setProfileHeight(id, heightCm) }
     fun deleteProfile(id: Long) = viewModelScope.launch {
         val other = profiles.value.firstOrNull { it.id != id } ?: return@launch
         if (activeId.value == id) dao.put(Kv("active", other.id.toString()))
@@ -3021,8 +3024,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** Makes a program and returns its id; the first one is not made current. */
     suspend fun createProgram(name: String, author: String = "", source: String = "", description: String = "", notes: String = "", colour: String = ""): Long? =
-        // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
-        activeId.value?.let { dao.insert(ProgramEntity(profileId = it, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })) }
+        activeId.value?.let { dao.insert(newProgram(it, name, author, source, description, notes, colour)) }
+
+    // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
+    private fun newProgram(profile: Long, name: String, author: String, source: String, description: String, notes: String, colour: String) =
+        ProgramEntity(profileId = profile, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })
 
     /** Changes a program's own fields. */
     fun updateProgram(program: TrainingProgram) = viewModelScope.launch {
@@ -3048,24 +3054,20 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** Moves the program's template [id] to place [to] of the order. */
     fun moveInProgram(programId: Long, id: Long, to: Int) = viewModelScope.launch {
-        val all = templates.value
-        val before = membersOf(all.map { it.row() }, programId)
-        for (r in reordered(all.map { it.row() }, programId, id, to)) if (before.firstOrNull { it.id == r.id }?.position != r.position) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = r.position)).join() }
+        val profile = activeId.value ?: return@launch
+        repo.reorderProgram(profile, programId, id, to)
     }
 
     /** Takes the copy [id] out of its program, and closes the gap in the order. */
     fun removeFromProgram(id: Long) = viewModelScope.launch {
-        val all = templates.value
-        val gone = all.firstOrNull { it.id == id && it.programId != 0L } ?: return@launch
-        dao.deleteTemplate(id)
-        membersOf(all.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = i)).join() } }
+        val profile = activeId.value ?: return@launch
+        repo.removeFromProgram(profile, id)
     }
 
     /** Deletes a program and its copies; the plain templates stay. */
     fun deleteProgram(id: Long) = viewModelScope.launch {
-        if (currentProgram.value?.id == id) setCurrentProgram(null)
-        dao.deleteProgramTemplates(id)
-        dao.deleteProgram(id)
+        val profile = activeId.value ?: return@launch
+        repo.deleteProgram(profile, id)
     }
 
     /** The program [id] as a file to share: its fields and templates with exercises, sets and reps, no weights. Null when it is gone. */
@@ -3081,11 +3083,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Makes a program from a file [readProgramFile] read (a [ProgramFileException] says why it cannot be read); not current. Returns the new program's id. */
     suspend fun importProgram(file: SharedProgram): Long? {
         val profile = activeId.value ?: return null
-        val id = createProgram(file.name, file.author, file.source, file.description, file.notes, file.colour) ?: return null
-        file.templates.forEachIndexed { i, t ->
-            dao.insert(TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), programId = id, position = i, programNote = t.note))
-        }
-        return id
+        val made = newProgram(profile, file.name, file.author, file.source, file.description, file.notes, file.colour)
+        val templates = file.templates.mapIndexed { i, t -> TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), position = i, programNote = t.note) }
+        return repo.importProgram(profile, made, templates)
     }
 
     /**
@@ -3109,12 +3109,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         var name = "${program.name} copy"
         var n = 2
         while (programs.value.any { it.name == name }) name = "${program.name} copy ${n++}"
-        val made = createProgram(name, program.author, program.source, program.description, program.notes) ?: return null
-        val have = dao.templatesNow(profile)
-        membersOf(templates.value.map { it.row() }, id).forEachIndexed { i, r ->
-            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = made, copyOf = it.id, position = i)) }
-        }
-        return made
+        return repo.copyProgram(profile, id, newProgram(profile, name, program.author, program.source, program.description, program.notes, ""))
     }
 
     fun saveAsTemplate(workout: Workout) {
@@ -3646,3 +3641,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         else dao.insertFiles(listOf(MeasurementFileEntity(profileId = id, name = file, header = if (unit.isEmpty()) label else "$label ($unit)")))
     }
 }
+
+/** The flow of what [query] gives for the profile [this] names ([empty] for none), starting again from [empty] whenever the profile changes, so one profile's list is never shown as another's. */
+fun <T> Flow<Long?>.perId(empty: T, query: (Long) -> Flow<T>): Flow<T> =
+    flatMapLatest { id -> if (id == null) flowOf(empty) else flow { emit(empty); emitAll(query(id)) } }
