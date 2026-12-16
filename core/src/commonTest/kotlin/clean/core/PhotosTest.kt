@@ -140,11 +140,11 @@ class PhotosTest {
     fun `the summary line counts both kinds and says when`() {
         val pics = mergedPics(listOf(photo(1, Pose.FRONT), photo(5, Pose.FRONT)), listOf(snap(12)))
         // Under a week: relative.
-        assertEquals("3 photos · 2 progress · since Oct 2026 · last 2 days ago", photosSummary(pics, at(14, 9)))
+        assertEquals("3 photos, 2 progress, last 2 days ago", photosSummary(pics, at(14, 9)))
         // A week or more: the date.
-        assertEquals("3 photos · 2 progress · since Oct 2026 · last 12 Oct", photosSummary(pics, at(24, 9)))
+        assertEquals("3 photos, 2 progress, last 12 Oct", photosSummary(pics, at(24, 9)))
         // No progress photos: that part is left out; one photo is singular.
-        assertEquals("1 photo · since Oct 2026 · last 12 Oct", photosSummary(mergedPics(emptyList(), listOf(snap(12))), at(24, 9)))
+        assertEquals("1 photo, last 12 Oct", photosSummary(mergedPics(emptyList(), listOf(snap(12))), at(24, 9)))
         assertEquals("", photosSummary(emptyList(), at(24)))
     }
 

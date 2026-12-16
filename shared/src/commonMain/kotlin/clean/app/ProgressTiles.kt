@@ -149,7 +149,6 @@ internal fun StatTiles(model: AppModel, period: StatsPeriod, f: TileFigures) {
     val weeks = remember(weekTotals, today) { wholeWeeks(weekTotals, today) }
     val month = remember(workouts, today) { trainedThisMonth(workouts, today) }
     val streak = f.consistency?.streak?.length ?: 0
-    val trained = remember(f.consistency) { f.consistency?.weeks?.takeLast(PREVIEW_WEEKS)?.map { it.count > 0 } ?: emptyList() }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val tiles = ArrayList<@Composable (Modifier) -> Unit>()
     tiles += { m ->
@@ -169,9 +168,7 @@ internal fun StatTiles(model: AppModel, period: StatsPeriod, f: TileFigures) {
         }) { model.open(Screen.Trends) }
     }
     tiles += { m ->
-        StatTile("Trophies", streak.toString(), "week streak", "progress:stat:trophies", m, picture = {
-            if (trained.isNotEmpty()) DotStrip(trained, trained.lastIndex)
-        }) { model.open(Screen.Trophies) }
+        StatTile("Trophies", streak.toString(), "week streak", "progress:stat:trophies", m) { model.open(Screen.Trophies) }
     }
     // Program PRs (stage B): the program followed now, or the last one, once any era has a workout; with the switch off there is no tile.
     val eraList by model.programEraList.collectAsState()

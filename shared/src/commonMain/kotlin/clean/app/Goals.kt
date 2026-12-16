@@ -39,8 +39,9 @@ import kotlinx.datetime.LocalDate
  */
 
 /** One goal as the Goals card lists it: [fraction] of the way, a line of [detail] under the name and the page it opens. */
-class GoalRow(val name: String, val fraction: Double, val detail: String, val open: () -> Unit) {
-    val percent: String get() = clean.core.percentText(roundHalfUp(fraction * 100))
+class GoalRow(val name: String, val fraction: Double, val detail: String, val shown: String? = null, val open: () -> Unit) {
+    /** B3 (UX-53): the weekly target reads "0 of 2" ([shown]), not "0 %". */
+    val percent: String get() = shown ?: clean.core.percentText(roundHalfUp(fraction * 100))
 }
 
 /** The body-weight goal of the active profile, null when there is none. */
@@ -96,7 +97,7 @@ fun goalRows(model: AppModel): List<GoalRow> {
             val streak = c.streak.length
             rows += GoalRow(
                 "Workouts per week", (week.count.toDouble() / week.target.coerceAtLeast(1)).coerceIn(0.0, 1.0),
-                "${week.count} of ${week.target} this week" + if (streak > 0) " · ${plural(streak, "week")} streak" else "",
+                "this week" + if (streak > 0) " · ${plural(streak, "week")} streak" else "", "${week.count} of ${week.target}",
             ) { model.open(Screen.Trophies) }
         }
         rows

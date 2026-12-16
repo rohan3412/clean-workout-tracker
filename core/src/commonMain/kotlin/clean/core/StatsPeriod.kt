@@ -209,3 +209,15 @@ fun trendHeadline(slope: Double): String {
     if (month == 0.0) return "level"
     return (if (month > 0) "+" else "−") + shortNumber(abs(month)) + " a week per month"
 }
+
+/**
+ * B3 (UX-17): the line on Progress's Trends tile, which always reads the last year whatever the period control says, so it names that period and says
+ * "level" when the trend is under about 2 % of the [typical] week a month ("last 12 months · up about 2 a week each month").
+ */
+fun trendTileLine(slope: Double, typical: Double?): String {
+    val month = jRound(slope * 30 * 100) / 100.0
+    if (month == 0.0 || (typical != null && typical > 0.0 && abs(month) < typical * 0.02)) return "last 12 months · level"
+    val size = abs(month)
+    val about = if (size >= 2.0) jRound(size).toDouble() else jRound(size * 10) / 10.0
+    return "last 12 months · ${if (month > 0) "up" else "down"} about ${shortNumber(about)} a week each month"
+}

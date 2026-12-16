@@ -322,7 +322,7 @@ private fun ThisWeekTile(model: AppModel, modifier: Modifier) {
             ProgressRing(held.toFloat() / now.target, Modifier.size(46.dp).morphs("ring").clearAndSetSemantics { }, from = if (replay) 0.7f else null, closeSpring = true)
             Box(Modifier.weight(1f)) { TileNumber("${now.count} of ${now.target}", null, "tile:home:week") }
         }
-        TileLine(if (streak > 0) "$streak-week streak" else "No streak yet")
+        TileLine(weekTargetLine(streak))
     }
 }
 
@@ -476,3 +476,6 @@ fun homeWeightLine(change: Double, unit: String, since: String): String {
     // The real minus, as the Weight page writes it, not the hyphen the number carries.
     return if (moved == "0" || moved == "-0") "no change since $since" else "${if (change > 0) "+" else ""}${if (moved.startsWith("-")) "\u2212" + moved.drop(1) else moved} since $since"
 }
+
+/** B3 (UX-13): the line under the Home week ring says the 2 in "0 of 2" is the weekly target. */
+fun weekTargetLine(streak: Int) = "weekly target · " + if (streak > 0) "$streak-week streak" else "no streak yet"

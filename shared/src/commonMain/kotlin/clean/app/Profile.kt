@@ -279,7 +279,7 @@ private fun StatChips(model: AppModel) {
         // A lifetime total reads in tonnes (or thousands of pounds) once it is large: "683 t", not "682,830 kg".
         val unit = model.profile.value?.unit ?: "kg"
         val inUnit = if (unit == "lb") clean.core.kgToLb(volume) else volume
-        val lifted = if (inUnit < 10_000) model.volume(volume) else if (unit == "lb") thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb" else thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "t"
+        val lifted = lifetimeLifted(inUnit, unit) ?: model.volume(volume)
         Chip(lifted, "lifted") { model.open(Screen.Trends) }
         if (best > 0) Chip("$best${clean.core.NBSP}wk", "best streak") { model.open(Screen.Trophies) }
     }
@@ -316,7 +316,7 @@ private fun BodySection(model: AppModel) {
         if (rows.isEmpty()) AddLine("Add a measurement") { adding = true }
         when {
             height == null -> AddLine("Add your height") { model.editProfile() }
-            kg != null -> ValueRow("Height · BMI", "${shortNumber(height)} cm · ${shortNumber(roundHalfUp(bmi(kg, height) * 10) / 10.0)}") { model.open(Screen.Bmi) }
+            kg != null -> ValueRow("Height · BMI", heightBmiText(height, roundHalfUp(bmi(kg, height) * 10) / 10.0)) { model.open(Screen.Bmi) }
             else -> ValueRow("Height", "${shortNumber(height)} cm") { model.editProfile() }
         }
     }
@@ -551,3 +551,13 @@ private fun SwitchRow(model: AppModel) {
         }
     }
 }
+
+/** B3 (UX-50): a lifetime total once it is large, written out ("566 tonnes", "1,250k lb"); null while it is small enough to read as it is. [inUnit] is in the profile's unit. */
+fun lifetimeLifted(inUnit: Double, unit: String): String? = when {
+    inUnit < 10_000 -> null
+    unit == "lb" -> thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb"
+    else -> thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "tonnes"
+}
+
+/** B3 (UX-52): "170 cm · BMI 20.4", so the second figure says what it is. */
+fun heightBmiText(heightCm: Double, bmi: Double) = "${shortNumber(heightCm)} cm · BMI ${shortNumber(bmi)}"

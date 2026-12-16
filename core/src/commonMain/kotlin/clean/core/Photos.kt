@@ -164,22 +164,20 @@ fun compareOffered(pics: List<Pic>, filter: PhotoFilter): Boolean {
 }
 
 /**
- * The quiet line under Profile's fan: `42 photos · 18 progress · since Apr 2026 · last 3 days ago`. The count of progress photos is left out when there are none, the
+ * The quiet line under Profile's fan: `42 photos, 18 progress, last 3 days ago` (B3, UX-34: "since" was a second time fact). The count of progress photos is left out when there are none, the
  * time is relative under [RELATIVE_DAYS] days ([relativeTime], Round 36) and a date after that.
  */
 fun photosSummary(pics: List<Pic>, now: LocalDateTime): String {
     if (pics.isEmpty()) return ""
     val progress = pics.count { !it.snapshot }
-    val first = pics.minOf { it.at }
     val last = pics.maxOf { it.at }
     val lastText = relativeTime(last, now)?.let { if (it == "just now") "last one just now" else "last $it" }
         ?: "last ${last.day} ${last.month.englishName(false)}"
     return listOfNotNull(
         "${pics.size} ${if (pics.size == 1) "photo" else "photos"}",
         if (progress > 0) "$progress progress" else null,
-        "since ${first.month.englishName(false)} ${first.year}",
         lastText,
-    ).joinToString(" · ")
+    ).joinToString(", ")
 }
 
 /** `6 weeks between your first and latest front photo`, for the pose with the most progress photos (two at least) over more than a day; null otherwise. */

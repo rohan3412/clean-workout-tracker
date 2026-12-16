@@ -217,7 +217,7 @@ fun ProgressTab(model: AppModel) {
         item {
             // The two stand as tall as each other; the figure sets the height and the rows take what room there is.
             Twins(Modifier.fillMaxWidth().padding(horizontal = Space.l), Space.s) {
-                MiniPage("History", thousands(workouts.size.toLong()), Modifier, "progress:history", { model.open(Screen.History) }) {
+                MiniPage("History", historyCount(workouts.size), Modifier, "progress:history", { model.open(Screen.History) }) {
                     if (workouts.isEmpty()) Text("No workouts yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else HistoryRows(model) { rowPeek = it }
                 }
@@ -412,7 +412,7 @@ private fun StatisticsSection(model: AppModel) {
     val trend = remember(weekTotals, today) {
         val since = today.minusDays(365)
         val points = weekTotals.filter { it.monday >= since }.map { ChartPoint(it.monday, it.workouts.toDouble()) }
-        if (points.size < 3) null else trendOf(points, partialLast = isRunningWeek(points.last().date, today))?.let { (slope, _) -> trendHeadline(slope) }
+        if (points.size < 3) null else trendOf(points, partialLast = isRunningWeek(points.last().date, today))?.let { (slope, _) -> clean.core.trendTileLine(slope, points.map { it.value }.average()) }
     }
     val daysTrained = remember(workouts, range) { trainingDays(workouts, range) }
     val first = workouts.firstOrNull()?.let { LocalDate.parse(it.day) }
@@ -453,3 +453,6 @@ private fun StatisticsSection(model: AppModel) {
         StatTiles(model, period, TileFigures(pbs, trend, daysTrained, first, years, consistency, range))
     }
 }
+
+/** B3 (UX-18): the number on the History card has its noun: "160 workouts". */
+fun historyCount(n: Int) = plural(n, "workout")

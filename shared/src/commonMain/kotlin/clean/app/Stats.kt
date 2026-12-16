@@ -239,7 +239,7 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Text("Activity", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            if (first != null) Text("since ${first.format(SINCE)}", Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.bodySmall, color = quiet)
+            if (first != null) Text(activityScrollHint(first.format(SINCE)), Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.bodySmall, color = quiet)
         }
         Segmented(listOf(false, true), byVolume, { if (it) "Volume" else "Time" }, Modifier.width(184.dp)) { model.activityByVolume = it }
         val values: Map<LocalDate, Double> = remember(workouts, byVolume) {
@@ -1609,3 +1609,6 @@ fun Modifier.placeAbove(at: Offset, parentX: Float = 0f): Modifier {
  * ([recentDays]) and how to choose an option. A double tap on the chart sets it to the 3 months and, again, back to the option it had.
  */
 class RangeSelector(val days: Long, val set: (Long) -> Unit, val recentDays: Long = 90L)
+
+/** B3 (UX-11): the Activity calendar opens at the present and scrolls back; the hint says so instead of reading like the window ("since Nov 2025"). */
+fun activityScrollHint(firstMonth: String) = "Scroll back to $firstMonth"
