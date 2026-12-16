@@ -55,9 +55,14 @@ object RestAlert {
     var onAction: ((Boolean) -> Unit)? = null
     private const val RUNNING_ID = 7001
     private const val OVER_ID = 7002
-    /** A channel's sound cannot be changed once it is made, so the sound has a channel named by its tone; the first one, from before there was a choice, is taken away. */
-    private const val OLD_BELL_CHANNEL = "rest_over"
-    private fun bellChannel(tone: RestTone) = "rest_over_${tone.key}"
+    /**
+     * A channel's sound cannot be changed once it is made, so the sound has a channel named by its tone, and only the chosen tone's exists (B4, WN-9).
+     * Its importance is the ordinary one, not high: a high one slid the bell over the app (WN-21). A channel's importance cannot be changed either,
+     * which is why the id is new, and `rest_over` and `rest_over_<tone>` of the older versions are taken away.
+     */
+    private const val BELL_PREFIX = "rest_bell_"
+    private val OLD_BELL_PREFIXES = listOf("rest_over")
+    private fun bellChannel(tone: RestTone) = "$BELL_PREFIX${tone.key}"
     private const val QUIET_CHANNEL = "rest_running"
 
     /** The rest's timer colour: the look's accent, amber in the last 15 s, red in the last 5 s. */
@@ -105,11 +110,12 @@ object RestAlert {
             flags or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun channels(context: Context) {
+    private fun channels(context: Context, tone: RestTone? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.deleteNotificationChannel(OLD_BELL_CHANNEL)
-        for (tone in RestTone.entries) manager.createNotificationChannel(
-            NotificationChannel(bellChannel(tone), "Rest over: ${tone.label}", NotificationManager.IMPORTANCE_HIGH).apply {
+        val keep = tone?.let { bellChannel(it) }
+        for (channel in manager.notificationChannels) if (channel.id != keep && OLD_BELL_PREFIXES.plus(BELL_PREFIX).any { channel.id.startsWith(it) }) manager.deleteNotificationChannel(channel.id)
+        if (tone != null) manager.createNotificationChannel(
+            NotificationChannel(bellChannel(tone), "Rest over: ${tone.label}", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(Uri.parse("android.resource://${context.packageName}/${tone.raw}"), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 enableVibration(false)
             },
@@ -243,7 +249,7 @@ object RestAlert {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel(RUNNING_ID)
         if (!manager.areNotificationsEnabled()) return
-        channels(context)
+        channels(context, tone)
         manager.notify(
             OVER_ID,
             builder(context, tone?.let { bellChannel(it) } ?: QUIET_CHANNEL).setContentTitle("Rest over").setContentText("Back to your workout.").setAutoCancel(true).setTimeoutAfter(60_000).build(),
