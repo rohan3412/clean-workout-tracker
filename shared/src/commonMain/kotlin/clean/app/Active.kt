@@ -634,6 +634,7 @@ fun ActiveScreen(model: AppModel) {
         if (focus) Box(Modifier.fillMaxSize().padding(bottom = padDp + restBarDp)) { FocusPages(
             model, workouts, draft, keys, pad, next, pager, offerUndo,
             { i, b, changed -> blockChanged(i, b, changed) }, { picking = true }, if (early) null else ({ confirm = "cancel" }),
+            { if (model.validUnfinished(draft) > 0) confirm = "finish" else finish() },
         ) }
         else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = listRoom) {
             item { WorkoutTitle(model, draft) }
@@ -657,13 +658,30 @@ fun ActiveScreen(model: AppModel) {
                 val glide = if (motion && !held) Modifier.animateItem(fadeInSpec = if (fadeIns) Motion.gap() else null, fadeOutSpec = Motion.gap(), placementSpec = Motion.part()) else Modifier
                 BlockCard(model, workouts, block, reorder, keys[index], pad, glide, onSwitch = { model.switchVariation(index, it) }, onUndo = offerUndo) { changed -> blockChanged(index, block, changed) }
             }
+            // B2 WO-2 (mockup 04, frame 3): the list ends on Finish, with Add exercise quiet and Cancel small and apart; the top-right Finish stays.
             if (whole) item {
-                Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s), horizontalAlignment = Alignment.CenterHorizontally) {
+                    MainButton("Finish workout", { if (model.validUnfinished(draft) > 0) confirm = "finish" else finish() }, Modifier.fillMaxWidth().testTag("finish at end"))
                     QuietButton("Add exercise", { picking = true }, Modifier.fillMaxWidth())
-                    if (!early) DangerButton("Cancel workout", { confirm = "cancel" }, Modifier.fillMaxWidth())
+                    if (!early) {
+                        Spacer(Modifier.height(Space.xl))
+                        DangerButton("Cancel workout", { confirm = "cancel" })
+                    }
                     Spacer(Modifier.height(120.dp))
                 }
             }
+        }
+        // B2 WO-1: once the top card's own name row is out of sight, its name and place in it stay pinned under the top bar.
+        if (!focus && whole) {
+            val nameRow = with(LocalDensity.current) { 48.dp.toPx() }
+            val current by rememberUpdatedState(draft)
+            val pinned by remember(list) {
+                androidx.compose.runtime.derivedStateOf {
+                    list.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > 0 && it.index in 1..current.blocks.size }
+                        ?.takeIf { it.offset < -nameRow }?.let { current.blocks.getOrNull(it.index - 1) }
+                }
+            }
+            pinned?.let { PinnedExercise(model, it, Modifier.align(Alignment.TopCenter)) }
         }
         }
         }
@@ -840,7 +858,7 @@ private fun WorkoutTitle(model: AppModel, draft: Draft) {
 private fun FocusPages(
     model: AppModel, workouts: List<Workout>, draft: Draft, keys: List<String>, pad: Pad, next: Int?, pager: PagerState,
     onUndo: (String, () -> Unit) -> Unit, onChange: (Int, DraftBlock, DraftBlock?) -> Unit,
-    onAdd: () -> Unit, onCancel: (() -> Unit)?,
+    onAdd: () -> Unit, onCancel: (() -> Unit)?, onFinish: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         WorkoutTitle(model, draft)
@@ -861,8 +879,10 @@ private fun FocusPages(
                     BlockCard(model, workouts, block, reorder, keys[page], pad, Modifier, onSwitch = { model.switchVariation(page, it) }, onUndo = onUndo, slot = slot) { changed -> onChange(page, block, changed) }
                 }
                 Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                    // B2 WO-2: the last page ends on Finish too.
+                    if (block == null) MainButton("Finish workout", onFinish, Modifier.fillMaxWidth())
                     QuietButton("Add exercise", onAdd, Modifier.fillMaxWidth())
-                    if (block == null && onCancel != null) DangerButton("Cancel workout", onCancel, Modifier.fillMaxWidth())
+                    if (block == null && onCancel != null) DangerButton("Cancel workout", onCancel)
                     Spacer(Modifier.height(120.dp))
                 }
             }
@@ -1342,11 +1362,28 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
         }
         }
         if (menu) Sheet({ menu = false }, block.exercise) {
-            // A note goes above the sets it is about; a card already opening with one gets no second.
-            SheetRow("Add note", CleanIcons.Notes) {
-                menu = false
-                if (block.items.firstOrNull() !is DraftNote) onChange(block.copy(items = listOf(DraftNote()) + block.items))
+            // B2 WO-14 (mockup 13): the four things done most as tiles, then the rest in three groups with a small caption each.
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                MenuTile("Warm-up", CleanIcons.Up) { menu = false; warming = true }
+                MenuTile("Auto-fill", CleanIcons.Bolt) { menu = false; autoFill() }
+                // A note goes above the sets it is about; a card already opening with one gets no second.
+                MenuTile("Note", CleanIcons.Notes) {
+                    menu = false
+                    if (block.items.firstOrNull() !is DraftNote) onChange(block.copy(items = listOf(DraftNote()) + block.items))
+                }
+                // Correcting a finished workout has no rest to time.
+                if (!correcting) MenuTile("Rest", CleanIcons.TimerLine) { menu = false; resting = true }
             }
+            Caption("Order", Modifier.padding(start = Space.xl, top = Space.s))
+            SheetRow("Move up", CleanIcons.Up, enabled = reorder.canUp) { menu = false; reorder.move(-1) }
+            SheetRow("Move down", CleanIcons.Down, enabled = reorder.canDown) { menu = false; reorder.move(1) }
+            SheetRow(if (block.superset == null) "Superset with the next exercise" else "Take out of the superset", CleanIcons.Link, enabled = block.superset != null || reorder.canDown) { menu = false; reorder.superset() }
+            // 2026-12-09 (audit E-3): the end-of-list button is far from the middle of a long workout, so the new exercise can be asked for from the card it follows.
+            SheetRow("Add exercise after this", CleanIcons.Add) { menu = false; adding = true }
+            Caption("Change", Modifier.padding(start = Space.xl, top = Space.s))
+            SheetRow("Switch variation", CleanIcons.Swap) { menu = false; switching = true }
+            SheetRow("Replace exercise", CleanIcons.Refresh) { menu = false; replacing = true }
+            Caption("More", Modifier.padding(start = Space.xl, top = Space.s))
             // Tapping the note itself edits it, so the menu only needs to add one or take it away.
             if (sticky.isEmpty()) SheetRow("Add sticky note", CleanIcons.Pin) { menu = false; editingSticky = true }
             else SheetRow("Remove sticky note", CleanIcons.Pin) {
@@ -1355,8 +1392,6 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 model.putSetting(block.exercise) { it.copy(note = "") }
                 onUndo("Sticky note removed") { model.putSetting(block.exercise) { it.copy(note = old) } }
             }
-            SheetRow("Auto-fill sets", CleanIcons.Bolt) { menu = false; autoFill() }
-            SheetRow("Warm-up sets", CleanIcons.Up) { menu = false; warming = true }
             SheetRow("Progression", CleanIcons.Up, value = schemes[block.exercise]?.let { "${it.minReps}–${it.maxReps} reps" } ?: "Off") { menu = false; progressing = true }
             // B2 WO-11: the plates line follows this, by default the name's "(Barbell)".
             SheetRow("Uses a barbell", CleanIcons.Add, value = if (model.usesBarbell(block.exercise)) "On" else "Off") {
@@ -1373,16 +1408,6 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                 model.setSides(block.exercise, !was)
                 onUndo(if (was) "Left and right off" else "Left and right on") { model.setSides(block.exercise, was); owner.put(before) }
             }
-            // Correcting a finished workout has no rest to time.
-            if (!correcting) SheetRow("Rest timer", CleanIcons.TimerLine, value = restLabel(model.restFor(block.exercise))) { menu = false; resting = true }
-            SheetGap()
-            SheetRow("Switch variation", CleanIcons.Swap) { menu = false; switching = true }
-            // 2026-12-09 (audit E-3): the end-of-list button is far from the middle of a long workout, so the new exercise can be asked for from the card it follows.
-            SheetRow("Add exercise after this", CleanIcons.Add) { menu = false; adding = true }
-            SheetRow("Replace exercise", CleanIcons.Refresh) { menu = false; replacing = true }
-            SheetRow("Move up", CleanIcons.Up, enabled = reorder.canUp) { menu = false; reorder.move(-1) }
-            SheetRow("Move down", CleanIcons.Down, enabled = reorder.canDown) { menu = false; reorder.move(1) }
-            SheetRow(if (block.superset == null) "Superset with the next exercise" else "Take out of the superset", CleanIcons.Link, enabled = block.superset != null || reorder.canDown) { menu = false; reorder.superset() }
             SheetGap()
             // 2026-12-09 (audit E-7): losing logged sets of a lift asks first (a card with none done goes at once); the Undo bar is the net either way.
             val doneSets = block.items.count { it is DraftSet && it.done }
@@ -1793,6 +1818,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             variations = quick.filter { it != name }.map { it to shortVariation(it, overall) },
                             onVariation = { v -> replace(index, item.copy(exercise = v.takeIf { it != block.exercise })) },
                             onPlates = if (model.usesBarbell(name) && !cardio && !timed) ({ platesFor = item.weight.ifEmpty { hintWeight } to unit }) else null,
+                            onLike = { onChange(block.copy(items = block.items.toMutableList().also { it.add(index + 1, DraftSet(item.type, item.weight, item.reps, exercise = item.exercise, rpe = item.rpe)) })) },
                             // Tapping last time's set copies it into the boxes.
                             // The next set of a timed exercise can be timed with a stopwatch, which fills its seconds.
                             onTimer = if (timed && index == nextItem) ({ timing = index to parseNumber(hintReps)?.toInt()?.takeIf { it > 0 } }) else null,
@@ -2141,6 +2167,8 @@ private fun SetRow(
     variations: List<Pair<String, String>>,
     onVariation: (String) -> Unit,
     onPlates: (() -> Unit)?,
+    /** B2 WO-N2: puts a copy of this set (its kind, weight and reps, not ticked) right under it, for drop sets and back-off sets; null for a left and right pair. */
+    onLike: (() -> Unit)? = null,
     onPrevious: (() -> Unit)?,
     /** A stopwatch for this set, shown beside last time's set; the accent while the clock runs. */
     onTimer: (() -> Unit)?,
@@ -2200,6 +2228,10 @@ private fun SetRow(
         if (onPlates != null) {
             HorizontalDivider()
             DropdownMenuItem({ Text("Plates for this weight") }, { close(); onPlates() })
+        }
+        if (onLike != null) {
+            HorizontalDivider()
+            DropdownMenuItem({ Text("+ set like this") }, { close(); onLike() })
         }
         // The swipe's twin, for whoever cannot swipe.
         HorizontalDivider()
@@ -2822,6 +2854,36 @@ private data class PadTarget(val card: String, val item: Int, val reps: Boolean)
 
 /** What the pad needs to know about that box: how big a step is, what an empty box stands for, and whether a decimal point is allowed. */
 private data class PadMeta(val step: Double, val hint: String, val decimal: Boolean, val above: String = "")
+
+/** One of the four tiles at the top of an exercise's menu: an icon over a word. */
+@Composable
+private fun RowScope.MenuTile(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Column(
+        Modifier.weight(1f).clip(SmallShape).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick).heightIn(min = 64.dp).padding(vertical = Space.s),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/**
+ * B2 WO-1 (mockup 04): the name of the card at the top of the list and how far it is ("set 3 of 5"), pinned under the top bar once the card's own
+ * name row has scrolled away; a tap opens the exercise as the card's name does.
+ */
+@Composable
+private fun PinnedExercise(model: AppModel, block: DraftBlock, modifier: Modifier = Modifier) {
+    val total = block.items.count { it is DraftSet }
+    val done = block.items.count { it is DraftSet && it.done }
+    Row(
+        modifier.fillMaxWidth().height(40.dp).background(pageGround()).clickable(onClickLabel = "Open the exercise") { model.open(Screen.ExerciseDetail(block.exercise, tab = WORKOUT_EXERCISE_TAB)) }
+            .padding(horizontal = Space.l).testTag("pinned exercise"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Text(block.exercise, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (total > 0) Text(if (done >= total) "all done" else "set ${done + 1} of $total", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
 
 /** What ticking [set] logs, as the rest bar names it ("40 × 5"): each empty box takes its grey hint; null when either box would stay empty. */
 private fun loggedAs(set: DraftSet, hintWeight: String, hintReps: String): String? {
