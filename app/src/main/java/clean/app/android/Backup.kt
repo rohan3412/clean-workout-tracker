@@ -40,6 +40,10 @@ object Backup {
     /** The folders of `filesDir` a backup carries (an imported font, a `font-…` file, was carried until 1.1.0 and is ignored now). */
     private val FOLDERS = listOf("photos", "moments", "places", "avatars")
 
+    /** Seams for tests: how a file is copied aside, and a step run just after the database is closed. */
+    internal var copyFile: (File, File) -> Unit = { from, to -> from.copyTo(to) }
+    internal var afterClose: () -> Unit = {}
+
     /** Raised with a sentence fit to show the user. */
     class Refused(message: String) : Exception(message)
 
@@ -136,6 +140,20 @@ object Backup {
         return file
     }
 
+    /** Whether [input] is a whole backup zip: it reads to the end without error and holds the manifest and the database. Reads all of it, once. */
+    fun isWhole(input: InputStream): Boolean = runCatching {
+        val names = HashSet<String>()
+        java.util.zip.ZipInputStream(input.buffered()).use { zip ->
+            val sink = ByteArray(64 * 1024)
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                names += entry.name
+                while (zip.read(sink) >= 0) { /* read through, so a cut-off entry fails here */ }
+            }
+        }
+        MANIFEST in names && DB in names
+    }.getOrDefault(false)
+
     fun isBackup(file: File): Boolean = runCatching { ZipFile(file).use { it.getEntry(MANIFEST) != null } }.getOrDefault(false)
 
     private fun openZip(file: File): ZipFile = try { ZipFile(file) } catch (e: Exception) { throw Refused("That file is not a zip") }
@@ -202,7 +220,9 @@ object Backup {
 
     /**
      * Replaces the phone's database and files with the backup's. It is all extracted into the cache and checked first, so a
-     * zip that fails halfway leaves the phone as it was. The database is closed here; the app has to be [restart]ed afterwards.
+     * zip that fails halfway leaves the phone as it was, as does a failure to keep the old database aside, which comes before the database is
+     * closed. The database is closed here; the app has to be [restart]ed afterwards, and a failure after the close is raised as
+     * [BackupFormat.Interrupted] so the caller restarts instead of carrying on without a database.
      * Only the database and the files Clean keeps (photos, moments, places, avatars) are taken, and only from inside
      * `files/`: any other entry (the exercise animations older backups carried too), or a path that climbs out, is ignored.
      */
@@ -225,16 +245,23 @@ object Backup {
                     if (parts.size > 1 && parts[0] in FOLDERS) extract(zip, entry, target)
                 }
             }
-            CleanDb.close()
             val live = context.getDatabasePath(DB)
+            // The old database is kept before anything is closed or deleted: if the copy cannot be made the restore stops here, with the app as it was (KB-4).
             setAside(context, live)
-            deleteDb(live)
-            move(stagedDb, live)
-            // The photos and places belong to the database being put back, so the phone's own go either way (and a font file left by an older version goes).
-            val root = context.filesDir
-            root.listFiles { f -> f.name.startsWith("font-") }?.forEach { it.delete() }
-            for (name in FOLDERS) File(root, name).deleteRecursively()
-            for (f in stagedFiles.listFiles().orEmpty()) move(f, File(root, f.name))
+            CleanDb.close()
+            // From here the app has no database to write to, so a failure ends in a restart (BackupFormat.Interrupted), never in a screen that goes on.
+            try {
+                afterClose()
+                deleteDb(live)
+                move(stagedDb, live)
+                // The photos and places belong to the database being put back, so the phone's own go either way (and a font file left by an older version goes).
+                val root = context.filesDir
+                root.listFiles { f -> f.name.startsWith("font-") }?.forEach { it.delete() }
+                for (name in FOLDERS) File(root, name).deleteRecursively()
+                for (f in stagedFiles.listFiles().orEmpty()) move(f, File(root, f.name))
+            } catch (e: Exception) {
+                throw BackupFormat.Interrupted("The restore stopped part way (${e.message ?: "an error"}). Clean starts again now; the data it had is kept in before-restore")
+            }
         } finally {
             stage.deleteRecursively()
         }
@@ -243,12 +270,14 @@ object Backup {
     /**
      * Keeps the database a restore is about to replace in `files/before-restore/` (the database and its write-ahead log), so a backup chosen by
      * mistake can be undone by hand. One copy only: the next restore replaces it. It is not part of a backup and a wipe removes it. If the copy
-     * cannot be made the restore stops here, before anything is deleted.
+     * cannot be made the restore stops here, before anything is closed or deleted.
      */
     private fun setAside(context: Context, live: File) {
         if (!live.exists()) return
+        // Everything in the write-ahead log goes into the database file first, so the one file kept is complete.
+        runCatching { CleanDb.open(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
         val dir = File(context.filesDir, ASIDE).apply { deleteRecursively(); mkdirs() }
-        for (suffix in listOf("", "-wal")) File(live.path + suffix).takeIf { it.exists() }?.copyTo(File(dir, DB + suffix))
+        for (suffix in listOf("", "-wal")) File(live.path + suffix).takeIf { it.exists() }?.let { copyFile(it, File(dir, DB + suffix)) }
     }
 
     /** Takes everything the app keeps off the phone: the database, photos, moments, places and the cache. Then [restart]. */

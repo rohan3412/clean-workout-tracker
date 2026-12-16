@@ -27,6 +27,9 @@ object BackupFormat {
     /** Raised with a sentence fit to show the user. */
     class Refused(message: String) : Exception(message)
 
+    /** Raised when a restore stopped after the database was closed: whatever is on the phone is as it was or already the backup's, and the app must start again (KB-4). */
+    class Interrupted(message: String) : Exception(message)
+
     fun manifestJson(db: Int, created: String, app: String): String =
         JSONObject().put("format", FORMAT).put("version", VERSION).put("db", db).put("created", created).put("app", app).toString()
 

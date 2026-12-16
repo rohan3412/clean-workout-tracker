@@ -19,6 +19,8 @@ import clean.core.AUTO_BACKUP_KEEP
 import clean.core.AutoBackupFrequency
 import clean.core.STRONG_DATE_FORMAT
 import clean.core.autoBackupName
+import clean.core.autoBackupTempName
+import clean.core.isAutoBackupLeftover
 import clean.core.autoBackupsToDelete
 import kotlinx.datetime.LocalDateTime
 import java.util.concurrent.TimeUnit
@@ -64,15 +66,19 @@ object AutoBackup {
         if (!dir.exists() || !dir.isDirectory || !dir.canWrite()) throw IllegalStateException("The backup folder cannot be written to")
         // A damaged database is never written, so the five older backups stay as they are.
         Backup.requireSound(context)
+        // What a run that was killed part way left (written under a temporary name) is cleared, and is never one of the files counted below.
+        val listing = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }
+        for ((name, file) in listing) if (isAutoBackupLeftover(name)) file.delete()
         // Two backups in the same minute would share a name: the second is not written.
         val name = autoBackupName(now)
-        val existing = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
+        val existing = listing.filter { !isAutoBackupLeftover(it.first) }.toMap()
         if (name in existing) return name
-        // Named without the extension, which most providers add for the type; where one does not, the file is renamed to the full name.
-        val file = dir.createFile("application/zip", name.removeSuffix(".zip")) ?: throw IllegalStateException("The backup file could not be made in that folder")
-        if (file.name != name) file.renameTo(name)
+        // Written under a temporary name, checked, and only then given its own (KB-7): a backup cut off by a kill or a flat battery never looks like a good one.
+        val file = dir.createFile("application/zip", autoBackupTempName(name)) ?: throw IllegalStateException("The backup file could not be made in that folder")
         try {
-            context.contentResolver.openOutputStream(file.uri, "wt")!!.use { Backup.write(context, it, now = now) }
+            context.contentResolver.openOutputStream(file.uri, "wt")!!.use { writeZip(context, it, now) }
+            context.contentResolver.openInputStream(file.uri)!!.use { if (!Backup.isWhole(it)) throw IllegalStateException("The backup that was written is not complete, so it was not kept. Older backups are untouched") }
+            if (!file.renameTo(name)) throw IllegalStateException("The backup could not be given its name in that folder")
         } catch (e: Exception) {
             file.delete()
             throw e
@@ -80,6 +86,9 @@ object AutoBackup {
         for (old in autoBackupsToDelete(existing.keys + name, keep)) existing[old]?.delete()
         return name
     }
+
+    /** Writes the zip; a seam for tests, which also make it fail or write something that is not a zip. */
+    internal var writeZip: (Context, java.io.OutputStream, LocalDateTime) -> Unit = { context, out, now -> Backup.write(context, out, now = now) }
 
     /** How the chosen folder (the tree's Uri as stored) is opened. A seam for tests, which give a plain folder where the phone gives a document tree. */
     internal var openFolder: (Context, String) -> DocumentFile? = { context, tree ->
