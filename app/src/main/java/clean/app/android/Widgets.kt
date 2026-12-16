@@ -23,7 +23,6 @@ import clean.app.android.AndroidPlatform
 import clean.app.data.CleanDb
 import clean.app.data.open
 import clean.core.DayMark
-import clean.core.PickKind
 import clean.core.ShortcutKind
 import clean.core.decodeArgb
 import clean.core.shortcutsShown
@@ -31,11 +30,8 @@ import clean.core.weekMarks
 import clean.core.TemplateRef
 import clean.core.Workout
 import clean.core.ProgramTemplateRow
-import clean.core.decodeProgram
 import clean.core.rotationOf
 import clean.core.upNextTemplate
-import clean.core.overallName
-import clean.core.todayPlan
 import clean.core.buildWorkouts
 import clean.core.consistency
 import clean.core.decodeTargets
@@ -51,7 +47,7 @@ class WidgetData(
     val inProgress: Boolean,
     /** The weekly target as stored (kv `goal.week:<profileId>`). */
     val goal: String? = null,
-    /** The program as stored (kv `program:<profileId>`). */
+    /** The hidden legacy weekly program as stored (kv `program:<profileId>`); nothing reads it any more, Up next goes by the current program's rotation. */
     val program: String? = null,
     /** The overall exercise the user stored for an exercise, by exercise name. */
     val overalls: Map<String, String> = emptyMap(),
@@ -84,7 +80,8 @@ class WidgetData(
 }
 
 private fun ago(day: String): String = when (val days = ChronoUnit.DAYS.between(LocalDate.parse(day), LocalDate.now())) {
-    0L -> "today"
+    // A workout dated after today (a clock set back, an imported future date) is "today", not "-1 days ago".
+    in Long.MIN_VALUE..0L -> "today"
     1L -> "yesterday"
     else -> "$days days ago"
 }
@@ -200,19 +197,6 @@ class NextWidget : CleanWidget() {
 /** Title, name, small line and action of what comes next, as the Today card works it out; also what the Today widget and the Start shortcut name. */
 internal fun upNext(data: WidgetData): List<String> {
     val today = LocalDate.now()
-    val versions = decodeProgram(data.program)
-    val plan = if (versions.isEmpty()) null else todayPlan(versions, data.workouts, today) { name -> overallName(name) { data.overalls[it] } }
-    val pick = plan?.candidates?.firstOrNull()
-    if (pick != null) {
-        val day = weekdayName(pick.date.dayOfWeek.value - 1)
-        val note = when (pick.kind) {
-            PickKind.TODAY -> "today"
-            PickKind.EARLIER -> "still to do from $day"
-            PickKind.LATER, PickKind.NEXT_WEEK -> day
-        }
-        val exists = data.templates.any { it.first == pick.day.templateId }
-        return listOf("Up next · program", pick.day.label, note, if (exists) "template:${pick.day.templateId}" else "")
-    }
     // See [upNextTemplate]: with a current program, the rotation through its templates; without one, the template done longest ago among those used lately.
     val next = upNextTemplate(data.templates.map { TemplateRef(it.first, it.second, it.third) }, data.workouts, data.rotation.map { TemplateRef(it.first, it.second, it.third) }, today)
         ?: return listOf("Up next", "No template yet", "", "")
@@ -315,7 +299,8 @@ class TodayWidget : CleanWidget() {
         views.setContentDescription(R.id.today_streak, "$streak week streak")
         views.setTextViewText(R.id.today_week_line, "${c.now.count} of ${c.now.target} this week")
         paint(R.id.today_week_line, "setTextColor") { it.muted }
-        views.setTextViewText(R.id.today_name, if (running) "Workout" else next[1])
+        val first = !running && data.workouts.isEmpty() && data.templates.isEmpty()
+        views.setTextViewText(R.id.today_name, if (running) "Workout" else if (first) "Start your first workout" else next[1])
         paint(R.id.today_name, "setTextColor") { it.text }
         views.setTextViewText(R.id.today_note, if (running) "one is in progress" else next[2])
         paint(R.id.today_note, "setTextColor") { it.muted }
@@ -331,12 +316,16 @@ class TodayWidget : CleanWidget() {
             val word = when (mark) { DayMark.TRAINED -> "trained"; DayMark.TODAY -> "today"; DayMark.PAST -> "rest"; DayMark.FUTURE -> "to come" }
             views.setImageViewResource(dot, if (ring) R.drawable.widget_ring else R.drawable.widget_dot)
             paint(dot, "setColorFilter") {
-                when (mark) { DayMark.TRAINED, DayMark.TODAY -> it.accent; DayMark.PAST -> withAlpha(it.muted, 0x55); DayMark.FUTURE -> withAlpha(it.muted, 0x70) }
+                when (mark) { DayMark.TRAINED, DayMark.TODAY -> it.accent; DayMark.PAST -> dimFor(it.page, it.muted, 0x55); DayMark.FUTURE -> dimFor(it.page, it.muted, 0x70) }
             }
             paint(letter, "setTextColor") {
-                when (mark) { DayMark.TRAINED -> it.text; DayMark.TODAY -> it.accent; DayMark.PAST -> it.muted; DayMark.FUTURE -> withAlpha(it.muted, 0x90) }
+                when (mark) { DayMark.TRAINED -> it.text; DayMark.TODAY -> it.accent; DayMark.PAST -> it.muted; DayMark.FUTURE -> dimFor(it.page, it.muted, 0x90) }
             }
             views.setContentDescription(letter, "$day, $word")
+            // A tap on a day (its letter or its dot) opens the calendar; one request code each, so the taps do not replace each other.
+            val calendar = tap(context, this, "calendar", "today.day$i".hashCode())
+            views.setOnClickPendingIntent(letter, calendar)
+            views.setOnClickPendingIntent(dot, calendar)
         }
         val open = Intent(context, MainActivity::class.java).putExtra("widget", action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val tap = PendingIntent.getActivity(context, javaClass.name.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -355,7 +344,7 @@ class DaysWidget : CleanWidget() {
     override fun content(data: WidgetData): List<String> {
         val days = data.workouts.mapTo(HashSet()) { it.day }
         val week = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()).toString() in days }
-        return listOf("Last 7 days", week.joinToString(" ") { if (it) "●" else "○" }, "${week.count { it }} of 7 days trained", "calendar")
+        return listOf("Last 7 days", "${week.count { it }} of 7 days", "trained", "calendar")
     }
 }
 
@@ -429,9 +418,21 @@ fun refreshWidgets(context: Context, done: (() -> Unit)? = null) {
                 widget.render(context, manager, ids, data)
                 edit.putString(widget.sigKey, sig)
             }
+            if (manager != null) {
+                val key = "$stamp|${data.colours}|${data.coloursNight}"
+                if (stamps.getString("sig:preview", null) != key) { setPickerPreviews(context, manager, data); edit.putString("sig:preview", key) }
+            }
             edit.putString(STAMP, stamp).apply()
         } } finally { done?.invoke() }
     }.start()
+}
+
+/** From Android 15 the widget picker shows the widgets as drawn now (the look, today's next workout), not the fixed sample layouts; asked for only when the look changes, since the system limits how often it is allowed. */
+internal fun setPickerPreviews(context: Context, manager: AppWidgetManager, data: WidgetData) {
+    if (Build.VERSION.SDK_INT < 35) return
+    for ((widget, size) in listOf(TodayWidget() to (320 to 150), WeekWidget() to (150 to 150), StartWidget() to (150 to 73), LastWidget() to (150 to 150))) {
+        runCatching { manager.setWidgetPreview(ComponentName(context, widget.javaClass), android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, widget.buildFor(context, data, size.first, size.second)) }
+    }
 }
 
 /**

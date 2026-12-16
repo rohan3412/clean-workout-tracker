@@ -3,6 +3,7 @@ package clean.app
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
 import android.util.SizeF
@@ -23,9 +24,9 @@ import kotlinx.datetime.LocalDate
 // B8 (audit 2026-12-16, WN-4, WN-5, WN-14): the three kinds of widget besides Today, each with layouts for the sizes it can be. The old receivers
 // (Week, Days; Start, Next; Last, Since last workout) draw these, so a widget already on a home screen keeps working.
 
-private fun tap(context: Context, widget: CleanWidget, action: String): PendingIntent {
+internal fun tap(context: Context, widget: CleanWidget, action: String, requestCode: Int = widget.javaClass.name.hashCode()): PendingIntent {
     val open = Intent(context, MainActivity::class.java).putExtra("widget", action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    return PendingIntent.getActivity(context, widget.javaClass.name.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    return PendingIntent.getActivity(context, requestCode, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
 /** The sizes the launcher chooses between from Android 12; before it, the plain card. */
@@ -78,7 +79,7 @@ private fun liveFill(context: Context, data: WidgetData, layout: Int): RemoteVie
     look.paint(views, R.id.live_pill_bg, "setColorFilter") { it.accent }
     look.paint(views, R.id.live_pill_label, "setTextColor") { it.onAccent }
     look.paintTint(views, R.id.live_bar, "setProgressTintList") { it.accent }
-    look.paintTint(views, R.id.live_bar, "setProgressBackgroundTintList") { dim(it.muted, 0x55) }
+    look.paintTint(views, R.id.live_bar, "setProgressBackgroundTintList") { dimFor(it.page, it.muted, 0x55) }
     val action: String
     if (state == null) {
         action = next[3].ifEmpty { "start" }
@@ -155,7 +156,7 @@ private fun weekFill(context: Context, data: WidgetData, layout: Int): RemoteVie
     val views = RemoteViews(context.packageName, layout)
     look.paint(views, R.id.week_bg, "setColorFilter") { it.page }
     look.paintTint(views, R.id.week_ring, "setProgressTintList") { it.accent }
-    look.paintTint(views, R.id.week_ring, "setProgressBackgroundTintList") { dim(it.muted, 0x55) }
+    look.paintTint(views, R.id.week_ring, "setProgressBackgroundTintList") { dimFor(it.page, it.muted, 0x55) }
     views.setProgressBar(R.id.week_ring, target, count.coerceAtMost(target), false)
     views.setTextViewText(R.id.week_count, if (met) "✓" else "$count/$target")
     look.paint(views, R.id.week_count, "setTextColor") { it.text }
@@ -179,12 +180,15 @@ private fun weekFill(context: Context, data: WidgetData, layout: Int): RemoteVie
         val word = when (mark) { DayMark.TRAINED -> "trained"; DayMark.TODAY -> "today"; DayMark.PAST -> "rest"; DayMark.FUTURE -> "to come" }
         views.setImageViewResource(dot, if (ring) R.drawable.widget_ring else R.drawable.widget_dot)
         look.paint(views, dot, "setColorFilter") {
-            when (mark) { DayMark.TRAINED, DayMark.TODAY -> it.accent; DayMark.PAST -> dim(it.muted, 0x55); DayMark.FUTURE -> dim(it.muted, 0x70) }
+            when (mark) { DayMark.TRAINED, DayMark.TODAY -> it.accent; DayMark.PAST -> dimFor(it.page, it.muted, 0x55); DayMark.FUTURE -> dimFor(it.page, it.muted, 0x70) }
         }
         look.paint(views, letter, "setTextColor") {
-            when (mark) { DayMark.TRAINED -> it.text; DayMark.TODAY -> it.accent; DayMark.PAST -> it.muted; DayMark.FUTURE -> dim(it.muted, 0x90) }
+            when (mark) { DayMark.TRAINED -> it.text; DayMark.TODAY -> it.accent; DayMark.PAST -> it.muted; DayMark.FUTURE -> dimFor(it.page, it.muted, 0x90) }
         }
         views.setContentDescription(letter, "$day, $word")
+        val calendar = tap(context, WeekWidget(), "calendar", "week.day$i".hashCode())
+        views.setOnClickPendingIntent(letter, calendar)
+        views.setOnClickPendingIntent(dot, calendar)
     }
     views.setOnClickPendingIntent(R.id.week_root, tap(context, WeekWidget(), "week"))
     return views
@@ -239,7 +243,7 @@ private fun lastFill(context: Context, data: WidgetData): RemoteViews {
     look.paint(views, R.id.last_head, "setTextColor") { it.muted }
     look.paint(views, R.id.last_name, "setTextColor") { it.text }
     look.paint(views, R.id.last_sub, "setTextColor") { it.muted }
-    look.paint(views, R.id.last_rule, "setColorFilter") { dim(it.muted, 0x55) }
+    look.paint(views, R.id.last_rule, "setColorFilter") { dimFor(it.page, it.muted, 0x55) }
     look.paint(views, R.id.last_line1, "setTextColor") { it.text }
     look.paint(views, R.id.last_line2, "setTextColor") { it.text }
     views.setTextViewText(R.id.last_head, "Last workout")
@@ -254,4 +258,10 @@ private fun lastFill(context: Context, data: WidgetData): RemoteViews {
     }
     views.setOnClickPendingIntent(R.id.last_root, tap(context, LastWidget(), if (last == null) "" else "last"))
     return views
+}
+
+/** A dimmed [muted] for rings, dots and letters; [alpha] is for a dark card. */
+internal fun dimFor(page: Int, muted: Int, alpha: Int): Int {
+    val light = (0.299 * Color.red(page) + 0.587 * Color.green(page) + 0.114 * Color.blue(page)) > 140
+    return dim(muted, if (light) (alpha + 0x30).coerceAtMost(0xFF) else alpha)
 }
