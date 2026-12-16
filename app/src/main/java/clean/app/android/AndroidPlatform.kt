@@ -138,6 +138,13 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun openNotificationSettings() {
         app.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+    // Android 13 and later grant exact alarms on install (USE_EXACT_ALARM), earlier than 12 need nothing; only 12 and 12L may be refused.
+    override val exactAlarmsBlocked: Boolean
+        get() = Build.VERSION.SDK_INT in 31..32 && !app.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+    override fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT < 31) return
+        app.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
     override val screenLongSidePx: Int get() = app.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }
 
     override fun log(message: String) { Log.i("Clean", message) }

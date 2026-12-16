@@ -609,6 +609,7 @@ fun SettingsScreen(model: AppModel) {
                             else model.setOption("rest.background", "on")
                         }
                         NotificationsOffRow(model, model.flag("rest.background", false))
+                        ExactAlarmRow(model, model.flag("rest.background", false))
                         Toggle(model, "rest.return", "Go back to the workout when the rest ends")
                     }
                 }
@@ -1114,6 +1115,14 @@ private fun NotificationsOffRow(model: AppModel, on: Boolean) {
     val platform = LocalPlatform.current
     val permitted = remember(model.permissionChecks, on) { platform.notificationsPermitted }
     if (on && !permitted) SettingsRow("Open notification settings", summary = "Notifications are off for Clean in the phone's settings", onClick = { platform.openNotificationSettings() }, chevron = true)
+}
+
+/** On Android 12 and 12L, while the background rest alert is [on] and exact alarms are not allowed: says the alert may come late, and a tap opens the phone's page to allow them. */
+@Composable
+private fun ExactAlarmRow(model: AppModel, on: Boolean) {
+    val platform = LocalPlatform.current
+    val blocked = remember(model.permissionChecks, on) { platform.exactAlarmsBlocked }
+    if (on && blocked) SettingsRow("Allow exact rest alarms", summary = "Without it the rest alert can come minutes late", onClick = { platform.openExactAlarmSettings() }, chevron = true)
 }
 
 /** A switch row for an on/off option stored under [key]; [about] is a short line under the title, [enabled] false greys it and takes no tap. */

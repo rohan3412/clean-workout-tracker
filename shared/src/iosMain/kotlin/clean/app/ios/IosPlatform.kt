@@ -100,6 +100,8 @@ class IosPlatform(private val host: IosHost) : Platform {
     override fun openNotificationSettings() = onMain {
         NSURL.URLWithString(UIApplicationOpenSettingsURLString)?.let { UIApplication.sharedApplication.openURL(it, emptyMap<Any?, Any>(), null) }
     }
+    override val exactAlarmsBlocked: Boolean get() = false
+    override fun openExactAlarmSettings() {}
     override val screenLongSidePx: Int get() = UIScreen.mainScreen.nativeBounds.useContents { maxOf(size.width, size.height).toInt() }
 
     override fun log(message: String) { println("Clean: $message") }

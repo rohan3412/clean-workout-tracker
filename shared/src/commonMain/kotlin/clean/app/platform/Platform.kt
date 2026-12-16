@@ -78,6 +78,12 @@ interface Platform {
     /** Opens the phone's settings page for this app's notifications. */
     fun openNotificationSettings()
 
+    /** True on Android 12 and 12L while exact alarms are not allowed: a rest alert is then set inexact and may come minutes late. False everywhere else, where nothing needs allowing. */
+    val exactAlarmsBlocked: Boolean
+
+    /** Opens the phone's page where exact alarms are allowed for this app. */
+    fun openExactAlarmSettings()
+
     /** The longer side of the screen in pixels, the size a photo is decoded to for full-screen viewing. */
     val screenLongSidePx: Int
 
