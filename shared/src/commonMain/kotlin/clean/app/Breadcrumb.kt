@@ -82,6 +82,7 @@ fun AppModel.titleOf(screen: Screen): String = when (screen) {
     is Screen.Calendar -> "Calendar"
     Screen.Bmi -> "BMI"
     Screen.TrainingSplit -> "Push, pull, legs"
+    Screen.RecentlyDeleted -> "Recently deleted"
     is Screen.Overall -> screen.exercise
     is Screen.Family -> screen.parent
     is Screen.NoteReview -> "Notes to variations"

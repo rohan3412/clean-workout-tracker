@@ -58,6 +58,7 @@ val SETTINGS_INDEX = listOf(
     SettingPlace(PAGE_BACKUP, "Backup folder", "folder choose where", "s-autobackup", "Automatic backup"),
     SettingPlace(PAGE_BACKUP, "Backup file", "back up restore zip everything", "s-backup"),
     SettingPlace(PAGE_BACKUP, "Restore a backup", "restore replace zip", "s-backup", "Backup file"),
+    SettingPlace(PAGE_BACKUP, "Recently deleted", "deleted workouts undo restore trash", "s-backup", "Backup file"),
     SettingPlace(PAGE_BACKUP, "Delete everything", "wipe erase reset all data", "s-delete"),
     SettingPlace(PAGE_TRANSFER, "Import", "strong hevy fitnotes lyfta fitbod csv measurements history", "s-import"),
     SettingPlace(PAGE_TRANSFER, "Export", "strong csv hevy fitnotes json fit share rest timers", "s-export"),

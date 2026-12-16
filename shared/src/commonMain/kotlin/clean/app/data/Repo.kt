@@ -27,6 +27,7 @@ import clean.core.toRows
 import clean.core.IdRow
 import clean.core.IsoRowPlan
 import clean.core.WorkoutRow
+import clean.app.currentMillis
 import clean.core.renameInProgram
 import clean.core.membersOf
 import clean.core.reordered
@@ -106,26 +107,8 @@ class Repo(private val db: CleanDb) {
         dao.deleteSettings(id)
         dao.deleteTemplates(id)
         dao.deletePrograms(id)
-        dao.remove("draft:$id")
-        dao.remove("draft:rest:$id")
-        dao.remove("draft:finished:$id")
-        dao.remove(importLastKey(id))
-        dao.remove(correctionKey(id))
-        dao.remove(correctionFromKey(id))
-        dao.remove(renameLogKey(id))
-        dao.remove(isoFixKey(id))
-        dao.remove("isofix.done:$id")
-        dao.remove("isofix.hidden:$id")
-        for (base in listOf("goal.week", "program", "program.eras", "programs.current", "reward.seen", "target.sets", "deload.snooze", "home.cards", "profile.cards", "home.lift", "goal.weight", "welcome", "figure", "tpl.colors", "tpl.colors.scope") + Muscle.entries.map { "target.${it.name}" }) dao.remove("$base:$id")
-        dao.removePrefix("prog:$id:")
-        dao.removePrefix("sides:$id:")
-        dao.removePrefix("tag:$id:")
-        dao.removePrefix("tag.out:$id:")
-        // Round 55: each workout's gym, the main gym and the gyms left out of the stats.
-        dao.removePrefix("gym:$id:")
-        dao.remove("gym.main:$id")
-        dao.removePrefix("gym.out:$id:")
-        dao.removePrefix("tpl.color:$id:")
+        dao.removeAll(ProfileData.exactKeys(id))
+        for (prefix in ProfileData.prefixKeys(id)) dao.removePrefix(prefix)
         dao.deleteProfileRow(id)
     }
 
@@ -386,12 +369,48 @@ class Repo(private val db: CleanDb) {
         rows.firstOrNull { it.workoutNotes.isNotEmpty() }?.workoutNotes ?: ""
     }
 
-    /** Returns the rows removed, exactly as stored, so [restoreWorkout] can put them back. */
-    suspend fun deleteWorkout(profileId: Long, date: String): List<RowEntity> = db.withTransaction {
+    /**
+     * Returns the rows removed, exactly as stored, so [restoreWorkout] can put them back. B10 (Q16, KB-8, KB-12): in the same transaction the rows and the
+     * workout's tag and gym go into "Recently deleted" (kept [RECENTLY_DELETED_DAYS] days) and the tag and gym keys leave the history, so a later workout at the
+     * same start never inherits them.
+     */
+    suspend fun deleteWorkout(profileId: Long, date: String, now: Long = currentMillis()): List<RowEntity> = db.withTransaction {
         val removed = dao.rowsOn(profileId, date)
+        if (removed.isNotEmpty()) {
+            val tag = dao.get("tag:$profileId:$date")
+            val gym = dao.get("gym:$profileId:$date")
+            val kept = RecentlyDeleted.fromText(dao.get(RecentlyDeleted.key(profileId))).filter { !it.expired(now) && it.date != date }
+            dao.put(Kv(RecentlyDeleted.key(profileId), RecentlyDeleted.toText(listOf(DeletedWorkout(now, tag, gym, removed)) + kept)))
+            dao.removeAll(listOf("tag:$profileId:$date", "gym:$profileId:$date"))
+        }
         dao.deleteWorkout(profileId, date)
         renumber(profileId)
         removed
+    }
+
+    /** The workouts [deleteWorkout] kept for [profileId] that are not gone yet, newest first; the ones older than 30 days are dropped from the record. */
+    suspend fun recentlyDeleted(profileId: Long, now: Long = currentMillis()): List<DeletedWorkout> = db.withTransaction {
+        val all = RecentlyDeleted.fromText(dao.get(RecentlyDeleted.key(profileId)))
+        val live = all.filter { !it.expired(now) }
+        if (live.size != all.size) { if (live.isEmpty()) dao.remove(RecentlyDeleted.key(profileId)) else dao.put(Kv(RecentlyDeleted.key(profileId), RecentlyDeleted.toText(live))) }
+        live
+    }
+
+    /**
+     * Puts back the workout that starts at [date] from "Recently deleted": the same rows with the same ids, its tag and gym, and the workouts numbered again.
+     * False, and nothing changed, when it is gone (30 days) or a workout now starts at that time.
+     */
+    suspend fun restoreDeleted(profileId: Long, date: String, now: Long = currentMillis()): Boolean = db.withTransaction {
+        val live = recentlyDeleted(profileId, now)
+        val entry = live.firstOrNull { it.date == date } ?: return@withTransaction false
+        if (dao.rowsOn(profileId, date).isNotEmpty()) return@withTransaction false
+        dao.insertRows(entry.rows)
+        entry.tag?.let { dao.put(Kv("tag:$profileId:$date", it)) }
+        entry.gym?.let { dao.put(Kv("gym:$profileId:$date", it)) }
+        renumber(profileId)
+        val rest = live - entry
+        if (rest.isEmpty()) dao.remove(RecentlyDeleted.key(profileId)) else dao.put(Kv(RecentlyDeleted.key(profileId), RecentlyDeleted.toText(rest)))
+        true
     }
 
     /**

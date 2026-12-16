@@ -359,6 +359,12 @@ fun Draft.withoutCard(id: Long): Draft = copy(blocks = blocks.filter { it.id != 
 /** A new workout was asked for while another runs: what the new one is called, and how to start it once the running one is gone. */
 class Clash(val name: String, val action: () -> Unit)
 
+/**
+ * A switch of profile was asked for while a workout runs (B10, Rohan's Q17): [workout] is saved in [from]; the choices are Switch and discard it, Switch and
+ * bring it to [to], or Cancel. [bringWhy] says why bringing is not offered (the other profile counts weights in another unit, or has a workout running itself).
+ */
+class SwitchAsk(val from: Profile, val to: Profile, val workout: String, val bringWhy: String?)
+
 data class Draft(
     val name: String,
     val startMillis: Long,
@@ -536,6 +542,8 @@ sealed interface Screen {
     data object Bmi : Screen
     /** Push, pull and legs: the share of the working sets, what it is and what counts where (the Profile chip). */
     data object TrainingSplit : Screen
+    /** B10 (Q16): the workouts deleted in the last 30 days, each restorable (Settings, Backup). */
+    data object RecentlyDeleted : Screen
     /** Every variation of [exercise]'s overall exercise, taken together. */
     data class Overall(val exercise: String) : Screen
     /** Round 57: one exercise with its equipment and every variation of it the user has, together ([parent] is `Exercise (Equipment)`). */
@@ -1394,17 +1402,25 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var backingUpNow by mutableStateOf(false)
         private set
 
+    /** "Back up now" found the data the same as in the latest backup: the page warns and offers Cancel or Back up anyway (B10). */
+    var backupSame by mutableStateOf(false)
+    private var backupChooser: (() -> Unit)? = null
+    fun backUpAnyway() = backUpNow(backupChooser, force = true)
+
     /**
      * Runs the scheduled backup into the chosen folder at once and says how it went in the notice; the last-backup time and the error are kept as the
      * scheduled run keeps them. When the folder may no longer be written to, the notice offers [chooseFolder] (Round 57).
      */
-    fun backUpNow(chooseFolder: (() -> Unit)? = null) {
+    fun backUpNow(chooseFolder: (() -> Unit)? = null, force: Boolean = false) {
         if (backingUpNow) return
         backingUpNow = true
+        backupSame = false
         val tree = kv.value[AutoBackupKeys.FOLDER].orEmpty()
         viewModelScope.launch {
-            val why = try { platform.backupNow() } catch (e: Exception) { e.message ?: "The backup could not be made" }
+            val why = try { platform.backupNow(force) } catch (e: Exception) { e.message ?: "The backup could not be made" }
             backingUpNow = false
+            // B10: the data is the same as in the latest backup: nothing was written; the page asks whether to back up anyway.
+            if (why == AutoBackupKeys.SAME) { backupSame = true; backupChooser = chooseFolder; return@launch }
             val folder = if (tree.isEmpty()) null else runCatching { platform.folderName(tree) }.getOrNull()
             notice = when {
                 why == null -> Notice("Backed up to ${folder ?: "the folder"}")
@@ -1780,6 +1796,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             snapshotFlow { loaded }.first { it }
             activeId.filterNotNull().collect { welcoming = welcomeDue(it) }
         }
+        // Workouts deleted more than 30 days ago are dropped from the record (B10).
+        viewModelScope.launch { activeId.filterNotNull().collect { runCatching { repo.recentlyDeleted(it) } } }
         viewModelScope.launch {
             if (dao.profilesNow().isEmpty()) switchTo(repo.createProfile("Me"))
             else if (dao.get("active") == null) switchTo(dao.profilesNow().first().id)
@@ -2016,6 +2034,54 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // --- Profiles ---
 
     fun switchTo(id: Long) = viewModelScope.launch { dao.put(Kv("active", id.toString())) }
+
+    /** The question shown while a workout runs and another profile is chosen (see [requestSwitch]); null when none is asked. */
+    var switchAsk by mutableStateOf<SwitchAsk?>(null)
+
+    /** Switches to [id]; with a workout running it asks first instead (B10, Q17), so the rest, the notification and the draft never end up on the wrong profile. */
+    fun requestSwitch(id: Long) {
+        val from = profile.value
+        val to = profiles.value.firstOrNull { it.id == id }
+        val running = draft
+        if (from == null || to == null || from.id == to.id || running == null) { switchTo(id); return }
+        viewModelScope.launch {
+            val why = when {
+                from.unit != to.unit -> "${to.name} counts weights in ${to.unit} and ${from.name} in ${from.unit}, so the weights typed so far would change meaning"
+                dao.get("draft:${to.id}") != null -> "${to.name} has a workout running already"
+                else -> null
+            }
+            switchAsk = SwitchAsk(from, to, running.name, why)
+        }
+    }
+
+    /** Switch and discard: the running workout and its rest are thrown away (no Undo: it was asked), then the profile changes. */
+    fun switchDiscard() {
+        val ask = switchAsk ?: return
+        switchAsk = null
+        cancelWorkout(undoable = false)
+        switchTo(ask.to.id)
+    }
+
+    /** Switch and bring: the running workout (and its rest) moves to the other profile, written there before the old copy is removed. */
+    fun switchBring() {
+        val ask = switchAsk ?: return
+        switchAsk = null
+        val moving = draft
+        if (moving == null) { switchTo(ask.to.id); return }
+        val end = restEnd
+        val total = restTotal
+        viewModelScope.launch {
+            // Written under the new profile first, so a stop half way leaves the workout in at least one place.
+            draftLock.withLock { dao.put(Kv("draft:${ask.to.id}", moving.toJson())) }
+            putDraft(null)
+            startRest(0)
+            dao.put(Kv("active", ask.to.id.toString()))
+            if (end != null && end > currentMillis()) {
+                withTimeoutOrNull(3_000) { snapshotFlow { draft }.first { it != null } }
+                clock.resume(end, total)
+            }
+        }
+    }
     /** A profile made from Switch profile, already named: its welcome starts at the next question (kv `named:<id>`). */
     /**
      * Writes [import] into [profileId] and says so. Run here and not in the page's scope, and not to be cancelled once started, so leaving Settings
@@ -2088,15 +2154,41 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         }
     }
 
+    /** Whether another profile already has [name] (case ignored, spaces at the ends ignored): two profiles with one name cannot be told apart in a list or a backup folder (B10, IP-20). */
+    fun profileNameTaken(name: String, exceptId: Long? = null): Boolean = nameClash(name, profiles.value, exceptId)
+
+    /** What a profile holds, said in the Switch profile list and before it is deleted (B10, IP-20). */
+    class ProfileSummary(val workouts: Int, val weighIns: Int, val templates: Int, val last: String?)
+
+    suspend fun profileSummary(id: Long): ProfileSummary {
+        val dates = dao.datesNow(id)
+        return ProfileSummary(dates.size, dao.measurementsNow(id).count { it.file == "weight.csv" }, dao.templatesNow(id).size, dates.maxOrNull())
+    }
+
+    /** The "Back up this profile" and "Back up first" buttons: this profile's backup into the chosen folder, said in a notice. */
+    fun backUpProfile(id: Long) {
+        val name = profiles.value.firstOrNull { it.id == id }?.name ?: return
+        viewModelScope.launch {
+            val why = try { platform.backupProfile(id) } catch (e: Exception) { e.message ?: "The backup could not be made" }
+            notice = if (why == null) Notice("Backed up $name") else Notice("Backup failed. ${why.trimEnd('.')}.")
+        }
+    }
+
     fun createProfile(name: String) = viewModelScope.launch {
+        val name = name.trim()
+        if (name.isEmpty()) return@launch
+        if (nameClash(name, dao.profilesNow())) { message = "$name already exists"; return@launch }
         val id = repo.createProfile(name)
         dao.put(Kv("named:$id", "on"))
-        switchTo(id)
+        requestSwitch(id)
     }
     /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
     fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
     fun update(profile: Profile) = viewModelScope.launch { dao.update(profile) }
-    fun setProfileName(id: Long, name: String) = viewModelScope.launch { dao.setProfileName(id, name) }
+    fun setProfileName(id: Long, name: String) = viewModelScope.launch {
+        if (nameClash(name, dao.profilesNow(), id)) { message = "${name.trim()} already exists"; return@launch }
+        dao.setProfileName(id, name)
+    }
     fun setProfileUnit(id: Long, unit: String) = viewModelScope.launch { dao.setProfileUnit(id, unit) }
     fun setProfileHeight(id: Long, heightCm: Double?) = viewModelScope.launch { dao.setProfileHeight(id, heightCm) }
     fun deleteProfile(id: Long) = viewModelScope.launch {
@@ -3607,10 +3699,25 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         // The rows are kept in memory, as they were stored, for the few seconds the delete can be taken back.
         if (rows.isNotEmpty()) say("Workout deleted") {
             viewModelScope.launch {
-                if (!repo.restoreWorkout(id, rows)) return@launch
+                if (!repo.restoreDeleted(id, rows.first().date)) return@launch
                 platform.refreshWidgets()
+                loadDeleted()
             }
         }
+    }
+
+    /** The active profile's recently deleted workouts, for the page (see [loadDeleted]). */
+    var deleted by mutableStateOf<List<clean.app.data.DeletedWorkout>>(emptyList())
+        private set
+
+    fun loadDeleted() { viewModelScope.launch { deleted = activeId.value?.let { repo.recentlyDeleted(it) }.orEmpty() } }
+
+    /** Restore on the page: the workout is back in the history with its tag and gym; a workout that now starts at that time stops it, and the page says so. */
+    fun restoreDeleted(date: String) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        if (repo.restoreDeleted(id, date)) { platform.refreshWidgets(); message = "Workout restored" }
+        else message = "A workout already starts at that time, so this one was not restored"
+        loadDeleted()
     }
 
     /** What a tap on a home-screen widget asks for: `start`, `week`, `last`, `calendar`, `workout`, `weight` or `template:<id>`. */
@@ -3709,3 +3816,6 @@ fun <T> Flow<Long?>.perId(empty: T, query: (Long) -> Flow<T>): Flow<T> =
 
 /** Whether a handed-over file named [name] is a templates file (JSON); anything else is history to import. */
 fun isTemplatesFile(name: String?): Boolean = name?.endsWith(".json", ignoreCase = true) == true
+
+/** Whether a profile other than [exceptId] already has [name] (case ignored, spaces at the ends ignored), B10. */
+fun nameClash(name: String, profiles: List<clean.app.data.Profile>, exceptId: Long? = null): Boolean = profiles.any { it.id != exceptId && it.name.trim().equals(name.trim(), ignoreCase = true) }

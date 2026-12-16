@@ -123,7 +123,7 @@ class IosPlatform(private val host: IosHost) : Platform {
     override fun refreshWidgets() = host.refreshShortcuts()
     override fun applyAppIcon(theme: String) = host.applyIcon(theme)
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency?) = host.scheduleBackgroundBackup(frequency)
-    override suspend fun backupNow(): String? = IosAutoBackup.attempt(appVersionName.orEmpty())
+    override suspend fun backupNow(force: Boolean): String? = IosAutoBackup.attempt(appVersionName.orEmpty())
 
     // ---- Sounds and buzzes
 

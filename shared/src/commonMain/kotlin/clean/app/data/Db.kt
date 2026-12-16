@@ -215,6 +215,8 @@ interface CleanDao {
     // Without the workout in progress: it is rewritten on every key press, and nothing that watches the options should stir for that.
     @Query("SELECT * FROM kv WHERE `key` NOT LIKE 'draft:%'") fun kv(): Flow<List<Kv>>
     @Query("SELECT value FROM kv WHERE `key` = :key") suspend fun get(key: String): String?
+    /** Every kv row, for reading a backup's database (B10's restore of one profile). */
+    @Query("SELECT * FROM kv") suspend fun kvNow(): List<Kv>
     @Upsert suspend fun put(kv: Kv)
     /** Round 56: many at once (Settings' Gyms setting the gym of many workouts), in one transaction. */
     @Upsert suspend fun putAll(kvs: List<Kv>)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.collectAsState
@@ -27,6 +28,10 @@ object AutoBackupKeys {
     const val FREQ = "autobackup.freq"
     const val LAST = "autobackup.last"
     const val ERROR = "autobackup.error"
+    /** B10: the fingerprint of the data in the last backup and that backup's name (`<fingerprint>|<name>`), so an unchanged phone makes no new one. */
+    const val FINGERPRINT = "autobackup.fp"
+    /** What a backup attempt answers when the data is the same as in the latest backup and nothing was written (not an error). */
+    const val SAME = "same as the latest backup"
     /** Round 57 (the user: the Back up button "just says failed without giving a reason"): the sentence when Clean may no longer write to the chosen
      * folder (its permission was taken back, or the folder is gone); the notice then offers to choose it again. */
     const val FOLDER_LOST = "Clean is no longer allowed to write to the backup folder. Choose it again"
@@ -58,12 +63,19 @@ fun AutoBackupSection(model: AppModel) {
             }
         }
     }
+    if (model.backupSame) CleanDialog(
+        onDismissRequest = { model.backupSame = false },
+        title = { Text("Same as the latest backup") },
+        text = { Text("Nothing has changed since the latest backup in this folder, so a new one would be an identical copy.") },
+        confirmButton = { MainButton("Cancel", { model.backupSame = false }, Modifier.testTag("backup same cancel")) },
+        dismissButton = { TextButton(onClick = { model.backUpAnyway() }, modifier = Modifier.testTag("backup anyway")) { Text("Back up anyway") } },
+    )
     // The clock the "Last backup" line is said against: looked at again every minute while the page is open.
     var now by remember { mutableStateOf(currentLocalDateTime()) }
     LaunchedEffect(Unit) { while (true) { delay(REFRESH_MILLIS); now = currentLocalDateTime() } }
     SettingsGroup(
         "Automatic backup",
-        footer = "Writes the same backup (without the exercise animations) to a folder you choose, and keeps the newest $AUTO_BACKUP_KEEP there. It runs on the phone, when the battery is not low.",
+        footer = "Each profile gets its own folder inside the one you chose, and the whole app goes into All profiles. Each keeps the newest $AUTO_BACKUP_KEEP, and nothing new is written when nothing has changed. Renaming a profile renames its folder; deleting a profile leaves its backups. Your earlier backups stay where they are and still restore. It runs on the phone, when the battery is not low.",
     ) {
         // Round 38: "Back up now" is a small button at the end of the Folder row (the rest of the row still picks the folder); it shows its progress itself.
         SettingsRow(

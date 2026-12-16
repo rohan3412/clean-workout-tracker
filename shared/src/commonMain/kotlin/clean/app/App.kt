@@ -138,6 +138,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -474,6 +475,7 @@ fun App(model: AppModel) {
             is Screen.Calendar -> CalendarScreen(model, screen.day)
             Screen.Bmi -> BmiScreen(model)
             Screen.TrainingSplit -> TrainingSplitScreen(model)
+            Screen.RecentlyDeleted -> RecentlyDeletedScreen(model)
             is Screen.Overall -> OverallScreen(model, screen.exercise)
             is Screen.Family -> FamilyScreen(model, screen.parent)
             is Screen.NoteReview -> NoteReviewScreen(model, screen.exercise)
@@ -519,6 +521,7 @@ fun App(model: AppModel) {
         TemplateOfferDialog(model)
         EditWarning(model)
         ClashSheet(model)
+        SwitchAskDialog(model)
         // Over everything, the dock and the sheets included: the offer of the tour and the tour itself.
         TourOverlay(model)
     }
@@ -552,6 +555,29 @@ private fun ClashSheet(model: AppModel) {
         SheetGap()
         SheetRow("Back") { model.clash = null }
     }
+}
+
+/** B10 (Q17): a profile was chosen while a workout runs. */
+@Composable
+private fun SwitchAskDialog(model: AppModel) {
+    val ask = model.switchAsk ?: return
+    CleanDialog(
+        onDismissRequest = { model.switchAsk = null },
+        title = { Text("A workout is running") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Text("Your workout ${ask.workout} is saved in ${ask.from.name}. Switching shows ${ask.to.name}'s data; the rest timer stops.")
+                ask.bringWhy?.let { Text("It cannot come along: $it.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        confirmButton = { MainButton("Cancel", { model.switchAsk = null }, Modifier.testTag("switch cancel")) },
+        dismissButton = {
+            Column {
+                TextButton(onClick = { model.switchBring() }, enabled = ask.bringWhy == null, modifier = Modifier.testTag("switch bring")) { Text("Switch and bring") }
+                TextButton(onClick = { model.switchDiscard() }, modifier = Modifier.testTag("switch discard")) { Text("Switch and discard") }
+            }
+        },
+    )
 }
 
 /** The card on one page that opened another, and the page that grew out of it (see the page change in [App]). */

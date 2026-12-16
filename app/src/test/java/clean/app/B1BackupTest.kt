@@ -96,33 +96,33 @@ class B1BackupTest {
         var during: List<String> = emptyList()
         AutoBackup.writeZip = { c, out, now -> out.write("PK".toByteArray()); during = dir.list().orEmpty().toList(); Backup.write(c, out, now = now) }
         // The writer above leaves a stray header in front of a real zip, so the check at the end refuses it; only the folder during the write matters here.
-        runCatching { AutoBackup.backupInto(context, folder, at) }
+        runCatching { AutoBackup.backupInto(context, folder, at, force = true) }
         assertEquals("a half-written file counted as a backup: $during", emptyList<String>(), during.filter { isAutoBackupName(it) })
     }
 
     @Test fun `a backup that stops part way leaves nothing behind and the older ones stay`() {
         val (dir, folder) = folder()
-        for (day in 1..3) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0))
+        for (day in 1..3) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0), force = true)
         val before = dir.list().orEmpty().sorted()
         AutoBackup.writeZip = { _, out, _ -> out.write("PK\u0003\u0004 and then the phone died".toByteArray()); throw IOException("killed") }
-        try { AutoBackup.backupInto(context, folder, at, keep = 2); fail("the backup should have failed") } catch (e: IOException) { /* reported */ }
+        try { AutoBackup.backupInto(context, folder, at, keep = 2, force = true); fail("the backup should have failed") } catch (e: IOException) { /* reported */ }
         assertEquals(before, dir.list().orEmpty().sorted())
     }
 
     @Test fun `a file that is not a whole zip is refused before older backups are deleted`() {
         val (dir, folder) = folder()
-        for (day in 1..3) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0))
+        for (day in 1..3) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0), force = true)
         val before = dir.list().orEmpty().sorted()
         AutoBackup.writeZip = { _, out, _ -> out.write("this is not a zip at all".toByteArray()) }
-        try { AutoBackup.backupInto(context, folder, at, keep = 2); fail("a bad file should be refused") } catch (e: IllegalStateException) { assertTrue(e.message!!.isNotBlank()) }
+        try { AutoBackup.backupInto(context, folder, at, keep = 2, force = true); fail("a bad file should be refused") } catch (e: IllegalStateException) { assertTrue(e.message!!.isNotBlank()) }
         assertEquals(before, dir.list().orEmpty().sorted())
     }
 
     @Test fun `a leftover from a killed run is cleared at the next run and never counts as one of the kept`() {
         val (dir, folder) = folder()
-        for (day in 1..2) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0))
+        for (day in 1..2) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0), force = true)
         File(dir, "Clean auto backup 2026-11-03 0800.tmp").writeText("PK half")
-        val name = AutoBackup.backupInto(context, folder, at, keep = 3)
+        val name = AutoBackup.backupInto(context, folder, at, keep = 3, force = true)
         assertEquals(
             listOf("Clean auto backup 2026-11-01 0800.zip", "Clean auto backup 2026-11-02 0800.zip", name),
             dir.list().orEmpty().sorted(),

@@ -21,10 +21,21 @@ import clean.core.STRONG_DATE_FORMAT
 import clean.core.autoBackupName
 import clean.core.autoBackupTempName
 import clean.core.isAutoBackupLeftover
+import clean.core.isAutoBackupName
 import clean.core.autoBackupsToDelete
+import clean.core.autoBackupNote
+import clean.core.BackupNames
+import clean.core.OLD_LOOSE_NAMES
+import clean.core.WHOLE_NAMES
+import clean.core.WHOLE_BACKUP_FOLDER
+import clean.core.PROFILE_JSON
+import clean.core.profileNames
+import clean.core.backupFolderName
+import clean.core.autoBackupUnchanged
 import kotlinx.datetime.LocalDateTime
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -42,6 +53,7 @@ object AutoBackup {
     const val FREQ = AutoBackupKeys.FREQ
     const val LAST = AutoBackupKeys.LAST
     const val ERROR = AutoBackupKeys.ERROR
+    const val FINGERPRINT = AutoBackupKeys.FINGERPRINT
     private const val WORK = "auto-backup"
 
     /** Starts, changes or stops the schedule to match the frequency ([frequency] null is off). */
@@ -59,32 +71,131 @@ object AutoBackup {
     }
 
     /**
-     * One backup into [dir]: the zip, then the older ones beyond [keep] taken away. Returns the name written. Blocking; call it off the main
+     * One backup into [dir] (the whole app, under the old loose name; the rules' seam and the old layout): see [backupZip].
+     */
+    fun backupInto(context: Context, dir: DocumentFile, now: LocalDateTime = LocalDateTime.now(), keep: Int = AUTO_BACKUP_KEEP, force: Boolean = false): String =
+        backupZip(context, dir, now, keep, force, OLD_LOOSE_NAMES, null, FINGERPRINT).first
+
+    /**
+     * One backup into [dir]: the zip (the whole app, or one profile's when [profile] is given), then the older ones beyond [keep] taken away. Returns the
+     * name, and whether a file was written: data the same as in the last backup (still in [dir]) writes nothing, so an old backup is never rotated out for an
+     * identical copy (B10, Q15) unless [force]. [fpKey] is the kv key that holds the last fingerprint of this folder. Blocking; call it off the main
      * thread. Throws with a sentence fit to show when the folder cannot be written.
      */
-    fun backupInto(context: Context, dir: DocumentFile, now: LocalDateTime = LocalDateTime.now(), keep: Int = AUTO_BACKUP_KEEP): String {
+    internal fun backupZip(context: Context, dir: DocumentFile, now: LocalDateTime, keep: Int, force: Boolean, names: BackupNames, profile: Long?, fpKey: String): Pair<String, Boolean> {
         if (!dir.exists() || !dir.isDirectory || !dir.canWrite()) throw IllegalStateException("The backup folder cannot be written to")
-        // A damaged database is never written, so the five older backups stay as they are.
+        // A damaged database is never written, so the older backups stay as they are.
         Backup.requireSound(context)
         // What a run that was killed part way left (written under a temporary name) is cleared, and is never one of the files counted below.
         val listing = dir.listFiles().mapNotNull { f -> f.name?.let { it to f } }
         for ((name, file) in listing) if (isAutoBackupLeftover(name)) file.delete()
-        // Two backups in the same minute would share a name: the second is not written.
-        val name = autoBackupName(now)
+        // Two backups in the same minute share a name: when the data is not the same as in the first, the newer one takes its place (after it is written and checked).
+        val name = names.make(now)
         val existing = listing.filter { !isAutoBackupLeftover(it.first) }.toMap()
-        if (name in existing) return name
+        val fingerprint = Backup.fingerprint(context, profile)
+        val dao = CleanDb.open(context).dao()
+        val note = runBlocking { dao.get(fpKey) }
+        if (!force && autoBackupUnchanged(fingerprint, note, existing.keys.filter(names.matches))) return note!!.substringAfter('|') to false
         // Written under a temporary name, checked, and only then given its own (KB-7): a backup cut off by a kill or a flat battery never looks like a good one.
         val file = dir.createFile("application/zip", autoBackupTempName(name)) ?: throw IllegalStateException("The backup file could not be made in that folder")
         try {
-            context.contentResolver.openOutputStream(file.uri, "wt")!!.use { writeZip(context, it, now) }
+            context.contentResolver.openOutputStream(file.uri, "wt")!!.use { if (profile == null) writeZip(context, it, now) else Backup.writeProfile(context, it, profile, now) }
             context.contentResolver.openInputStream(file.uri)!!.use { if (!Backup.isWhole(it)) throw IllegalStateException("The backup that was written is not complete, so it was not kept. Older backups are untouched") }
+            existing[name]?.delete()
             if (!file.renameTo(name)) throw IllegalStateException("The backup could not be given its name in that folder")
         } catch (e: Exception) {
             file.delete()
             throw e
         }
-        for (old in autoBackupsToDelete(existing.keys + name, keep)) existing[old]?.delete()
-        return name
+        runBlocking { dao.put(Kv(fpKey, autoBackupNote(fingerprint, name))) }
+        for (old in autoBackupsToDelete(existing.keys + name, keep, names.matches)) existing[old]?.delete()
+        return name to true
+    }
+
+    /**
+     * The scheduled or "Back up now" backup into the chosen folder [root] (B10, Q15): each profile into its own subfolder, `<root>/<Profile>/Clean <name> <stamp>.zip`
+     * (the folder is found by the `uuid` in its `profile.json`, renamed when the profile was, and never made twice for one profile), and the whole app into
+     * `<root>/All profiles/`. Each folder keeps the newest [keep] and writes nothing when its data is as it was. A profile that fails does not stop the others; the
+     * failures are raised together at the end. Files already loose in [root] (the single-folder layout) are never touched or counted. Returns the names written.
+     */
+    fun backupAll(context: Context, root: DocumentFile, now: LocalDateTime = LocalDateTime.now(), keep: Int = AUTO_BACKUP_KEEP, force: Boolean = false): List<String> {
+        if (!root.exists() || !root.isDirectory || !root.canWrite()) throw IllegalStateException("The backup folder cannot be written to")
+        val dao = CleanDb.open(context).dao()
+        val profiles = runBlocking { dao.profilesNow() }
+        val wrote = ArrayList<String>()
+        val failed = ArrayList<String>()
+        for (p in profiles) {
+            try {
+                val uuid = Backup.identity(context, p.id)
+                val dir = profileFolder(context, root, p.id, uuid, p.name)
+                val (name, written) = backupZip(context, dir, now, keep, force, profileNames(p.name), p.id, "$FINGERPRINT:$uuid")
+                if (written) wrote += name
+            } catch (e: Exception) {
+                failed += "${p.name}: ${e.message ?: "could not be backed up"}"
+            }
+        }
+        try {
+            val whole = root.findFile(WHOLE_BACKUP_FOLDER)?.takeIf { it.isDirectory } ?: root.createDirectory(WHOLE_BACKUP_FOLDER) ?: throw IllegalStateException("The folder for the whole-app backups could not be made")
+            val (name, written) = backupZip(context, whole, now, keep, force, WHOLE_NAMES, null, "$FINGERPRINT:all")
+            if (written) wrote += name
+        } catch (e: Exception) {
+            failed += "All profiles: ${e.message ?: "could not be backed up"}"
+        }
+        if (failed.isNotEmpty()) throw IllegalStateException(failed.joinToString(". "))
+        return wrote
+    }
+
+    /** One profile's backup into its own folder now (the profile's menu and Delete's "Back up first"); null when it worked or its data was already backed up, else the sentence that says why not. */
+    suspend fun attemptProfile(context: Context, id: Long): String? {
+        val dao = CleanDb.open(context).dao()
+        val tree = dao.get(FOLDER)?.takeIf { it.isNotEmpty() } ?: return "No backup folder is chosen. Choose one in Settings, Backup"
+        return try {
+            val root = openFolder(context, tree) ?: throw IllegalStateException("The backup folder is not there any more")
+            withContext(Dispatchers.IO) {
+                val p = dao.profilesNow().firstOrNull { it.id == id } ?: throw IllegalStateException("That profile is not on this phone")
+                val uuid = Backup.identity(context, id)
+                backupZip(context, profileFolder(context, root, id, uuid, p.name), LocalDateTime.now(), AUTO_BACKUP_KEEP, false, profileNames(p.name), id, "$FINGERPRINT:$uuid")
+            }
+            null
+        } catch (e: Exception) {
+            if (e is SecurityException) AutoBackupKeys.FOLDER_LOST else e.message?.takeIf { it.isNotBlank() } ?: "The backup could not be made"
+        }
+    }
+
+    /**
+     * The folder of profile [id] inside [root]: the one whose `profile.json` has [uuid], renamed to the profile's present name when it can be (a provider that
+     * refuses keeps the old name, and the old folder is still the one used); else a new one with its `profile.json`.
+     */
+    private fun profileFolder(context: Context, root: DocumentFile, id: Long, uuid: String, name: String): DocumentFile {
+        val dirs = root.listFiles().filter { it.isDirectory && it.name != null && it.name != WHOLE_BACKUP_FOLDER }
+        val mine = dirs.firstOrNull { d -> readIdentity(context, d) == uuid }
+        if (mine != null) {
+            val wanted = backupFolderName(name, dirs.filter { it.uri != mine.uri }.mapNotNull { it.name })
+            if (mine.name != wanted) mine.renameTo(wanted)
+            writeIdentity(context, mine, id, uuid, name)
+            return mine
+        }
+        val folder = root.createDirectory(backupFolderName(name, dirs.mapNotNull { it.name })) ?: throw IllegalStateException("The folder for this profile's backups could not be made")
+        writeIdentity(context, folder, id, uuid, name)
+        return folder
+    }
+
+    private fun readIdentity(context: Context, dir: DocumentFile): String? = runCatching {
+        val f = dir.findFile(PROFILE_JSON) ?: return null
+        org.json.JSONObject(context.contentResolver.openInputStream(f.uri)!!.use { it.readBytes().decodeToString() }).getString("uuid")
+    }.getOrNull()
+
+    /** `profile.json`, rewritten only when it differs (the name changes with a rename). */
+    private fun writeIdentity(context: Context, dir: DocumentFile, id: Long, uuid: String, name: String) {
+        val text = org.json.JSONObject().put("id", id).put("uuid", uuid).put("name", name).toString()
+        val old = dir.findFile(PROFILE_JSON)
+        if (old != null && runCatching { context.contentResolver.openInputStream(old.uri)!!.use { it.readBytes().decodeToString() } }.getOrNull() == text) return
+        old?.delete()
+        // Written under a temporary name and then given its own, as a backup is (a provider may add an extension to a name it is given).
+        dir.listFiles().filter { it.name?.startsWith("profile.tmp") == true }.forEach { it.delete() }
+        val file = dir.createFile("application/json", "profile.tmp") ?: return
+        context.contentResolver.openOutputStream(file.uri, "wt")!!.use { it.write(text.toByteArray()) }
+        if (!file.renameTo(PROFILE_JSON)) file.delete()
     }
 
     /** Writes the zip; a seam for tests, which also make it fail or write something that is not a zip. */
@@ -99,21 +210,23 @@ object AutoBackup {
     }
 
     /** Runs a backup into the chosen folder and records how it went. Blocking. */
-    suspend fun run(context: Context): Boolean = attempt(context) == null
+    suspend fun run(context: Context): Boolean = attempt(context).let { it == null || it == AutoBackupKeys.SAME }
 
     /**
      * [run], saying why it failed: null when the backup was made, else the sentence kept as the error (Round 36: the "Back up now" button shows it). With no folder
      * chosen nothing is recorded and the sentence says so.
      */
-    suspend fun attempt(context: Context): String? {
+    suspend fun attempt(context: Context, force: Boolean = false): String? {
         val dao = CleanDb.open(context).dao()
         val tree = dao.get(FOLDER)?.takeIf { it.isNotEmpty() } ?: return "No backup folder is chosen"
         return try {
             val dir = openFolder(context, tree) ?: throw IllegalStateException("The backup folder is not there any more")
             val now = LocalDateTime.now()
-            withContext(Dispatchers.IO) { backupInto(context, dir, now) }
-            dao.put(Kv(LAST, now.withNano(0).format(STRONG_DATE_FORMAT)))
+            val wrote = withContext(Dispatchers.IO) { backupAll(context, dir, now, force = force) }
             dao.remove(ERROR)
+            // Every folder's data is the same as in its latest backup: nothing is written and the last-backup time stays (the scheduled run counts this as done; "Back up now" warns).
+            if (wrote.isEmpty()) return AutoBackupKeys.SAME
+            dao.put(Kv(LAST, now.withNano(0).format(STRONG_DATE_FORMAT)))
             null
         } catch (e: Exception) {
             // A permission refused part way (the folder's grant taken back) is said as the lost folder; anything else by its own sentence.

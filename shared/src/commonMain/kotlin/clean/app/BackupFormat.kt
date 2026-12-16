@@ -19,7 +19,8 @@ object BackupFormat {
     const val DB = "clean.db"
     const val FILES = "files/"
     private const val FORMAT = "clean-backup"
-    private const val VERSION = 1
+    /** 1 is a whole-app backup; 2 is a profile backup, which a Clean before B10 refuses as "made by a newer version" rather than restore it over everything. */
+    private const val VERSION = 2
 
     /** The folders of the app's storage a backup carries. */
     val FOLDERS = listOf("photos", "moments", "places", "avatars")
@@ -30,8 +31,10 @@ object BackupFormat {
     /** Raised when a restore stopped after the database was closed: whatever is on the phone is as it was or already the backup's, and the app must start again (KB-4). */
     class Interrupted(message: String) : Exception(message)
 
-    fun manifestJson(db: Int, created: String, app: String): String =
-        JSONObject().put("format", FORMAT).put("version", VERSION).put("db", db).put("created", created).put("app", app).toString()
+    fun manifestJson(db: Int, created: String, app: String, profile: BackupManifest? = null): String =
+        JSONObject().put("format", FORMAT).put("version", if (profile != null) VERSION else 1).put("db", db).put("created", created).put("app", app).apply {
+            if (profile != null) put("scope", "profile").put("profileId", profile.profileId ?: 0L).put("profileName", profile.profileName).put("profileUuid", profile.profileUuid)
+        }.toString()
 
     /** Reads the manifest, refusing one that is not Clean's or comes from a newer Clean. */
     fun readManifest(json: String): BackupManifest {
@@ -40,7 +43,8 @@ object BackupFormat {
         val db = o.optInt("db", 0)
         if (o.optString("format") != FORMAT || version < 1 || db < 1) throw Refused("This zip is not a Clean backup")
         if (version > VERSION || db > DB_VERSION) throw Refused("This backup was made by a newer version of Clean")
-        return BackupManifest(db, o.optString("created"), o.optString("app"))
+        return if (o.optString("scope") == "profile") BackupManifest(db, o.optString("created"), o.optString("app"), "profile", o.optLong("profileId", 0L), o.optString("profileName"), o.optString("profileUuid"))
+        else BackupManifest(db, o.optString("created"), o.optString("app"))
     }
 
     private val CREATED = DatePattern("yyyy-MM-ddTHH:mm:ss")

@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -388,6 +389,7 @@ fun SettingsScreen(model: AppModel) {
                 SettingsGroup("Backup file", Modifier.settleNext(), footer = "One zip with everything in Clean. Restoring it replaces what is on the phone. Keep it somewhere off the phone.") {
                     ActionRow(if (backingUp) "Backing up ${plural(model.allWorkouts.collectAsState().value.size, "workout")}…" else "Back up everything", { startBackup() }, enabled = !backingUp)
                     ActionRow("Restore a backup", { history.pickRestore() })
+                    ActionRow("Recently deleted", { model.open(Screen.RecentlyDeleted) }, summary = "Workouts you delete wait here for 30 days, then they are gone.")
                 }
             }
             "s-import" -> section("s-import") {
@@ -412,7 +414,7 @@ fun SettingsScreen(model: AppModel) {
             "s-health" -> section("s-health") {
                 if (platform.hasHealth) SettingsGroup(
                     "Health Connect", Modifier.settleNext(),
-                    footer = "Health Connect is the store on this phone that health apps share. With the first switch on, Clean keeps it in line with the app: each finished workout (as strength training, with its name, times and a short summary of its sets), each weigh-in and each body fat figure is written, and one you edit or delete is changed or removed there too. Only records Clean wrote are ever touched. With the second switch on, Clean reads today's steps from it, for one quiet line on Home, and nothing else. None of it goes online.",
+                    footer = "Health Connect is the store on this phone that health apps share. With the first switch on, Clean keeps it in line with the app: each finished workout (as strength training, with its name, times and a short summary of its sets), each weigh-in and each body fat figure is written, and one you edit or delete is changed or removed there too. Only records Clean wrote are ever touched. With the second switch on, Clean reads today's steps from it, for one quiet line on Home, and nothing else. It sends the active profile's data, and the switches are shared by all profiles on this phone. None of it goes online.",
                 ) {
                     if (!platform.healthAvailable()) NoteRow("Health Connect is not available on this phone.", quiet = true)
                     else {
@@ -1051,6 +1053,7 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
         )
     }
     restore?.let { r ->
+        if (r.found.manifest.isProfile) { ProfileRestoreDialog(model, r, { platform.discardStaged(r.file); restore = null }); return@let }
         val found = r.found.contents
         CleanDialog(
             onDismissRequest = { platform.discardStaged(r.file); restore = null },
@@ -1061,7 +1064,12 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                     Text("Profiles: ${found.profiles.joinToString(", ").ifEmpty { "none" }}")
                     Text("Workouts: ${found.workouts}" + if (found.first != null) ", ${prettyDay(found.first)} to ${prettyDay(found.last!!)}" else "")
                     Text("Weigh-ins: ${found.weighIns}, templates: ${found.templates}")
-                    Text("This replaces everything on this phone now (profiles: ${r.now.profiles.size}, workouts: ${r.now.workouts}, with their templates, options and imported files). It cannot be undone.")
+                    Text("This replaces everything on this phone now (profiles: ${r.now.profiles.size}, workouts: ${r.now.workouts}, with their templates, options and imported files).")
+                    // IP-18: what differs, said plainly, in red when the backup holds less.
+                    val fewer = r.now.workouts - found.workouts
+                    if (fewer > 0) Text("This backup has ${plural(fewer, "workout")} fewer than the phone has now.", color = LocalCleanColors.current.danger)
+                    else if (fewer < 0) Text("This backup has ${plural(-fewer, "workout")} more than the phone has now.")
+                    Text("Clean will restart. A copy of what is on the phone now is kept inside the app until the next restore; it is not in your backup folder, so use Back up everything first if you want one there.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SlideToConfirm("Slide to replace everything", "Restore this backup and replace everything", {
                         restore = null
                         scope.launch {
@@ -1091,6 +1099,67 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
         )
     }
     return HistoryIn({ pickImport() }, { pickRestore() }, { importUri(it) })
+}
+
+/**
+ * One profile's backup (B10, Rohan's Q15): add it as a new profile (the default: nothing on the phone changes) or replace the profile it came from (found by the
+ * identity in the backup, else by its name), which says how many more workouts the phone has than the backup, and is confirmed by sliding.
+ */
+@Composable
+private fun ProfileRestoreDialog(model: AppModel, r: PendingRestore, close: () -> Unit) {
+    val platform = LocalPlatform.current
+    val scope = rememberCoroutineScope()
+    val profiles by model.profiles.collectAsState()
+    val options by model.options.collectAsState()
+    val m = r.found.manifest
+    val name = m.profileName.ifEmpty { r.found.contents.profiles.firstOrNull().orEmpty() }
+    val target = profiles.firstOrNull { m.profileUuid.isNotEmpty() && options["profile.uuid:${it.id}"] == m.profileUuid } ?: profiles.firstOrNull { it.name == name }
+    val onPhone by produceState<Int?>(null, target?.id) { value = target?.let { model.repo.dao.datesNow(it.id).size } }
+    var replace by remember { mutableStateOf(false) }
+    val found = r.found.contents
+    fun run() {
+        val over = if (replace) target?.id else null
+        close()
+        scope.launch {
+            try {
+                val made = withContext(ioDispatcher + NonCancellable) { platform.applyProfileBackup(r.file, over) }
+                model.message = if (over == null) "Added $made as a new profile" else "$made was replaced by the backup"
+            } catch (e: Exception) {
+                model.message = e.message ?: "That did not work"
+            } finally {
+                platform.discardStaged(r.file)
+            }
+        }
+    }
+    CleanDialog(
+        onDismissRequest = close,
+        title = { Text("Restore $name?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                if (m.created.isNotEmpty()) Text("Made ${prettyDay(m.created.take(10))}, one profile's backup")
+                Text("Workouts: ${found.workouts}" + (if (found.first != null) ", ${prettyDay(found.first)} to ${prettyDay(found.last!!)}" else "") + ", weigh-ins: ${found.weighIns}, templates: ${found.templates}")
+                Row(Modifier.fillMaxWidth().selectable(!replace, onClick = { replace = false }).testTag("restore as new"), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(selected = !replace, onClick = { replace = false })
+                    Column { Text("Add as a new profile", fontWeight = FontWeight.SemiBold); Text("Nothing on the phone changes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                if (target != null) {
+                    val more = (onPhone ?: 0) - found.workouts
+                    Row(Modifier.fillMaxWidth().selectable(replace, onClick = { replace = true }).testTag("restore replace"), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = replace, onClick = { replace = true })
+                        Column {
+                            Text("Replace ${target.name}", fontWeight = FontWeight.SemiBold)
+                            if (more > 0) Text("${target.name} has ${plural(more, "workout")} more on the phone than this backup", style = MaterialTheme.typography.bodySmall, color = LocalCleanColors.current.danger)
+                            else Text("${target.name} becomes what is in this backup", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (replace) SlideToConfirm("Slide to replace ${target?.name.orEmpty()}", "Replace ${target?.name.orEmpty()} with this backup", { run() }, Modifier.fillMaxWidth())
+                else MainButton("Add as a new profile", { run() }, Modifier.fillMaxWidth().testTag("restore go"))
+                TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+            }
+        },
+        confirmButton = {},
+    )
 }
 
 /** A backup that has been looked at, with what is on the phone now, waiting for the user to confirm the replacement. */
