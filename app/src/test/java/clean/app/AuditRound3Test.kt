@@ -255,7 +255,7 @@ class AuditRound3Test {
 
     // ---- E-4 ----
 
-    @Test fun theLogKeyTicksTheSetThePadIsOnAndTheThumbStaysOnThePad() {
+    @Test fun theLogKeyTicksTheSetThePadIsOnAndThePadGoesToTheNextSet() {
         launch()
         compose.runOnIdle { model.putDraft(Draft("Push", System.currentTimeMillis(), listOf(DraftBlock(bench, listOf(DraftSet(), DraftSet()))))); model.open(Screen.Active) }
         settle()
@@ -273,8 +273,13 @@ class AuditRound3Test {
         assertTrue("logged", first.done)
         assertEquals("60" to "8", first.weight to first.reps)
         assertNotNull("with the rest the tick starts", model.restEnd)
-        assertTrue("the pad did not move", padUp())
+        // B2 WO-4 (Rohan's pick, 2026-12-16): the pad goes on to the next set's weight and stays up.
+        assertTrue("the pad is still up", padUp())
+        key("7"); key("0")
+        assertEquals("on the next set's weight", "70", (model.draft!!.blocks[0].items[1] as DraftSet).weight)
         // On a set that is ticked the key does not un-tick it.
+        compose.onAllNodes(hasContentDescription("Set 1 weight", substring = true), useUnmergedTree = true).onFirst().performClick()
+        settle()
         compose.onAllNodes(hasContentDescription("Log this set"), useUnmergedTree = true).onFirst().performClick()
         settle()
         assertTrue((model.draft!!.blocks[0].items[0] as DraftSet).done)

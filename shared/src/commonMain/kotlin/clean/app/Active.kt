@@ -347,10 +347,23 @@ private class PadActions(val pad: Pad, val slot: AppModel.DraftSlot, val keys: (
         return set != null && !set.done
     }
 
-    /** 2026-12-09 (audit E-4): ticks the set the pad is on as its row's tick does (rest, buzz, PR badges); the pad stays where it is, as after any tick. */
+    /**
+     * 2026-12-09 (audit E-4): ticks the set the pad is on as its row's tick does (rest, buzz, PR badges). B2 WO-4 (Rohan's pick, 2026-12-16): once the set
+     * is logged the pad goes on to the next open set's weight, into the next exercise after the last set of a card, and closes after the last open set
+     * of the workout; a set that could not be ticked (no reps) keeps the pad where it is. The row's own tick still leaves the pad alone.
+     */
     fun log() {
         val t = pad.target ?: return
-        if (canLog()) pad.ticks[t.card to t.item]?.invoke()
+        if (!canLog()) return
+        pad.ticks[t.card to t.item]?.invoke()
+        val now = slot.draft ?: return
+        val at = keys().indexOf(t.card)
+        if ((now.blocks.getOrNull(at)?.items?.getOrNull(t.item) as? DraftSet)?.done != true) return
+        fun open(items: List<DraftItem>, after: Int) = items.withIndex().firstOrNull { it.index > after && it.value is DraftSet && !(it.value as DraftSet).done }?.index
+        val keys = keys()
+        open(now.blocks[at].items, t.item)?.let { return pad.focus(t.card, it, false) }
+        for (k in at + 1 until now.blocks.size) open(now.blocks[k].items, -1)?.let { return pad.focus(keys[k], it, false) }
+        pad.close()
     }
 
     /** Weight, then reps, then the next set's weight, into the next exercise; after the last box the pad closes. */
@@ -663,7 +676,16 @@ fun ActiveScreen(model: AppModel) {
         Box(Modifier.testTag("number pad").onGloballyPositioned { pad.bounds = it.boundsInWindow() }.onSizeChanged { pad.height = it.height }) {
             // canLog reads the draft here, so the key greys out the moment its set is ticked.
             val canLog = pad.target?.let { t -> draft.blocks.getOrNull(keys.indexOf(t.card))?.items?.getOrNull(t.item) }.let { it is DraftSet && !it.done }
-            Keypad(pad.meta, if (rpeOn) rpeNow else null, model.effortRir, padActions::key, { value -> padActions.set { it.copy(rpe = value) } }, padActions::next, onHide = pad::close, canLog = canLog, onLog = padActions::log)
+            // B2 WO-11: for a barbell lift, what goes on the bar for the weight in the box (or its grey hint) while it is typed.
+            val exerciseSettings by model.settings.collectAsState()
+            val plates = pad.target?.let { t ->
+                val block = draft.blocks.getOrNull(keys.indexOf(t.card)) ?: return@let null
+                val set = block.items.getOrNull(t.item) as? DraftSet ?: return@let null
+                val name = set.exercise ?: block.exercise
+                if (!usesBarbell(exerciseSettings[name]?.barbell ?: -1, name) || model.loadTypeOf(name).let { it == LoadType.CARDIO || it == LoadType.TIMED }) return@let null
+                parseNumber(set.weight.ifEmpty { pad.meta.hint })?.let { plateLine(it, model.unitOf(name), model.plateKit(model.unitOf(name))) }
+            }
+            Keypad(pad.meta, if (rpeOn) rpeNow else null, model.effortRir, padActions::key, { value -> padActions.set { it.copy(rpe = value) } }, padActions::next, onHide = pad::close, canLog = canLog, onLog = padActions::log, plates = plates, flatTop = restBarPx > 0)
         }
     }
     RowDialogHost(rowDialogs)
@@ -1336,6 +1358,14 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
             SheetRow("Auto-fill sets", CleanIcons.Bolt) { menu = false; autoFill() }
             SheetRow("Warm-up sets", CleanIcons.Up) { menu = false; warming = true }
             SheetRow("Progression", CleanIcons.Up, value = schemes[block.exercise]?.let { "${it.minReps}–${it.maxReps} reps" } ?: "Off") { menu = false; progressing = true }
+            // B2 WO-11: the plates line follows this, by default the name's "(Barbell)".
+            SheetRow("Uses a barbell", CleanIcons.Add, value = if (model.usesBarbell(block.exercise)) "On" else "Off") {
+                menu = false
+                val was = model.usesBarbell(block.exercise)
+                val own = settings[block.exercise]?.barbell ?: -1
+                model.putSetting(block.exercise) { it.copy(barbell = if (was) 0 else 1) }
+                onUndo(if (was) "Barbell off" else "Barbell on") { model.putSetting(block.exercise) { it.copy(barbell = own) } }
+            }
             SheetRow("Left and right", CleanIcons.LeftRight, value = if (paired) "On" else "Off") {
                 menu = false
                 val before = owner.draft
@@ -1706,7 +1736,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                 },
                                 variations = quick.filter { it != name }.map { it to shortVariation(it, overall) },
                                 onVariation = { variation -> onBoth { it.copy(exercise = variation.takeIf { it != block.exercise }) } },
-                                onPlates = if ("barbell" in name.lowercase() && !cardio && !timed) ({ platesFor = item.weight.ifEmpty { hintWeight } to unit }) else null,
+                                onPlates = if (model.usesBarbell(name) && !cardio && !timed) ({ platesFor = item.weight.ifEmpty { hintWeight } to unit }) else null,
                                 onType = { type -> onBoth { it.copy(type = type) } },
                                 onHalfType = { second, type -> replace(if (second) rightAt!! else index, (block.items[if (second) rightAt!! else index] as DraftSet).copy(type = type)) },
                                 // Both sets go: the swipe and the menu's twin of it.
@@ -1762,7 +1792,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             onFocus = editIt,
                             variations = quick.filter { it != name }.map { it to shortVariation(it, overall) },
                             onVariation = { v -> replace(index, item.copy(exercise = v.takeIf { it != block.exercise })) },
-                            onPlates = if ("barbell" in name.lowercase() && !cardio && !timed) ({ platesFor = item.weight.ifEmpty { hintWeight } to unit }) else null,
+                            onPlates = if (model.usesBarbell(name) && !cardio && !timed) ({ platesFor = item.weight.ifEmpty { hintWeight } to unit }) else null,
                             // Tapping last time's set copies it into the boxes.
                             // The next set of a timed exercise can be timed with a stopwatch, which fills its seconds.
                             onTimer = if (timed && index == nextItem) ({ timing = index to parseNumber(hintReps)?.toInt()?.takeIf { it > 0 } }) else null,
@@ -1859,7 +1889,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
         var scheme by model.remembered("warmupScheme", "3 sets")
         val step = if (unit == "lb") 5.0 else weightStep(sessions)
         val ladder = parseNumber(text)?.let { warmupSets(it, step, WARMUP_SCHEMES[scheme] ?: WARMUP_SCHEMES.getValue("3 sets")) }.orEmpty()
-        val barbell = "barbell" in block.exercise.lowercase()
+        val barbell = model.usesBarbell(block.exercise)
         val replaces = block.items.any { it is DraftSet && it.type == SetType.WARMUP && !it.done }
         CleanDialog(
             onDismissRequest = { warming = false },
@@ -2914,13 +2944,13 @@ private fun PadField(value: String, placeholder: String, focused: Boolean, modif
  * up and a step down (a weight step, or one rep), and on to the next box.
  */
 @Composable
-private fun Keypad(meta: PadMeta, rpe: String?, rir: Boolean, onKey: (String) -> Unit, onRpe: (String) -> Unit, onNext: () -> Unit, onHide: () -> Unit, canLog: Boolean = false, onLog: (() -> Unit)? = null) {
+private fun Keypad(meta: PadMeta, rpe: String?, rir: Boolean, onKey: (String) -> Unit, onRpe: (String) -> Unit, onNext: () -> Unit, onHide: () -> Unit, canLog: Boolean = false, onLog: (() -> Unit)? = null, plates: String? = null, flatTop: Boolean = false) {
     val haptic = rememberHaptic()
     // [rpe] is the set's value ("" for none), always as RPE; null when the user has switched the effort key off. With [rir] the key and the scale are written as reps in reserve (RIR n is RPE 10 − n).
     var picking by remember { mutableStateOf(false) }
     val skin = workoutSkin()
     @Composable
-    fun RowScope.Key(label: String, side: Boolean = false, main: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, spoken: String = label, width: Float = 1f, onClick: () -> Unit) {
+    fun RowScope.Key(label: String, side: Boolean = false, main: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, spoken: String = label, width: Float = 1f, caption: String? = null, onClick: () -> Unit) {
         val back = when {
             main -> MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.3f)
             side -> skin.keyFill
@@ -2935,14 +2965,24 @@ private fun Keypad(meta: PadMeta, rpe: String?, rir: Boolean, onKey: (String) ->
                 .semantics { role = Role.Button; if (spoken != label) contentDescription = spoken },
             contentAlignment = Alignment.Center,
         ) {
-            if (icon != null) Icon(icon, label, tint = front)
+            if (icon != null && caption != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Icon(icon, null, tint = front)
+                Column {
+                    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (enabled) front else front.copy(alpha = lightAlpha(0.25f, 0.5f)))
+                    Text(caption, style = MaterialTheme.typography.labelSmall, color = front.copy(alpha = if (enabled) 0.8f else 0.4f))
+                }
+            }
+            else if (icon != null) Icon(icon, label, tint = front)
             else Text(label, style = if (side || main) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = if (enabled) front else front.copy(alpha = lightAlpha(0.25f, 0.5f)))
         }
     }
     // Glass over the list that scrolls under it (solid where there is no blur source).
-    Surface(color = Color.Transparent, shape = SheetTopShape, modifier = Modifier.glass(SheetTopShape, LocalHaze.current, lift = 10.dp)) {
+    // With the rest strip on top of it (B2 WO-5) the pad's top is square, so the two read as one panel.
+    val padShape = if (flatTop) androidx.compose.ui.graphics.RectangleShape else SheetTopShape
+    Surface(color = Color.Transparent, shape = padShape, modifier = Modifier.glass(padShape, LocalHaze.current, lift = 10.dp)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.s, vertical = Space.s)) {
             val step = shortNumber(meta.step)
+            if (plates != null) Text(plates, Modifier.padding(horizontal = Space.xs, vertical = Space.xxs).testTag("plates line"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             // How hard the set felt: the scale opens above the keys in two rows, and the value chosen is tapped again to clear it.
             if (picking && rpe != null) for (line in (if (rir) RPE_VALUES.reversed() else RPE_VALUES).chunked(5)) Row(Modifier.padding(bottom = Space.xs)) {
                 for (value in line) {
@@ -2986,7 +3026,7 @@ private fun Keypad(meta: PadMeta, rpe: String?, rir: Boolean, onKey: (String) ->
                 Key("Hide", side = true, icon = CleanIcons.ChevronDown, spoken = "Close keyboard", onClick = onHide)
                 Key("0") { onKey("0") }
                 Key(".", enabled = meta.decimal, spoken = "Decimal point") { onKey(".") }
-                if (onLog != null) Key("Log", main = true, enabled = canLog, icon = CleanIcons.Check, spoken = "Log this set", width = 2f, onClick = onLog)
+                if (onLog != null) Key("Log", main = true, enabled = canLog, icon = CleanIcons.Check, spoken = "Log this set", width = 2f, caption = "then next set", onClick = onLog)
                 else Spacer(Modifier.weight(2f))
             }
         }

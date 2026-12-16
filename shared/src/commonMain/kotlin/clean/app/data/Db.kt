@@ -105,6 +105,8 @@ data class ExerciseSetting(
     @ColumnInfo(defaultValue = "-1") val rest: Int = -1,
     /** What the user is working towards, as `kg x reps` (`100x5`); empty for none. */
     @ColumnInfo(defaultValue = "") val goal: String = "",
+    /** B2: loaded on a barbell, for the plates line: 1 yes, 0 no, -1 follows the name (a "(Barbell)" exercise). Clean's own; it is not written to the CSV. */
+    @ColumnInfo(defaultValue = "-1") val barbell: Int = -1,
 )
 
 /** A named list of exercises with planned sets. [blocks] is JSON: `[{"exercise": "...", "sets": ["W", "", "F"]}]`. */
@@ -223,7 +225,7 @@ interface CleanDao {
 }
 
 /** The schema version; a backup records it, and one made by a newer schema is refused. */
-const val DB_VERSION = 10
+const val DB_VERSION = 11
 
 @Database(
     entities = [
@@ -315,8 +317,17 @@ abstract class CleanDb : RoomDatabase() {
             }
         }
 
+        // Version 11: an exercise can be marked as loaded on a barbell (-1 follows its name).
+        private val TO_11 = object : Migration(10, 11) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE exercise_setting ADD COLUMN barbell INTEGER NOT NULL DEFAULT -1")
+                // Today's name match, written down: nothing changes for anyone until a switch is flipped.
+                connection.execSQL("UPDATE exercise_setting SET barbell = 1 WHERE lower(name) LIKE '%barbell%'")
+            }
+        }
+
         /** Every step from version 1 up, in order; the migration test runs them from each older version. */
-        val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10)
+        val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11)
 
         private val lock = SynchronizedObject()
         // 2026-12-09: read outside the lock (double-checked) from Main, Default and the widget and receiver threads, so it is published with @Volatile.

@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -148,7 +151,7 @@ fun RestDisplay(
         androidx.compose.runtime.CompositionLocalProvider(LocalSolidGlass provides solid) {
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = above).onSizeChanged { onBarHeight(it.height) }) {
             AnimatedVisibility(running && !hidden, enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
-                RestBar(kept, next, motion, { model.changeRest(it) }, { model.startRest(0) }, { hidden = true }, onOptions)
+                RestBar(kept, next, motion, { model.changeRest(it) }, { model.startRest(0) }, { hidden = true }, onOptions, joined = above > 0.dp)
             }
             // The pill that stands in for the hidden bar.
             AnimatedVisibility(running && hidden, enter = Motion.appear(motion), exit = Motion.vanish(motion)) {
@@ -195,7 +198,7 @@ internal fun rememberRestLeft(end: Long?, totalMillis: Long, now: Long, steps: I
 
 /** The bar itself, with E14's swipe: down follows the finger with resistance, then either hides it or springs back. [kept] is the rest's end and its length in seconds. */
 @Composable
-internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (Int) -> Unit, onSkip: () -> Unit, onHide: () -> Unit, onOptions: () -> Unit, mark: Modifier = Modifier) {
+internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (Int) -> Unit, onSkip: () -> Unit, onHide: () -> Unit, onOptions: () -> Unit, mark: Modifier = Modifier, joined: Boolean = false) {
     val now = nowMillis()
     val left = ((kept[0] - now) / 1000).coerceAtLeast(0)
     var width by remember { mutableStateOf(0) }
@@ -213,8 +216,10 @@ internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (I
     val away = with(density) { 80.dp.toPx() }
     val track = MaterialTheme.colorScheme.primary
     val compact = androidx.compose.foundation.layout.PaddingValues(horizontal = Space.m, vertical = Space.xs)
+    // B2 WO-5: over the number pad the bar is the pad's own top strip (full width, no gap, square below), not a second floating card.
+    val shape = if (joined) clean.app.ui.theme.SheetTopShape else GlassWindowShape
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s).onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { translationY = drag.value }.pointerInput(motion) {
+        Modifier.fillMaxWidth().then(if (joined) Modifier else Modifier.padding(horizontal = Space.m, vertical = Space.s)).onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { translationY = drag.value }.pointerInput(motion) {
             detectVerticalDragGestures(
                 onDragEnd = {
                     val far = drag.value > limit * 0.4f
@@ -235,7 +240,7 @@ internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (I
         },
     ) {
         Column(
-            Modifier.fillMaxWidth().testTag("rest bar").then(mark).onSizeChanged { width = it.width }.glass(GlassWindowShape, lift = 12.dp).clip(GlassWindowShape)
+            Modifier.fillMaxWidth().testTag("rest bar").then(mark).onSizeChanged { width = it.width }.glass(shape, lift = 12.dp).clip(shape)
                 .drawBehind { drawRect(track, Offset(0f, size.height - line), androidx.compose.ui.geometry.Size(size.width * drain.value, line)) }
                 .padding(start = Space.l, end = Space.s, top = Space.xs, bottom = Space.m),
         ) {
@@ -245,9 +250,12 @@ internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (I
                         .semantics { contentDescription = "Rest, ${clock(left)} left" },
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
                 )
-                QuietButton("−15 s", { onAdd(-15) }, contentPadding = compact)
-                QuietButton("+15 s", { onAdd(15) }, contentPadding = compact)
-                MainButton("Skip", onSkip, contentPadding = compact)
+                // B2 WO-6: each button 48 dp tall to the finger, and Skip no louder than the two that adjust, a gap away from +15 s.
+                val tall = Modifier.heightIn(min = 48.dp)
+                QuietButton("−15 s", { onAdd(-15) }, tall, contentPadding = compact)
+                QuietButton("+15 s", { onAdd(15) }, tall, contentPadding = compact)
+                Spacer(Modifier.width(Space.s))
+                QuietButton("Skip", onSkip, tall, contentPadding = compact)
             }
             if (next != null) Text(next.words(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
