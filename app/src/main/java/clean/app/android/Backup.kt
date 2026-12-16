@@ -35,7 +35,8 @@ object Backup {
     private const val FILES = "files/"
     private const val ASIDE = "before-restore"
     private const val FORMAT = "clean-backup"
-    private const val VERSION = 1
+    /** 1 is a whole-app backup; 2 is a profile backup, which a Clean before B10 refuses as "made by a newer version" rather than restore it over everything. */
+    private const val VERSION = 2
 
     /** The folders of `filesDir` a backup carries (an imported font, a `font-…` file, was carried until 1.1.0 and is ignored now). */
     private val FOLDERS = listOf("photos", "moments", "places", "avatars")
@@ -47,8 +48,10 @@ object Backup {
     /** Raised with a sentence fit to show the user. */
     class Refused(message: String) : Exception(message)
 
-    fun manifestJson(db: Int, created: String, app: String): String =
-        JSONObject().put("format", FORMAT).put("version", VERSION).put("db", db).put("created", created).put("app", app).toString()
+    fun manifestJson(db: Int, created: String, app: String, profile: BackupManifest? = null): String =
+        JSONObject().put("format", FORMAT).put("version", if (profile != null) VERSION else 1).put("db", db).put("created", created).put("app", app).apply {
+            if (profile != null) put("scope", "profile").put("profileId", profile.profileId ?: 0L).put("profileName", profile.profileName).put("profileUuid", profile.profileUuid)
+        }.toString()
 
     /** Reads the manifest, refusing one that is not Clean's or comes from a newer Clean. */
     fun readManifest(json: String): BackupManifest {
@@ -57,7 +60,8 @@ object Backup {
         val db = o.optInt("db", 0)
         if (o.optString("format") != FORMAT || version < 1 || db < 1) throw Refused("This zip is not a Clean backup")
         if (version > VERSION || db > DB_VERSION) throw Refused("This backup was made by a newer version of Clean")
-        return BackupManifest(db, o.optString("created"), o.optString("app"))
+        return if (o.optString("scope") == "profile") BackupManifest(db, o.optString("created"), o.optString("app"), "profile", o.optLong("profileId", 0L), o.optString("profileName"), o.optString("profileUuid"))
+        else BackupManifest(db, o.optString("created"), o.optString("app"))
     }
 
     // --- Backing up ---
@@ -153,6 +157,67 @@ object Backup {
             }
         } finally {
             if (snap != null) deleteDb(snap)
+        }
+    }
+
+    /**
+     * One profile's backup (B10, Q15): the same zip layout with `scope: profile` in the manifest, the database cut down to [profileId] (every other profile's
+     * rows and kv keys deleted by [ProfileData], then the file vacuumed so nothing of them is left in free pages), and only that profile's photos, moments and
+     * avatar. A stable `profile.uuid` kv key is made at the first backup, so the folder and zips are recognised after a rename or a move to another phone.
+     * Blocking. Throws [Refused] for a profile that is not there.
+     */
+    fun writeProfile(context: Context, out: OutputStream, profileId: Long, now: LocalDateTime = LocalDateTime.now()) {
+        val dao = CleanDb.open(context).dao()
+        val profile = kotlinx.coroutines.runBlocking { dao.profilesNow().firstOrNull { it.id == profileId } } ?: throw Refused("That profile is not on this phone")
+        val uuid = kotlinx.coroutines.runBlocking {
+            dao.get("profile.uuid:$profileId") ?: java.util.UUID.randomUUID().toString().also { dao.put(clean.app.data.Kv("profile.uuid:$profileId", it)) }
+        }
+        val snap = snapshot(context) ?: run {
+            CleanDb.open(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            File(context.cacheDir, "backup-snapshot.db").also { deleteDb(it); context.getDatabasePath(DB).copyTo(it) }
+        }
+        try {
+            keepOnly(snap, profileId)
+            val app = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+            val who = BackupManifest(DB_VERSION, "", app, "profile", profileId, profile.name, uuid)
+            val mine = listOf("photos/$profileId/", "moments/$profileId/", "avatars/$profileId.")
+            ZipOutputStream(out.buffered()).use { zip ->
+                zip.putNextEntry(ZipEntry(MANIFEST))
+                zip.write(manifestJson(DB_VERSION, now.withNano(0).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME), app, who).toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry(DB))
+                snap.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                for ((name, file) in carried(context)) {
+                    if (mine.none { name.removePrefix(FILES).startsWith(it) }) continue
+                    zip.putNextEntry(ZipEntry(name))
+                    file.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+        } finally {
+            deleteDb(snap)
+        }
+    }
+
+    /** Cuts the copy of a database at [db] down to [keep]: the other profiles' rows, kv keys and profile rows go, the bookkeeping of the scheduled backup goes, and the file is vacuumed. */
+    private fun keepOnly(db: File, keep: Long) {
+        SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READWRITE).use { d ->
+            d.beginTransaction()
+            try {
+                val others = d.rawQuery("SELECT id FROM profile WHERE id != ?", arrayOf(keep.toString())).use { c -> generateSequence { if (c.moveToNext()) c.getLong(0) else null }.toList() }
+                for (id in others) {
+                    for (t in clean.app.data.ProfileData.TABLES) d.execSQL("DELETE FROM `$t` WHERE profileId = ?", arrayOf<Any>(id))
+                    for (k in clean.app.data.ProfileData.exactKeys(id)) d.execSQL("DELETE FROM kv WHERE `key` = ?", arrayOf<Any>(k))
+                    for (p in clean.app.data.ProfileData.prefixKeys(id)) d.execSQL("DELETE FROM kv WHERE `key` LIKE ? || '%'", arrayOf<Any>(p))
+                    d.execSQL("DELETE FROM profile WHERE id = ?", arrayOf<Any>(id))
+                }
+                d.execSQL("DELETE FROM kv WHERE `key` LIKE 'autobackup.%'")
+                d.setTransactionSuccessful()
+            } finally {
+                d.endTransaction()
+            }
+            d.execSQL("VACUUM")
         }
     }
 
@@ -257,7 +322,7 @@ object Backup {
             val stagedDb = File(stage, DB)
             val stagedFiles = File(stage, "files").apply { mkdirs() }.canonicalFile
             openZip(file).use { zip ->
-                manifestOf(zip)
+                if (manifestOf(zip).isProfile) throw Refused("This is one profile's backup. Restore it as a new profile or over that profile, not over everything")
                 extract(zip, zip.getEntry(DB) ?: throw Refused("This backup has no database in it"), stagedDb)
                 // Looked at in a copy, so the file that goes in is exactly the one that was in the zip.
                 File(stage, "check.db").let { copy -> stagedDb.copyTo(copy); try { read(copy) } finally { deleteDb(copy) } }
