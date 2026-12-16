@@ -63,7 +63,7 @@ fun YearInReviewLine(model: AppModel) {
         Modifier.fillMaxWidth().onPressStart { model.warm(Screen.YearReview(year)) }.clickable(onClickLabel = "Open your $year in review") { model.open(Screen.YearReview(year)) }.minTouch().padding(horizontal = Space.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Your $year", Modifier.weight(1f), color = grey)
+        Text(yearLineText(year, workouts.count { it.day.startsWith("$year") }), Modifier.weight(1f), color = grey)
         Text("›", color = grey)
     }
 }

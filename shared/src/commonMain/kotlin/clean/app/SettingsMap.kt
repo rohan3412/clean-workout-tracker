@@ -131,7 +131,7 @@ class SettingsNow(
         PAGE_SOUND -> joined(tone, haptics)
         PAGE_PRIVACY -> "$blurred · $locked"
         PAGE_BACKUP -> joined(last, folder, schedule).ifEmpty { "Not set up" }
-        PAGE_TRANSFER -> joined(healthText, o["health.last"]?.takeIf { hasHealth && on("health", false) && it.isNotEmpty() }?.let { "last sync $it" }).ifEmpty { "Import and export workouts" }
+        PAGE_TRANSFER -> (if (hasHealth) healthSummary(on("health", false), o["health.last"]) else "").ifEmpty { "Import and export workouts" }
         PAGE_LIBRARY -> joined(plural(templates, "template"), if (renamed > 0) "$renamed renamed" else null)
         PAGE_ABOUT -> joined(version?.let { "Clean $it" } ?: "Clean", "what's new, source, tips")
         else -> ""

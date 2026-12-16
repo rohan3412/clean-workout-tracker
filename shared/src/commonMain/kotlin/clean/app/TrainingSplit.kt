@@ -101,7 +101,7 @@ fun TrainingSplitScreen(model: AppModel) {
                             Row(Modifier.weight(1f).height(12.dp).clip(SmallShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
                                 if (shares != null) for (g in SplitGroup.entries) if (shares.of(g) > 0) Box(Modifier.weight(shares.of(g).toFloat()).fillMaxHeight().background(tones[g.ordinal]))
                             }
-                            Text(shares?.let { s -> SplitGroup.entries.joinToString(" · ") { "${s.of(it)}" } } ?: "–", Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text(splitMonthLine(shares?.let { s -> SplitGroup.entries.map { s.of(it) } }), Modifier.width(112.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                     }
                 }

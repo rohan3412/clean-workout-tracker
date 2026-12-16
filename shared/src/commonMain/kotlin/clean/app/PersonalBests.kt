@@ -197,7 +197,7 @@ fun PersonalBestsScreen(model: AppModel) {
                                 )
                             }
                         }
-                        if (lift.history.size >= 2) Sparkline(lift.sparkHistory, Modifier.width(64.dp), height = 28.dp, minSpan = clean.core.liftSparkSpan(lift.sparkHistory))
+                        if (lift.history.size >= 2) Sparkline(lift.sparkHistory, Modifier.width(64.dp), height = 28.dp, minSpan = clean.core.liftSparkSpan(lift.sparkHistory)) else Spacer(Modifier.width(64.dp))
                         Text(
                             // 2026-12-15: the figure itself from the first frame. It counted up from 0 when a row first came (opening, and every row a scroll brought
                             // in), and its changing width pushed the sparkline beside it about (Rohan: the page jittered opening and scrolling).

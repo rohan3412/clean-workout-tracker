@@ -485,3 +485,24 @@ fun scoreHint(known: Boolean) = if (known) "Tap a ring for the reasons." else "A
 fun programPrsEmptyLine(on: Boolean) =
     if (on) "No workout has been done from a template of your split or Program yet. Start one and its PRs appear here."
     else "Program PRs are off. Turn them on in Settings, Workout, Training."
+
+/** B3 (UX-54): the main Settings line for Health Connect: a failed sync is said in three words (the message itself is inside the page), never cut mid-error. */
+fun healthSummary(on: Boolean, last: String?): String {
+    if (!on) return "Health Connect off"
+    val text = last.orEmpty()
+    return when {
+        text.isEmpty() -> "Health Connect on"
+        text.contains("fail", ignoreCase = true) -> "Health Connect: sync failed"
+        else -> "Health Connect on · last sync $text"
+    }
+}
+
+/** B3 (UX-56): the two backup buttons on Settings, Backup. */
+const val BACK_UP_NOW = "Back up now"
+const val SAVE_BACKUP_FILE = "Save a backup file"
+
+/** B3 (UX-49): a month's push, pull and legs shares in order, with their percent signs; a dash for a month with no sets. */
+fun splitMonthLine(parts: List<Int>?): String = parts?.joinToString(" · ") { clean.core.percentText(it) } ?: "–"
+
+/** B3 (UX-51): Profile's "Your 2026" line with what is in it. */
+fun yearLineText(year: Int, workouts: Int) = "Your $year · ${plural(workouts, "workout")}"
