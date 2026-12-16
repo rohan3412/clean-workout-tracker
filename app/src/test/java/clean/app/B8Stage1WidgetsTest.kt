@@ -72,7 +72,7 @@ class B8Stage1WidgetsTest {
 
     private val all: List<CleanWidget> = listOf(WeekWidget(), StartWidget(), LastWidget(), NextWidget(), DaysWidget(), RestDaysWidget())
 
-    private fun mainColour(widget: CleanWidget) = inflate(widget.build(context, data)).findViewById<TextView>(R.id.widget_main).currentTextColor
+    private fun mainColour(widget: CleanWidget) = inflate(widget.card(context, data)).findViewById<TextView>(R.id.widget_main).currentTextColor
 
     @Test fun `the small widgets use the look's day colours by day`() {
         for (w in all) assertEquals(w.javaClass.simpleName, -65536, mainColour(w))
@@ -84,7 +84,7 @@ class B8Stage1WidgetsTest {
 
     @Test fun `the small widgets' tile is drawn from the card colour, not a fixed dark slab`() {
         for (w in all) {
-            val view = inflate(w.build(context, data))
+            val view = inflate(w.card(context, data))
             assertNotNull(w.javaClass.simpleName, view.findViewById<View>(R.id.widget_bg))
             assertEquals("no fixed background on the root", null, view.findViewById<View>(R.id.widget_root).background)
         }
@@ -92,7 +92,7 @@ class B8Stage1WidgetsTest {
 
     @Test fun `with no look stored the small widgets are the Graphite dark tile`() {
         val plain = WidgetData(emptyList(), emptyList(), false)
-        assertNotEquals(0xFF000000.toInt(), inflate(WeekWidget().build(context, plain)).findViewById<TextView>(R.id.widget_main).currentTextColor)
+        assertNotEquals(0xFF000000.toInt(), inflate(WeekWidget().card(context, plain)).findViewById<TextView>(R.id.widget_main).currentTextColor)
     }
 
     // --- WN-4: the old widgets on a home screen keep working ---

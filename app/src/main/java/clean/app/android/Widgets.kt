@@ -61,17 +61,23 @@ class WidgetData(
     val rotation: List<Triple<Long, String, String>> = emptyList(),
     /** The night set of the colours when the theme is "phone" (kv `widget.colors.dark`), else null. */
     val coloursNight: String? = null,
+    /** The running workout as stored (kv `draft:<profileId>`), null for none: its name, start and sets are what Workout live shows. */
+    val draftJson: String? = null,
 ) {
+    /** The running workout, null when none runs or it cannot be read. */
+    val draft: Draft? by lazy { draftJson?.let { runCatching { Draft.fromJson(it) }.getOrNull() } }
+
     companion object {
         fun load(context: Context): WidgetData = runBlocking {
             ensureFormats(context)
             val dao = CleanDb.open(context).dao()
             val id = dao.get("active")?.toLongOrNull() ?: return@runBlocking WidgetData(emptyList(), emptyList(), false)
             val templates = dao.templatesNow(id)
+            val draftJson = dao.get("draft:$id")
             WidgetData(
-                buildWorkouts(dao.rowsNow(id).map { it.toRow() }), templates.filter { it.programId == 0L }.map { Triple(it.id, it.name, it.folder) }, dao.get("draft:$id") != null, dao.get("goal.week:$id"),
+                buildWorkouts(dao.rowsNow(id).map { it.toRow() }), templates.filter { it.programId == 0L }.map { Triple(it.id, it.name, it.folder) }, draftJson != null, dao.get("goal.week:$id"),
                 dao.get("program:$id"), dao.settingsNow(id).filter { it.overall.isNotEmpty() }.associate { it.name to it.overall },
-                dao.get("widget.colors"), rotationOf(templates.map { ProgramTemplateRow(it.id, it.name, it.programId, it.copyOf, it.position, it.programNote) }, dao.get("programs.current:$id")?.toLongOrNull() ?: 0).map { Triple(it.id, it.name, "") }, dao.get("widget.colors.dark"),
+                dao.get("widget.colors"), rotationOf(templates.map { ProgramTemplateRow(it.id, it.name, it.programId, it.copyOf, it.position, it.programNote) }, dao.get("programs.current:$id")?.toLongOrNull() ?: 0).map { Triple(it.id, it.name, "") }, dao.get("widget.colors.dark"), draftJson,
             )
         }
     }
@@ -95,8 +101,14 @@ abstract class CleanWidget : AppWidgetProvider() {
     /** Everything this widget shows from [data], as text (Round 48): when the app's refresh finds it the same as last drawn, the widget is left alone. */
     open fun signature(data: WidgetData): String = content(data).joinToString("\u0001") + "\u0001" + lookSignature(data)
 
-    /** The widget as it is drawn from [data]: the shared card in the look's colours (by day and by night), three lines of text and a tap. */
-    open fun build(context: Context, data: WidgetData): RemoteViews {
+    /** The widget as it is drawn from [data]. */
+    open fun build(context: Context, data: WidgetData): RemoteViews = card(context, data)
+
+    /** The widget as it is drawn when it is [widthDp] by [heightDp] (what the launcher picks from the sizes of [build]). */
+    open fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int): RemoteViews = build(context, data)
+
+    /** The shared card in the look's colours (by day and by night): three lines of text and a tap. */
+    internal fun card(context: Context, data: WidgetData): RemoteViews {
         ensureFormats(context)
         val (title, main, small, action) = content(data)
         val views = RemoteViews(context.packageName, R.layout.widget)
@@ -147,6 +159,9 @@ abstract class CleanWidget : AppWidgetProvider() {
 
 /** This week's workouts against the weekly target and the streak of weeks that met it, as the Profile tab has them; opens the week's report. */
 class WeekWidget : CleanWidget() {
+    override fun build(context: Context, data: WidgetData) = weekViews(this, context, data)
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int) = weekViewsFor(this, context, data, widthDp, heightDp)
+    override fun signature(data: WidgetData) = weekSignature(data)
     override fun content(data: WidgetData): List<String> {
         val today = LocalDate.now()
         val c = consistency(data.workouts, targetsOrDefault(decodeTargets(data.goal), data.workouts, today), today)
@@ -156,12 +171,18 @@ class WeekWidget : CleanWidget() {
 
 /** Starts an empty workout, or goes back to the one in progress. */
 class StartWidget : CleanWidget() {
+    override fun build(context: Context, data: WidgetData) = liveViews(this, context, data)
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int) = liveViewsFor(context, data, heightDp)
+    override fun signature(data: WidgetData) = liveSignature(data)
     override fun content(data: WidgetData) =
         listOf("Clean", if (data.inProgress) "Resume workout" else "Start workout", if (data.inProgress) "one is in progress" else "an empty one", "start")
 }
 
 /** The last workout done; opens it. */
 class LastWidget : CleanWidget() {
+    override fun build(context: Context, data: WidgetData) = lastViews(this, context, data)
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int) = lastViewsFor(this, context, data, heightDp)
+    override fun signature(data: WidgetData) = lastSignature(data)
     override fun content(data: WidgetData): List<String> {
         val last = data.workouts.lastOrNull() ?: return listOf("Last workout", "None yet", "", "")
         return listOf("Last workout", last.name, "${ago(last.day)} · ${duration(last.durationSeconds)}", "last")
@@ -170,6 +191,9 @@ class LastWidget : CleanWidget() {
 
 /** The program's next training day when there is a program, else the template that has waited longest; a tap starts it. */
 class NextWidget : CleanWidget() {
+    override fun build(context: Context, data: WidgetData) = liveViews(this, context, data)
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int) = liveViewsFor(context, data, heightDp)
+    override fun signature(data: WidgetData) = liveSignature(data)
     override fun content(data: WidgetData) = upNext(data)
 }
 
@@ -225,6 +249,13 @@ internal class Look(val day: TodayColours, val night: TodayColours?) {
     }
 }
 
+/** Sets a tint list (a progress bar's) the same way as [Look.paint], each set as one colour. */
+internal fun Look.paintTint(views: RemoteViews, id: Int, method: String, colour: (TodayColours) -> Int) {
+    if (Build.VERSION.SDK_INT < 31) return
+    val d = android.content.res.ColorStateList.valueOf(colour(day))
+    views.setColorStateList(id, method, d, night?.let { android.content.res.ColorStateList.valueOf(colour(it)) } ?: d)
+}
+
 /** The Today layout for a widget [widthDp] by [heightDp] (a cell is about 73 dp): name and button only, plus the week's dots, plus the streak and the week line. */
 internal fun todayLayoutFor(widthDp: Int, heightDp: Int): Int = when {
     widthDp < 250 -> R.layout.widget_today_2x1
@@ -262,7 +293,7 @@ class TodayWidget : CleanWidget() {
         )) else fill(context, data, R.layout.widget_today)
 
     /** The layout for a widget of this size, drawn from [data]. */
-    internal fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int): RemoteViews = fill(context, data, todayLayoutFor(widthDp, heightDp))
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int): RemoteViews = fill(context, data, todayLayoutFor(widthDp, heightDp))
 
     private fun fill(context: Context, data: WidgetData, layout: Int): RemoteViews {
         ensureFormats(context)
@@ -318,6 +349,9 @@ class TodayWidget : CleanWidget() {
 
 /** The last seven days as dots, filled on the days with a workout; opens the calendar. */
 class DaysWidget : CleanWidget() {
+    override fun build(context: Context, data: WidgetData) = weekViews(this, context, data)
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int) = weekViewsFor(this, context, data, widthDp, heightDp)
+    override fun signature(data: WidgetData) = weekSignature(data)
     override fun content(data: WidgetData): List<String> {
         val days = data.workouts.mapTo(HashSet()) { it.day }
         val week = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()).toString() in days }
@@ -327,6 +361,9 @@ class DaysWidget : CleanWidget() {
 
 /** How long ago the last workout was, for a nudge; opens the app. */
 class RestDaysWidget : CleanWidget() {
+    override fun build(context: Context, data: WidgetData) = lastViews(this, context, data)
+    override fun buildFor(context: Context, data: WidgetData, widthDp: Int, heightDp: Int) = lastViewsFor(this, context, data, heightDp)
+    override fun signature(data: WidgetData) = lastSignature(data)
     override fun content(data: WidgetData): List<String> {
         val last = data.workouts.lastOrNull() ?: return listOf("Since last workout", NONE, "", "")
         val days = ChronoUnit.DAYS.between(LocalDate.parse(last.day), LocalDate.now())

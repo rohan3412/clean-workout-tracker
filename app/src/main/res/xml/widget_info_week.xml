@@ -10,7 +10,7 @@
     android:maxResizeWidth="380dp"
     android:maxResizeHeight="160dp"
     android:targetCellWidth="2"
-    android:targetCellHeight="1"
+    android:targetCellHeight="2"
     android:previewLayout="@layout/widget_preview_week"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
