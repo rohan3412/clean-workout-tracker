@@ -6,6 +6,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalDate
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +29,7 @@ import clean.core.roundCounts
 import clean.core.roundKind
 import clean.core.spokenSetName
 import clean.core.acceptHints
+import clean.core.tickProblem
 import clean.core.carriedSets
 import clean.core.setsAbove
 import clean.core.focusAfter
@@ -315,7 +317,8 @@ private class PadActions(val pad: Pad, val slot: AppModel.DraftSlot, val keys: (
 
     fun edit(change: (String) -> String) {
         val reps = pad.target?.reps ?: return
-        set { s -> if (reps) s.copy(reps = change(s.reps).take(8)) else s.copy(weight = change(s.weight).take(8)) }
+        // B2: reps take four digits (a point in a time box does not count); the weight box keeps eight characters.
+        set { s -> if (reps) change(s.reps).let { r -> if (r.count { it.isDigit() } > 4) s else s.copy(reps = r.take(8)) } else s.copy(weight = change(s.weight).take(8)) }
     }
 
     fun key(key: String) {
@@ -518,6 +521,7 @@ fun ActiveScreen(model: AppModel) {
     val summary = model.flag("workout.summary")
     fun finish() {
         val name = shownName(model.draft?.name ?: "")
+        val leftOut = model.draft?.let { model.notDoneSets(it) } ?: 0
         val saved = model.finishWorkout()
         if (saved != null) {
             // D16: the optional finish sound (the chosen one, Rising triad until another is picked), off unless switched on beside the rest sound.
@@ -526,7 +530,7 @@ fun ActiveScreen(model: AppModel) {
             model.back()
             // What the workout came to, or just a word that it is saved.
             if (summary) model.open(Screen.Summary(saved))
-            model.saidSaved(name, saved)
+            model.saidSaved(name, saved, leftOut)
         } else {
             confirm = "discard"
         }
@@ -591,7 +595,7 @@ fun ActiveScreen(model: AppModel) {
                 IconButton(onClick = model::back) { Icon(CleanIcons.ChevronDown, "Minimise workout") }
                 // For the first five minutes cancelling is at hand up here, for a workout started by mistake; after that it is at the bottom.
                 if (early) DangerButton("Cancel", { confirm = "cancel" })
-                BarClock(model.restEnd, draft.lastDoneMillis) { restOptions = true }
+                BarClock(model.restEnd, draft.lastDoneMillis, draft.startMillis, draft.pastDate) { restOptions = true }
                 // Back and forth between one exercise at a time and the whole list.
                 QuietButton(
                     if (focus) "All" else "Focus", { model.setOption("workout.focus", if (focus) "off" else "on") },
@@ -612,7 +616,7 @@ fun ActiveScreen(model: AppModel) {
             }
         },
     ) { padding ->
-        RestDisplay(model, draft, { restOptions = true }, Modifier.padding(padding), above = padDp, onBarHeight = { restBarPx = it; pad.restBar = it }, solid = appSolid) {
+        RestDisplay(model, draft, { restOptions = true }, Modifier.padding(padding), above = padDp, hintOf = { card, item -> keys.getOrNull(card)?.let { pad.hints[it to item] } }, onBarHeight = { restBarPx = it; pad.restBar = it }, solid = appSolid) {
         BoxWithConstraints(Modifier.fillMaxSize().hazeSource(haze)) {
         if (focus) Box(Modifier.fillMaxSize().padding(bottom = padDp + restBarDp)) { FocusPages(
             model, workouts, draft, keys, pad, next, pager, offerUndo,
@@ -697,7 +701,12 @@ fun ActiveScreen(model: AppModel) {
             title = { Text("Finish workout?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Text("There are some valid sets in this workout that have not been marked as complete. Invalid or empty sets will be removed.")
+                    // B2 WO-19: how many, which, and what else is left out.
+                    val open = model.unfinishedSets(draft)
+                    val empty = model.notDoneSets(draft) - open.size
+                    val named = open.take(3).joinToString(", ") { (exercise, number) -> "$exercise set $number" } + if (open.size > 3) " and ${open.size - 3} more" else ""
+                    Text("${open.size} ${if (open.size == 1) "set has" else "sets have"} numbers but no tick: $named")
+                    if (empty > 0) Text("$empty planned ${if (empty == 1) "set" else "sets"} with no numbers will be left out", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     MainButton("Complete unfinished sets", { confirm = null; model.completeUnfinished(); finish() }, Modifier.fillMaxWidth())
                     QuietButton("Discard unfinished sets", { confirm = null; finish() }, Modifier.fillMaxWidth())
                     TextButton(onClick = { confirm = null }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
@@ -715,12 +724,13 @@ fun ActiveScreen(model: AppModel) {
 
 /** The middle of the workout's top bar: the rest in progress, which a tap opens the ways to change ([onRest]), else the time since the last set ticked. */
 @Composable
-private fun RowScope.BarClock(restEnd: Long?, lastDone: Long?, onRest: () -> Unit) {
+private fun RowScope.BarClock(restEnd: Long?, lastDone: Long?, start: Long, pastDate: String?, onRest: () -> Unit) {
     val now = nowMillis()
     val rest = restEnd?.let { (it - now) / 1000 }?.takeIf { it > 0 }
+    // B2 WO-3: while the rest bar shows the rest, the top says the time the workout has run instead of the same clock twice.
     if (rest != null) Text(
-        "Rest ${clock(rest)}", Modifier.weight(1f).clickable { onRest() }.minTouch().wrapContentHeight(Alignment.CenterVertically),
-        textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+        if (pastDate != null) "" else clock((now - start) / 1000), Modifier.weight(1f).clickable(onClickLabel = "Rest options") { onRest() }.minTouch().wrapContentHeight(Alignment.CenterVertically),
+        textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     else Text(
         lastDone?.let { "Since last set  ${clock((now - it) / 1000)}" } ?: "",
@@ -1642,7 +1652,7 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                                     if (s.done) replace(w.index, s.copy(done = false, rest = 0, ticked = 0))
                                     else {
                                         val taken = acceptHints(s.weight, s.reps, w.hintWeight, w.hintReps, loadType)
-                                        if (taken == null) model.message = if (cardio) "Enter the minutes first" else if (timed) "Enter the seconds first" else "Enter the reps first"
+                                        if (taken == null) model.message = tickProblem(s.weight, s.reps, w.hintWeight, w.hintReps, loadType)
                                         else {
                                             val now = currentMillis()
                                             val items = block.items.toMutableList()
@@ -1674,7 +1684,11 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             val leftHalf = half("Left", v, mixed)
                             val rightHalf = right?.let { half("Right", it, mixed) }
                             // The pad's log key ticks the half it is on (E-4).
-                            SideEffect { pad.ticks[id to index] = leftHalf.onTick; if (rightAt != null && rightHalf != null) pad.ticks[id to rightAt] = rightHalf.onTick }
+                            SideEffect {
+                                pad.ticks[id to index] = leftHalf.onTick; if (rightAt != null && rightHalf != null) pad.ticks[id to rightAt] = rightHalf.onTick
+                                pad.hint(id, index, if (item.done) null else loggedAs(item, v.hintWeight, v.hintReps))
+                                if (rightAt != null && right != null) pad.hint(id, rightAt, if (right.item.done) null else loggedAs(right.item, right.hintWeight, right.hintReps))
+                            }
                             DisposableEffect(pad, id, index, rightAt) { onDispose { pad.ticks.remove(id to index); if (rightAt != null) pad.ticks.remove(id to rightAt) } }
                             val nextHalf = if (!leftHalf.set.done) leftHalf else rightHalf?.takeIf { !it.set.done }
                             if (slot != null && focusInfo == null && nextHalf != null) focusInfo = focusOf(if (nextHalf === leftHalf) v else right!!, nextHalf.side, nextHalf.set, nextHalf.previous, nextHalf.onFocus, nextHalf.onTick)
@@ -1706,12 +1720,15 @@ private fun BlockCard(model: AppModel, workouts: List<Workout>, block: DraftBloc
                             else {
                                 // Each empty box takes the grey hint it shows, then the set is ticked as if typed.
                                 val taken = acceptHints(item.weight, item.reps, hintWeight, hintReps, loadType)
-                                if (taken == null) model.message = if (cardio) "Enter the minutes first" else if (timed) "Enter the seconds first" else "Enter the reps first"
+                                if (taken == null) model.message = tickProblem(item.weight, item.reps, hintWeight, hintReps, loadType)
                                 else replace(index, item.copy(weight = taken.weight, reps = taken.reps, done = true))
                             }
                         }
                         SideEffect { pad.ticks[id to index] = tickIt }
                         DisposableEffect(pad, id, index) { onDispose { pad.ticks.remove(id to index) } }
+                        val shownHint = if (item.done) null else loggedAs(item, hintWeight, hintReps)
+                        SideEffect { pad.hint(id, index, shownHint) }
+                        DisposableEffect(pad, id, index) { onDispose { pad.hint(id, index, null) } }
                         val editIt = { reps: Boolean -> focusManager.clearFocus(); pad.focus(id, index, reps) }
                         if (slot != null && focusInfo == null && !item.done) focusInfo = focusOf(v, null, item, before?.let { setValues(it, unit, model.effortRir) }, editIt, tickIt)
                         SetRow(
@@ -2776,6 +2793,13 @@ private data class PadTarget(val card: String, val item: Int, val reps: Boolean)
 /** What the pad needs to know about that box: how big a step is, what an empty box stands for, and whether a decimal point is allowed. */
 private data class PadMeta(val step: Double, val hint: String, val decimal: Boolean, val above: String = "")
 
+/** What ticking [set] logs, as the rest bar names it ("40 × 5"): each empty box takes its grey hint; null when either box would stay empty. */
+private fun loggedAs(set: DraftSet, hintWeight: String, hintReps: String): String? {
+    val w = set.weight.ifEmpty { hintWeight }
+    val r = set.reps.ifEmpty { hintReps }
+    return if (w.isNotEmpty() && r.isNotEmpty()) "$w × $r" else null
+}
+
 /** The number pad's state: open on a box, or closed. */
 private class Pad {
     var target by mutableStateOf<PadTarget?>(null)
@@ -2792,6 +2816,13 @@ private class Pad {
     val fields = HashMap<Any, androidx.compose.ui.layout.LayoutCoordinates>()
     /** 2026-12-09 (audit E-4): each set's own tick (card id and item), registered by its card, so the pad's log key does exactly what the row's tick does. */
     val ticks = HashMap<Pair<String, Int>, () -> Unit>()
+    /** B2 WO-3: what each open set will log when ticked ("40 × 5": the box, else the grey hint), by card id and item, for the rest bar's Next line. */
+    val hints = mutableStateMapOf<Pair<String, Int>, String>()
+
+    fun hint(card: String, item: Int, text: String?) {
+        val key = card to item
+        if (text == null) { if (hints.containsKey(key)) hints.remove(key) } else if (hints[key] != text) hints[key] = text
+    }
 
     /** The one way the pad goes away: no box is left in edit mode. What was typed stays in the box. */
     fun close() {

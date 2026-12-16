@@ -54,6 +54,9 @@ data class Session(val date: String, val sets: List<SetItem>, val sides: List<Si
 /** A weight above this many times the heaviest earlier working set is more likely a slip of the finger (1000 for 100) than a lift. */
 const val FAR_ABOVE_BEST = 1.5
 
+/** B2: a working weight at or above this (kg) is a slip of the finger for any exercise, history or not; the app says so and offers an Undo. */
+const val ABSURD_KG = 1000.0
+
 /**
  * Whether [weightKg] is far above everything lifted before in [sessions]: more than [FAR_ABOVE_BEST] times the heaviest working set (warm-ups are
  * left out). False with no weighted history, so a new exercise is never questioned. The app only says so and offers an Undo; it never refuses.

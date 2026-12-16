@@ -76,13 +76,15 @@ class NextSet(val exercise: String, val number: Int, val values: String?) {
     fun words(withExercise: Boolean = true) = "Next: " + listOfNotNull(exercise.takeIf { withExercise }, "set $number", values).joinToString(" · ")
 }
 
-fun nextSetOf(draft: Draft): NextSet? {
-    val block = nextBlock(draft)?.let { draft.blocks.getOrNull(it) } ?: return null
+/** [hintOf] gives what the set (card index, item index) will log when ticked, as the row shows it in grey; a value typed in both boxes wins. */
+fun nextSetOf(draft: Draft, hintOf: (Int, Int) -> String? = { _, _ -> null }): NextSet? {
+    val card = nextBlock(draft) ?: return null
+    val block = draft.blocks.getOrNull(card) ?: return null
     val sets = block.items.filterIsInstance<DraftSet>()
     val at = sets.indexOfFirst { !it.done }
     if (at < 0) return null
     val set = sets[at]
-    val values = if (set.weight.isNotEmpty() && set.reps.isNotEmpty()) "${set.weight} × ${set.reps}" else null
+    val values = if (set.weight.isNotEmpty() && set.reps.isNotEmpty()) "${set.weight} × ${set.reps}" else hintOf(card, block.items.indexOfFirst { it is DraftSet && !it.done })
     return NextSet(block.exercise, at + 1, values)
 }
 
@@ -106,7 +108,7 @@ fun RestPresets(presets: List<Int>, onPick: (Int) -> Unit, modifier: Modifier = 
 @Composable
 fun RestDisplay(
     model: AppModel, draft: Draft, onOptions: () -> Unit, modifier: Modifier = Modifier, above: androidx.compose.ui.unit.Dp = 0.dp,
-    onBarHeight: (Int) -> Unit = {}, solid: Boolean = LocalSolidGlass.current, content: @Composable () -> Unit,
+    onBarHeight: (Int) -> Unit = {}, solid: Boolean = LocalSolidGlass.current, hintOf: (Int, Int) -> String? = { _, _ -> null }, content: @Composable () -> Unit,
 ) {
     val running = model.restEnd != null
     // Per rest: the bar was swiped down.
@@ -115,7 +117,8 @@ fun RestDisplay(
     // The last values of a rest, so the bar can fade out showing what it showed.
     val kept = remember { longArrayOf(0, 1) }
     model.restEnd?.let { kept[0] = it; kept[1] = model.restTotal.coerceAtLeast(1).toLong() }
-    val next = remember(draft) { nextSetOf(draft) }
+    // Read on every draw: the hints come from the rows and change as the rows do.
+    val next = nextSetOf(draft, hintOf)
     // D6: when a rest runs out (not when it is skipped), a soft glow of the accent on the screen's edges fades in and out, about 1.2 s, bar up or not.
     val edge = remember { Animatable(0f) }
     val ranOut = remember { model.restRanOut }
