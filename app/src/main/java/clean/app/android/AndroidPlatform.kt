@@ -196,7 +196,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     // ---- Notifications and alarms
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = RestAlert.schedule(app, end, key, total, next, inWorkoutNotice, accent)
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) = RestAlert.schedule(app, end, key, total, next, inWorkoutNotice, accent, buzz, tone)
     override fun cancelRestAlert() = RestAlert.cancel(app)
     override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: clean.app.platform.NoticeRest?, afterRest: Boolean) = WorkoutNotice.post(app, name, since, text, rest, afterRest)
     override fun cancelWorkoutNotice() = WorkoutNotice.cancel(app)

@@ -154,7 +154,7 @@ interface Platform {
     // ---- Notifications and alarms
 
     /** Sets the alarms for a rest ending at [end] (clock milliseconds) and shows its countdown, for when the app is behind; with [inWorkoutNotice] the workout notification shows the countdown, so no notification of its own. [accent] is the look's accent (ARGB), passed in so the Android side need not read it from the database on the main thread (2026-12-09). */
-    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int)
+    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?)
     fun cancelRestAlert()
 
     /**

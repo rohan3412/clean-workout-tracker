@@ -135,7 +135,7 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Notifications
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) {
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) {
         scope.launch {
             IosFeedback.prepare()
             notifications.scheduleRest(end, key, total, next, notifications.restTone())

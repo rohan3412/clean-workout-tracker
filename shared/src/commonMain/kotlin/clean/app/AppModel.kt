@@ -622,7 +622,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         override fun buzz(kind: Haptic) = this@AppModel.buzz(kind)
         override fun pulse(millis: Long) = platform.pulse(millis)
         override fun bell(tone: RestTone) = platform.bell(tone)
-        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent)
+        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent, buzz, tone)
         override fun cancelRestAlert() = platform.cancelRestAlert()
         override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest?, afterRest: Boolean) = platform.postWorkoutNotice(name, since, text, rest, afterRest)
         override fun cancelWorkoutNotice() = platform.cancelWorkoutNotice()
