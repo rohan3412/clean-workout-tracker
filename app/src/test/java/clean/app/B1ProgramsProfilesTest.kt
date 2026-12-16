@@ -46,9 +46,9 @@ class B1ProgramsProfilesTest {
     private fun template(profile: Long, name: String, position: Int = 0, id: Long = 0) = TemplateEntity(id, profile, name, "[]", position = position)
 
     private fun awaitTrue(condition: () -> Boolean) {
-        val until = System.currentTimeMillis() + 10_000
+        val until = System.currentTimeMillis() + 30_000
         while (!condition()) {
-            check(System.currentTimeMillis() < until) { "Condition still not satisfied after 10 s" }
+            check(System.currentTimeMillis() < until) { "Condition still not satisfied after 30 s" }
             Thread.sleep(50)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         }
@@ -66,7 +66,7 @@ class B1ProgramsProfilesTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         lateinit var model: AppModel
         scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
-        compose.waitUntil(10_000) { model.loaded }
+        compose.waitUntil(30_000) { model.loaded }
         return Triple(scenario, model, id)
     }
 

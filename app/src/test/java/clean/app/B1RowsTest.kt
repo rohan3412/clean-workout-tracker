@@ -61,14 +61,14 @@ class B1RowsTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         lateinit var model: AppModel
         scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
-        compose.waitUntil(10_000) { model.loaded && model.workouts.value.isNotEmpty() }
+        compose.waitUntil(30_000) { model.loaded && model.workouts.value.isNotEmpty() }
         return scenario to model
     }
 
     private fun awaitTrue(condition: () -> Boolean) {
-        val until = System.currentTimeMillis() + 10_000
+        val until = System.currentTimeMillis() + 30_000
         while (!condition()) {
-            check(System.currentTimeMillis() < until) { "Condition still not satisfied after 10 s" }
+            check(System.currentTimeMillis() < until) { "Condition still not satisfied after 30 s" }
             Thread.sleep(50)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         }

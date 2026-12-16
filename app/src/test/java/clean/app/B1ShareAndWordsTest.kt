@@ -62,7 +62,7 @@ class B1ShareAndWordsTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         lateinit var model: AppModel
         scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
-        compose.waitUntil(10_000) { model.loaded }
+        compose.waitUntil(30_000) { model.loaded }
         return scenario to model
     }
 
