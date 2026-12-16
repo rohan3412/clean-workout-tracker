@@ -92,6 +92,16 @@ internal fun ago(date: String?, today: LocalDate): String {
     }
 }
 
+/** The Program page's line under a template: "Up next, last done ..." for the one that is next, else how long ago it was done (UX-8). */
+fun rotationLine(isNext: Boolean, lastDone: String?, today: LocalDate): String =
+    if (!isNext) ago(lastDone, today) else "Up next, " + (if (lastDone == null) "not done yet" else "last done " + midSentence(ago(lastDone, today)))
+
+/** [ago]'s words in the middle of a sentence: "Today" and "Yesterday" lose their capital, a date ("Tue 13 Oct") keeps its own. */
+private fun midSentence(ago: String) = if (ago == "Today" || ago == "Yesterday") ago.lowercase() else ago
+
+/** The line under a template's name on its stats page (UX-36). */
+fun lastDoneLine(lastDone: String?, today: LocalDate): String = "Last done ${midSentence(ago(lastDone, today))}"
+
 /**
  * What the Workout sheet holds (F6): "Start a workout" with New template and the sheet's menu, a search over the templates, Quick start,
  * then every template under its folder, the one Up next would pick marked. A tap on a template opens its page (which has Start); a hold,

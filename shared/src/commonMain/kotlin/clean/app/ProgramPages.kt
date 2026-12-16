@@ -274,7 +274,7 @@ fun ProgramPageScreen(model: AppModel, id: Long) {
                     Column(Modifier.weight(1f).padding(vertical = Space.s)) {
                         Text(t.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
-                            (if (isNext) "Up next · " else "") + ago(lastDone[t.name], model.today), style = MaterialTheme.typography.bodySmall,
+                            rotationLine(isNext, lastDone[t.name], model.today), style = MaterialTheme.typography.bodySmall,
                             color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

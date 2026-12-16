@@ -115,7 +115,7 @@ fun TemplateScreen(model: AppModel, id: Long) {
                     ProgramTag(program)
                     Text(
                         listOfNotNull(
-                            list.lastOrNull()?.let { "Last done ${ago(it.date, model.today).lowercase()}" } ?: "Not done yet",
+                            list.lastOrNull()?.let { lastDoneLine(it.date, model.today) } ?: "Not done yet",
                             clean.core.templateDurations(list)[template.name]?.let { clean.core.estimateText(it) },
                             "$working sets",
                         ).joinToString(" · "),

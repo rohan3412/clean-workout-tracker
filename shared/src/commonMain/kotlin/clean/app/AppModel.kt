@@ -3145,6 +3145,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** A workout as a template, for sending to someone or saving. */
     fun templateFrom(workout: Workout) = templateOf(workout, 0)
 
+    /**
+     * A file another app handed over: a templates file goes to the Workout sheet's import, a CSV or a zip (Strong's export, a backup) to Settings' import,
+     * as if picked there (AI-3: the same on Android and iPhone).
+     */
+    fun receiveSharedFile(file: String, templates: Boolean) {
+        if (templates) {
+            stack.clear()
+            openWorkoutSheet()
+            sharedFile = file
+        } else {
+            sharedImport = file
+            if (!welcoming) { settingsPage = PAGE_TRANSFER; stack.clear(); open(Screen.Settings) }
+        }
+    }
+
     /** A templates file handed to the app by another one (a shared file opened with Clean), waiting to be looked at. */
     var sharedFile by mutableStateOf<String?>(null)
     /** A workout or measurements file (a CSV or a zip) handed to the app by another one, waiting for Settings' import (or the welcome's) to read it. */
@@ -3645,3 +3660,6 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 /** The flow of what [query] gives for the profile [this] names ([empty] for none), starting again from [empty] whenever the profile changes, so one profile's list is never shown as another's. */
 fun <T> Flow<Long?>.perId(empty: T, query: (Long) -> Flow<T>): Flow<T> =
     flatMapLatest { id -> if (id == null) flowOf(empty) else flow { emit(empty); emitAll(query(id)) } }
+
+/** Whether a handed-over file named [name] is a templates file (JSON); anything else is history to import. */
+fun isTemplatesFile(name: String?): Boolean = name?.endsWith(".json", ignoreCase = true) == true
