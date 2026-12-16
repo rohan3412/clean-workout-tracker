@@ -13,7 +13,7 @@ import kotlinx.datetime.LocalDateTime
 
 /** The steps an import goes through, in the words the progress sheet shows. */
 enum class ImportStep(val label: String) {
-    READING("Reading"), CHECKING("Checking"), SAVING("Saving workouts"), NUMBERING("Numbering"), RECORDS("Working out your records"),
+    READING("Reading file"), CHECKING("Checking"), SAVING("Saving workouts"), NUMBERING("Numbering"), RECORDS("Working out your records"),
 }
 
 /** One imported workout: its start, a [fingerprint] of its rows when they were written, and how many sets it had. */
