@@ -278,8 +278,17 @@ fun SetValuesText(text: String, kg: Double?, unit: String, modifier: Modifier = 
     HoldPeekBox("unit peek", peek, modifier) { Text(markUnit(text, unit, marked), style = style) }
 }
 
-/** `1 PR`, `1.5 PRs`: a left and right workout's count can end in a half. */
-fun prsText(count: Double) = "${shortNumber(count)} ${if (count == 1.0) "PR" else "PRs"}"
+/** `1 PR`, `3 PRs + 1 side`: a left and right workout's count can end in a half, which is one side of a round (B3, UX-20), never "3.5". */
+fun prsText(count: Double): String {
+    val whole = kotlin.math.floor(count)
+    val side = count - whole >= 0.5
+    val prs = "${shortNumber(whole)} ${if (whole == 1.0) "PR" else "PRs"}"
+    return when {
+        !side -> prs
+        whole == 0.0 -> "1 side"
+        else -> "$prs + 1 side"
+    }
+}
 
 /** The least width of each of the two estimated-1RM columns on a History card. */
 private val SIDE_COLUMN = 44.dp

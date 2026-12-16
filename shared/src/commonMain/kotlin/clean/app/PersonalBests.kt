@@ -51,6 +51,12 @@ import kotlinx.coroutines.withContext
  * An exercise's best estimated 1RM and the set it came from, with the unit and sign that exercise is read in. For an
  * exercise with left and right history [record] is the weaker side's, and [left] and [right] each side's own.
  */
+/** B3 (UX-1): what the big figure on each row of Best lifts is. */
+const val BESTS_CAPTION = "Best estimated one-rep max for each lift"
+
+/** B3 (UX-1): a row's big figure says it is an estimate: "48 kg est.". */
+fun bestFigure(figure: String, unit: String) = "$figure $unit est."
+
 /** Round 51: what the page shows, worked out together: every lift by its best estimated 1RM, the PRs by month (newest first), the top exercise. */
 class BestsFigures internal constructor(
     internal val lifts: List<BestLift>, val months: List<Pair<String, List<PrRow>>>, val top: Pair<String, Double>?,
@@ -149,6 +155,7 @@ fun PersonalBestsScreen(model: AppModel) {
         LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list) {
             item {
                 GymFilter(pick.gyms, pick.gym, pick.select)
+                if (view == "Best lifts") Text(BESTS_CAPTION, Modifier.padding(horizontal = Space.l), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.padding(horizontal = Space.l, vertical = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                     topExercise?.let { (name, sets) -> NavRow("Top exercise", "$name, ${setsText(shortNumber(sets))}", { model.open(Screen.ExerciseDetail(name)) }, "progress:stat:exercise") }
                     Segmented(listOf("Best lifts", "By month"), view, { it }) { view = it }
@@ -194,7 +201,7 @@ fun PersonalBestsScreen(model: AppModel) {
                         Text(
                             // 2026-12-15: the figure itself from the first frame. It counted up from 0 when a row first came (opening, and every row a scroll brought
                             // in), and its changing width pushed the sparkline beside it about (Rohan: the page jittered opening and scrolling).
-                            markUnit("${showWeight(roundHalfUp(lift.record.value * 10) / 10.0, unit)} ${unit}", unit, other), fontWeight = FontWeight.Bold,
+                            markUnit(bestFigure(showWeight(roundHalfUp(lift.record.value * 10) / 10.0, unit), unit), unit, other), fontWeight = FontWeight.Bold,
                             style = LocalTextStyle.current,
                         )
                     }
