@@ -382,7 +382,7 @@ object Backup {
      * mistake can be undone by hand. One copy only: the next restore replaces it. It is not part of a backup and a wipe removes it. If the copy
      * cannot be made the restore stops here, before anything is closed or deleted.
      */
-    private fun setAside(context: Context, live: File) {
+    internal fun setAside(context: Context, live: File) {
         if (!live.exists()) return
         // Everything in the write-ahead log goes into the database file first, so the one file kept is complete.
         runCatching { CleanDb.open(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }

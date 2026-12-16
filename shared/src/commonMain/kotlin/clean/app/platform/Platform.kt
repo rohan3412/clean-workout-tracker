@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import clean.app.BackupContents
+import clean.app.BackupFormat
 import clean.app.BackupInspected
 import clean.app.RestTone
 import clean.app.data.Repo
@@ -277,6 +278,12 @@ interface Platform {
 
     /** Replaces the phone's database and files with the backup's; the app has to be [restartApp]ed after. Blocking. */
     fun applyBackup(path: String)
+
+    /**
+     * Puts one profile's backup (B10) back as a new profile ([replace] null) or over the profile [replace]; nothing is changed when it fails. Returns the name of the profile
+     * that holds the data. No restart is needed. Blocking. Not on the iPhone yet.
+     */
+    fun applyProfileBackup(path: String, replace: Long?): String = throw BackupFormat.Refused("Restoring one profile is not on the iPhone yet")
 
     /** Takes everything the app keeps off the phone; then [restartApp]. Blocking. */
     fun wipeEverything()

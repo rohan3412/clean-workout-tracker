@@ -413,6 +413,7 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun inspectBackup(path: String): BackupInspected = Backup.inspect(app, File(path))
     override fun currentContents(): BackupContents = Backup.current(app)
     override fun applyBackup(path: String) = Backup.apply(app, File(path))
+    override fun applyProfileBackup(path: String, replace: Long?): String = ProfileRestore.apply(app, File(path), replace).name
     override fun wipeEverything() = Backup.wipe(app)
     override fun restartApp(): Nothing = Backup.restart(app)
 
