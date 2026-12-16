@@ -97,7 +97,7 @@ class RenameEntry(
 
 fun ExerciseSetting.toJson(): String = JSONObject()
     .put("profileId", profileId).put("name", name).put("loadType", loadType).put("muscles", muscles).put("note", note)
-    .put("overall", overall).put("noteColor", noteColor).put("favourite", favourite).put("rest", rest).put("goal", goal)
+    .put("overall", overall).put("noteColor", noteColor).put("favourite", favourite).put("rest", rest).put("goal", goal).put("barbell", barbell)
     .also { o -> unit?.let { o.put("unit", it) } }
     .toString()
 
@@ -105,6 +105,6 @@ fun settingFromJson(text: String): ExerciseSetting = JSONObject(text).let { o ->
     ExerciseSetting(
         o.getLong("profileId"), o.getString("name"), o.getString("loadType"), if (o.has("unit")) o.getString("unit") else null,
         o.getString("muscles"), o.getString("note"), o.getString("overall"), o.getString("noteColor"),
-        o.getBoolean("favourite"), o.getInt("rest"), o.getString("goal"),
+        o.getBoolean("favourite"), o.getInt("rest"), o.getString("goal"), if (o.has("barbell")) o.getInt("barbell") else -1,
     )
 }

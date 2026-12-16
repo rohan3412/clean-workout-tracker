@@ -26,6 +26,11 @@ class Undos private constructor(val steps: List<UndoStep>) {
             return "${steps.size} ${word ?: "changes"}"
         }
 
+    /** What is left once the newest step is taken back (B2, Q3: in a workout each tap takes back one step); null when it was the only one. */
+    fun withoutNewest(): Undos? = if (steps.size <= 1) null else Undos(steps.dropLast(1))
+
+    fun undoNewest() = steps.last().undo()
+
     fun undoAll() { for (step in steps.asReversed()) step.undo() }
 
     fun expireAll() { for (step in steps) step.expire() }

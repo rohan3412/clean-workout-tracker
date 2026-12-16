@@ -203,6 +203,7 @@ import clean.core.PrKind
 import clean.core.prsOf
 import clean.core.suggest
 import clean.core.LoadType
+import clean.core.ABSURD_KG
 import clean.core.farAboveBest
 import clean.core.NewBlock
 import clean.core.NewItem
@@ -1414,14 +1415,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
 
     /** A finished workout's toast (B8): "Push saved" at once, then "Push saved · 3 PRs" when the records are worked out; View opens the workout. */
-    fun saidSaved(name: String, date: String) {
-        val first = Notice("$name saved", "View") { open(Screen.WorkoutDetail(date)) }
+    fun saidSaved(name: String, date: String, leftOut: Int = 0) {
+        // B2 WO-19: sets that were planned but not done are not saved; the toast says how many (Finish can be undone for ten minutes).
+        val left = if (leftOut > 0) " · $leftOut planned ${if (leftOut == 1) "set" else "sets"} left out" else ""
+        val first = Notice("$name saved$left", "View") { open(Screen.WorkoutDetail(date)) }
         notice = first
         viewModelScope.launch {
             val workout = kotlinx.coroutines.withTimeoutOrNull(5000) { workouts.first { list -> list.any { it.date == date } } }?.firstOrNull { it.date == date } ?: return@launch
             val kinds = kotlinx.coroutines.withTimeoutOrNull(2000) { prs.first { date in it } }?.get(date).orEmpty()
             val count = clean.core.recordCount(workout, kinds)
-            if (count > 0 && notice === first) notice = Notice("$name saved · ${shortNumber(count)} PR${if (count == 1.0) "" else "s"}", "View", first.onAction)
+            if (count > 0 && notice === first) notice = Notice("$name saved · ${shortNumber(count)} PR${if (count == 1.0) "" else "s"}$left", "View", first.onAction)
         }
     }
 
@@ -1445,6 +1448,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun takeBack() {
         val all = undos ?: return
         buzz(Haptic.Reject)
+        // B2 (Q3): in a running workout each tap takes back only the newest step; the older ones stay on the bar, with the 8 s starting again.
+        if (draft != null && all.steps.size > 1) {
+            undos = all.withoutNewest()
+            undoUntil = currentMillis() + UNDO_MILLIS
+            all.undoNewest()
+            return
+        }
         undos = null
         all.undoAll()
     }
@@ -2819,13 +2829,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val current = draft ?: return
         val blocks = current.blocks.toMutableList()
         val ticked = changed != null && changed.items.count { it is DraftSet && it.done } > block.items.count { it is DraftSet && it.done }
+        // B2 WO-8: a set un-ticked starts over (no tick time); un-ticking the latest one stops the rest it started and the "since last set" clock goes back to the one before.
+        val unticks = if (changed == null || changed.items.size != block.items.size) emptyList() else block.items.indices.filter { i ->
+            (block.items[i] as? DraftSet)?.done == true && (changed.items[i] as? DraftSet)?.done == false
+        }
         @Suppress("NAME_SHADOWING")
         // A set just ticked keeps when it was, so a later change to the card can find it and count its rest from then.
-        val changed = if (!ticked || changed == null) changed else changed.copy(items = changed.items.mapIndexed { i, it ->
+        val changed = (if (!ticked || changed == null) changed else changed.copy(items = changed.items.mapIndexed { i, it ->
             if (it is DraftSet && it.done && it.ticked == 0L && (block.items.getOrNull(i) as? DraftSet)?.done != true) it.copy(ticked = currentMillis()) else it
-        })
+        })).let { c -> if (unticks.isEmpty() || c == null) c else c.copy(items = c.items.mapIndexed { i, it -> if (i in unticks && it is DraftSet) it.copy(ticked = 0) else it }) }
         if (changed == null) blocks.removeAt(index) else blocks[index] = changed
-        var after = current.copy(blocks = blocks, lastDoneMillis = if (ticked) currentMillis() else current.lastDoneMillis)
+        val latest = current.blocks.flatMap { it.items }.filterIsInstance<DraftSet>().filter { it.done }.maxOfOrNull { it.ticked } ?: 0L
+        val stopsRest = !ticked && latest > 0 && unticks.any { (block.items[it] as DraftSet).ticked == latest } &&
+            blocks.flatMap { it.items }.filterIsInstance<DraftSet>().none { it.done && it.ticked == latest }
+        var after = current.copy(blocks = blocks, lastDoneMillis = if (ticked) currentMillis() else if (stopsRest) blocks.flatMap { it.items }.filterIsInstance<DraftSet>().filter { it.done && it.ticked > 0 }.maxOfOrNull { it.ticked } else current.lastDoneMillis)
+        if (stopsRest) startRest(0)
         // A set just ticked starts the rest, unless the turn now goes to the other exercise of a superset.
         val partner = nextBlock(after)?.takeIf { it != index && block.superset != null && after.blocks.getOrNull(it)?.superset == block.superset }
         if (ticked && changed != null && partner == null) {
@@ -2837,13 +2855,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 val name = justDone.exercise ?: block.exercise
                 val kg = parseNumber(justDone.weight)?.let { toKg(it, unitOf(name)) }
                 if (kg != null && loadTypeOf(name) == LoadType.NORMAL && farAboveBest(kg, sessionsIn(allWorkouts.value, name))) say("That weight is far above your best") { putDraft(current) }
+                // B2: and with no history to compare with, a weight no one lifts (1000 kg or more) is a slip too.
+                else if (kg != null && loadTypeOf(name) != LoadType.CARDIO && kg >= ABSURD_KG) say("That weight looks very high") { putDraft(current) }
             }
             val seconds = if (at == null) restFor(block.exercise) else restAfter(changed, at)
             startRest(seconds)
             if (at != null && seconds > 0) after = after.copy(blocks = after.blocks.toMutableList().also { list ->
                 list[index] = changed.copy(items = changed.items.toMutableList().also { it[at] = (it[at] as DraftSet).copy(rest = seconds) })
             })
-        } else if (!ticked && changed != null && partner == null) after = restFollows(current, after, index, block, changed)
+        } else if (!ticked && !stopsRest && changed != null && partner == null) after = restFollows(current, after, index, block, changed)
         // A set or an exercise taken away can be put back for a few seconds.
         if (changed == null) say("Exercise removed") { putDraft(current) }
         else if (changed.items.count { it is DraftSet } < block.items.count { it is DraftSet }) say("Set removed") { putDraft(current) }
@@ -3280,6 +3300,19 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun validUnfinished(d: Draft): Int = d.blocks.sumOf { b ->
         b.items.count { it is DraftSet && !it.done && isValidSet(loadTypeOf(it.exercise ?: b.exercise), it.weight, it.reps) }
     }
+
+    /** The sets [validUnfinished] counts, as card name and the set's place among the card's sets, in workout order (B2 WO-19: the Finish dialog names them). */
+    fun unfinishedSets(d: Draft): List<Pair<String, Int>> = d.blocks.flatMap { b ->
+        var number = 0
+        b.items.mapNotNull { item ->
+            if (item !is DraftSet) return@mapNotNull null
+            number++
+            if (!item.done && isValidSet(loadTypeOf(item.exercise ?: b.exercise), item.weight, item.reps)) (item.exercise ?: b.exercise) to number else null
+        }
+    }
+
+    /** How many sets are not done, with numbers or without: what saving the workout as it is leaves out. */
+    fun notDoneSets(d: Draft): Int = d.blocks.sumOf { b -> b.items.count { it is DraftSet && !it.done } }
 
     /** Ticks every set [validUnfinished] counts, as ticking it would (its rest length is kept for the export), but without starting a rest. */
     fun completeUnfinished() {
