@@ -78,8 +78,8 @@ fun ProfileSwitchDialog(model: AppModel, onClose: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 for (p in profiles) {
-                    Row(Modifier.fillMaxWidth().clickable { if (p.id != profile?.id) model.switchTo(p.id); onClose() }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = p.id == profile?.id, onClick = { if (p.id != profile?.id) model.switchTo(p.id); onClose() })
+                    Row(Modifier.fillMaxWidth().clickable { if (p.id != profile?.id) model.requestSwitch(p.id); onClose() }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = p.id == profile?.id, onClick = { if (p.id != profile?.id) model.requestSwitch(p.id); onClose() })
                         Text(p.name, Modifier.weight(1f))
                         if (profiles.size > 1) IconButton(onClick = { deleting = p }) { Icon(CleanIcons.Delete, "Delete ${p.name}") }
                     }

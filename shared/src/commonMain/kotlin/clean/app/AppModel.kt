@@ -358,6 +358,12 @@ fun Draft.withoutCard(id: Long): Draft = copy(blocks = blocks.filter { it.id != 
 /** A new workout was asked for while another runs: what the new one is called, and how to start it once the running one is gone. */
 class Clash(val name: String, val action: () -> Unit)
 
+/**
+ * A switch of profile was asked for while a workout runs (B10, Rohan's Q17): [workout] is saved in [from]; the choices are Switch and discard it, Switch and
+ * bring it to [to], or Cancel. [bringWhy] says why bringing is not offered (the other profile counts weights in another unit, or has a workout running itself).
+ */
+class SwitchAsk(val from: Profile, val to: Profile, val workout: String, val bringWhy: String?)
+
 data class Draft(
     val name: String,
     val startMillis: Long,
@@ -2014,6 +2020,54 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // --- Profiles ---
 
     fun switchTo(id: Long) = viewModelScope.launch { dao.put(Kv("active", id.toString())) }
+
+    /** The question shown while a workout runs and another profile is chosen (see [requestSwitch]); null when none is asked. */
+    var switchAsk by mutableStateOf<SwitchAsk?>(null)
+
+    /** Switches to [id]; with a workout running it asks first instead (B10, Q17), so the rest, the notification and the draft never end up on the wrong profile. */
+    fun requestSwitch(id: Long) {
+        val from = profile.value
+        val to = profiles.value.firstOrNull { it.id == id }
+        val running = draft
+        if (from == null || to == null || from.id == to.id || running == null) { switchTo(id); return }
+        viewModelScope.launch {
+            val why = when {
+                from.unit != to.unit -> "${to.name} counts weights in ${to.unit} and ${from.name} in ${from.unit}, so the weights typed so far would change meaning"
+                dao.get("draft:${to.id}") != null -> "${to.name} has a workout running already"
+                else -> null
+            }
+            switchAsk = SwitchAsk(from, to, running.name, why)
+        }
+    }
+
+    /** Switch and discard: the running workout and its rest are thrown away (no Undo: it was asked), then the profile changes. */
+    fun switchDiscard() {
+        val ask = switchAsk ?: return
+        switchAsk = null
+        cancelWorkout(undoable = false)
+        switchTo(ask.to.id)
+    }
+
+    /** Switch and bring: the running workout (and its rest) moves to the other profile, written there before the old copy is removed. */
+    fun switchBring() {
+        val ask = switchAsk ?: return
+        switchAsk = null
+        val moving = draft
+        if (moving == null) { switchTo(ask.to.id); return }
+        val end = restEnd
+        val total = restTotal
+        viewModelScope.launch {
+            // Written under the new profile first, so a stop half way leaves the workout in at least one place.
+            draftLock.withLock { dao.put(Kv("draft:${ask.to.id}", moving.toJson())) }
+            putDraft(null)
+            startRest(0)
+            dao.put(Kv("active", ask.to.id.toString()))
+            if (end != null && end > currentMillis()) {
+                withTimeoutOrNull(3_000) { snapshotFlow { draft }.first { it != null } }
+                clock.resume(end, total)
+            }
+        }
+    }
     /** A profile made from Switch profile, already named: its welcome starts at the next question (kv `named:<id>`). */
     /**
      * Writes [import] into [profileId] and says so. Run here and not in the page's scope, and not to be cancelled once started, so leaving Settings
@@ -2089,7 +2143,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun createProfile(name: String) = viewModelScope.launch {
         val id = repo.createProfile(name)
         dao.put(Kv("named:$id", "on"))
-        switchTo(id)
+        requestSwitch(id)
     }
     /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
     fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
