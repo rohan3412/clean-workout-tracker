@@ -475,6 +475,7 @@ fun App(model: AppModel) {
             is Screen.Calendar -> CalendarScreen(model, screen.day)
             Screen.Bmi -> BmiScreen(model)
             Screen.TrainingSplit -> TrainingSplitScreen(model)
+            Screen.RecentlyDeleted -> RecentlyDeletedScreen(model)
             is Screen.Overall -> OverallScreen(model, screen.exercise)
             is Screen.Family -> FamilyScreen(model, screen.parent)
             is Screen.NoteReview -> NoteReviewScreen(model, screen.exercise)

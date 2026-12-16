@@ -388,6 +388,7 @@ fun SettingsScreen(model: AppModel) {
                 SettingsGroup("Backup file", Modifier.settleNext(), footer = "One zip with everything in Clean. Restoring it replaces what is on the phone. Keep it somewhere off the phone.") {
                     ActionRow(if (backingUp) "Backing up ${plural(model.allWorkouts.collectAsState().value.size, "workout")}…" else "Back up everything", { startBackup() }, enabled = !backingUp)
                     ActionRow("Restore a backup", { history.pickRestore() })
+                    ActionRow("Recently deleted", { model.open(Screen.RecentlyDeleted) }, summary = "Workouts you delete wait here for 30 days, then they are gone.")
                 }
             }
             "s-import" -> section("s-import") {

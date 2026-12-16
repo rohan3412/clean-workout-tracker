@@ -541,6 +541,8 @@ sealed interface Screen {
     data object Bmi : Screen
     /** Push, pull and legs: the share of the working sets, what it is and what counts where (the Profile chip). */
     data object TrainingSplit : Screen
+    /** B10 (Q16): the workouts deleted in the last 30 days, each restorable (Settings, Backup). */
+    data object RecentlyDeleted : Screen
     /** Every variation of [exercise]'s overall exercise, taken together. */
     data class Overall(val exercise: String) : Screen
     /** Round 57: one exercise with its equipment and every variation of it the user has, together ([parent] is `Exercise (Equipment)`). */
@@ -1784,6 +1786,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             snapshotFlow { loaded }.first { it }
             activeId.filterNotNull().collect { welcoming = welcomeDue(it) }
         }
+        // Workouts deleted more than 30 days ago are dropped from the record (B10).
+        viewModelScope.launch { activeId.filterNotNull().collect { runCatching { repo.recentlyDeleted(it) } } }
         viewModelScope.launch {
             if (dao.profilesNow().isEmpty()) switchTo(repo.createProfile("Me"))
             else if (dao.get("active") == null) switchTo(dao.profilesNow().first().id)
@@ -3636,10 +3640,25 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         // The rows are kept in memory, as they were stored, for the few seconds the delete can be taken back.
         if (rows.isNotEmpty()) say("Workout deleted") {
             viewModelScope.launch {
-                if (!repo.restoreWorkout(id, rows)) return@launch
+                if (!repo.restoreDeleted(id, rows.first().date)) return@launch
                 platform.refreshWidgets()
+                loadDeleted()
             }
         }
+    }
+
+    /** The active profile's recently deleted workouts, for the page (see [loadDeleted]). */
+    var deleted by mutableStateOf<List<clean.app.data.DeletedWorkout>>(emptyList())
+        private set
+
+    fun loadDeleted() { viewModelScope.launch { deleted = activeId.value?.let { repo.recentlyDeleted(it) }.orEmpty() } }
+
+    /** Restore on the page: the workout is back in the history with its tag and gym; a workout that now starts at that time stops it, and the page says so. */
+    fun restoreDeleted(date: String) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        if (repo.restoreDeleted(id, date)) { platform.refreshWidgets(); message = "Workout restored" }
+        else message = "A workout already starts at that time, so this one was not restored"
+        loadDeleted()
     }
 
     /** What a tap on a home-screen widget asks for: `start`, `week`, `last`, `calendar`, `workout`, `weight` or `template:<id>`. */
