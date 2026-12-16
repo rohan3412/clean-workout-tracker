@@ -462,3 +462,26 @@ fun neverTrainedLine(label: String) = "You have not trained the ${label.lowercas
 
 /** B3 (UX-20): the small note beside the hero's PRs count when one side of a round counted a half; the count itself stays whole so it fits at 360 dp. */
 fun prsSideNote(count: Double): String? = if (count - kotlin.math.floor(count) >= 0.5) "+ 1 side" else null
+
+/** B3 (UX-21): what the letters on a set row mean, once per page that shows them (the workout page, the template editor). */
+const val SET_LETTER_LEGEND = "W warm-up · F failure · D drop · a dot is a normal set"
+
+/** B3 (UX-35): the template editor counts every set and says how many are warm-ups: "5 sets (3 warm-up)". */
+fun templateSetsText(sets: List<clean.core.SetType>): String {
+    val warm = sets.count { it == clean.core.SetType.WARMUP }
+    return plural(sets.size, "set") + if (warm > 0) " ($warm warm-up)" else ""
+}
+
+/** B3 (UX-35): the template's stats count only working sets, and say so. */
+fun workingSetsText(n: Int) = plural(n, "working set")
+
+/** B3 (UX-45): the heading over Explore's list of workouts, with how many there are. */
+fun exploreHeading(n: Int) = plural(n, "workout")
+
+/** B3 (UX-38): under the program rings: why a ring may be a dash, or how to read one. */
+fun scoreHint(known: Boolean) = if (known) "Tap a ring for the reasons." else "A dash needs 4 weeks of workouts from this program."
+
+/** B3 (UX-39): the empty Program PRs page says what to do, or where the switch is. */
+fun programPrsEmptyLine(on: Boolean) =
+    if (on) "No workout has been done from a template of your split or Program yet. Start one and its PRs appear here."
+    else "Program PRs are off. Turn them on in Settings, Workout, Training."

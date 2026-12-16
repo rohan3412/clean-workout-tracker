@@ -117,7 +117,7 @@ fun TemplateScreen(model: AppModel, id: Long) {
                         listOfNotNull(
                             list.lastOrNull()?.let { lastDoneLine(it.date, model.today) } ?: "Not done yet",
                             clean.core.templateDurations(list)[template.name]?.let { clean.core.estimateText(it) },
-                            "$working sets",
+                            workingSetsText(working),
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

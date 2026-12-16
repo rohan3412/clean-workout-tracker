@@ -63,7 +63,7 @@ fun ProgramErasScreen(model: AppModel) {
             if (!on || shown.eras.isEmpty()) {
                 item(key = "none") {
                     Text(
-                        if (on) "No workout has been done from a template of your split or Program yet." else "Program PRs are off (Settings, Workout, Training).",
+                        programPrsEmptyLine(on),
                         Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

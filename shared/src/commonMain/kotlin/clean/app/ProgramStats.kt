@@ -131,7 +131,7 @@ internal fun ScoreRings(report: ProgramReport) {
             ScoreRing("Balance", report.balance, open == "Balance", Modifier.weight(1f)) { open = if (open == "Balance") null else "Balance" }
         }
         val shown = when (open) { "Consistency" -> report.consistency; "Balance" -> report.balance; else -> null }
-        if (shown == null) Text("Tap a ring for the reasons.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (shown == null) Text(scoreHint(report.consistency != null && report.balance != null), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else Column(Modifier.testTag("reasons $open"), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Caption("Why ${open!!.lowercase()} is ${scoreText(shown)}")
             for (r in shown.reasons) Text(r)

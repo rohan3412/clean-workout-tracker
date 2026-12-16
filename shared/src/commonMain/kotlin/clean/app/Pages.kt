@@ -232,7 +232,7 @@ fun RoutineScreen(model: AppModel, name: String) {
                         val volumeUnit = model.profile.value?.unit ?: "kg"
                         val points = days.zip(volumes).mapNotNull { (d, v) -> d?.let { it to volumeIn(v, volumeUnit) } }
                         if (points.size < 2) Text("Not enough workouts to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else LineChart(points, volumeUnit, onTap = openOn)
+                        else LineChart(points, volumeUnit, title = "Volume", onTap = openOn)
                     }
                 }
                 item {
