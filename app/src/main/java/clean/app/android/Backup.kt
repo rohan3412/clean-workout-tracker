@@ -75,27 +75,49 @@ object Backup {
 
     /**
      * A fingerprint of everything a backup would carry (B10): every table's rows, in table and row order, and the carried files' names and sizes;
-     * the backup's own kv rows do not count. Blocking.
+     * the backup's own kv rows do not count. With [profileId], only what that profile's backup carries. Blocking.
      */
-    fun fingerprint(context: Context): String {
+    fun fingerprint(context: Context, profileId: Long? = null): String {
         val db = CleanDb.open(context).openHelper.readableDatabase
         val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata', 'room_master_table') ORDER BY name").use { c ->
             generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList()
         }
+        val exact = profileId?.let { clean.app.data.ProfileData.exactKeys(it).toSet() }
+        val prefixes = profileId?.let { clean.app.data.ProfileData.prefixKeys(it) }
         val data = tables.map { t ->
-            clean.core.BackupTable(t, db.query("SELECT * FROM `$t` ORDER BY rowid").use { c ->
+            val where = when {
+                profileId == null -> ""
+                t == "profile" -> " WHERE id = $profileId"
+                t in clean.app.data.ProfileData.TABLES -> " WHERE profileId = $profileId"
+                else -> ""
+            }
+            clean.core.BackupTable(t, db.query("SELECT * FROM `$t`$where ORDER BY rowid").use { c ->
                 val rows = ArrayList<List<String?>>()
-                while (c.moveToNext()) rows += (0 until c.columnCount).map { i ->
-                    when (c.getType(i)) {
-                        Cursor.FIELD_TYPE_NULL -> null
-                        Cursor.FIELD_TYPE_BLOB -> c.getBlob(i).let { "blob:${it.size}:${it.contentHashCode()}" }
-                        else -> c.getString(i)
+                while (c.moveToNext()) {
+                    if (t == "kv" && profileId != null) {
+                        val key = c.getString(0)
+                        if (key !in exact!! && prefixes!!.none { key.startsWith(it) }) continue
+                    }
+                    rows += (0 until c.columnCount).map { i ->
+                        when (c.getType(i)) {
+                            Cursor.FIELD_TYPE_NULL -> null
+                            Cursor.FIELD_TYPE_BLOB -> c.getBlob(i).let { "blob:${it.size}:${it.contentHashCode()}" }
+                            else -> c.getString(i)
+                        }
                     }
                 }
                 rows
             })
         }
-        return clean.core.backupFingerprint(data, carried(context).map { (name, f) -> name to f.length() })
+        val mine = profileId?.let { listOf("photos/$it/", "moments/$it/", "avatars/$it.") }
+        val files = carried(context).filter { (name, _) -> mine == null || mine.any { name.removePrefix(FILES).startsWith(it) } }
+        return clean.core.backupFingerprint(data, files.map { (name, f) -> name to f.length() })
+    }
+
+    /** The stable identity of profile [id] (kv `profile.uuid:<id>`), made at the first backup of it. Blocking. */
+    fun identity(context: Context, id: Long): String {
+        val dao = CleanDb.open(context).dao()
+        return kotlinx.coroutines.runBlocking { dao.get("profile.uuid:$id") ?: java.util.UUID.randomUUID().toString().also { dao.put(clean.app.data.Kv("profile.uuid:$id", it)) } }
     }
 
     /** Null when SQLite finds the database sound (`PRAGMA integrity_check` answers one row, "ok"), else the first problem it reports. */
@@ -169,9 +191,7 @@ object Backup {
     fun writeProfile(context: Context, out: OutputStream, profileId: Long, now: LocalDateTime = LocalDateTime.now()) {
         val dao = CleanDb.open(context).dao()
         val profile = kotlinx.coroutines.runBlocking { dao.profilesNow().firstOrNull { it.id == profileId } } ?: throw Refused("That profile is not on this phone")
-        val uuid = kotlinx.coroutines.runBlocking {
-            dao.get("profile.uuid:$profileId") ?: java.util.UUID.randomUUID().toString().also { dao.put(clean.app.data.Kv("profile.uuid:$profileId", it)) }
-        }
+        val uuid = identity(context, profileId)
         val snap = snapshot(context) ?: run {
             CleanDb.open(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
             File(context.cacheDir, "backup-snapshot.db").also { deleteDb(it); context.getDatabasePath(DB).copyTo(it) }

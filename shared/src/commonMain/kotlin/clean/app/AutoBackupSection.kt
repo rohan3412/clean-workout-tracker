@@ -75,7 +75,7 @@ fun AutoBackupSection(model: AppModel) {
     LaunchedEffect(Unit) { while (true) { delay(REFRESH_MILLIS); now = currentLocalDateTime() } }
     SettingsGroup(
         "Automatic backup",
-        footer = "Writes the same backup (without the exercise animations) to a folder you choose, and keeps the newest $AUTO_BACKUP_KEEP there. It runs on the phone, when the battery is not low.",
+        footer = "Each profile gets its own folder inside the one you chose, and the whole app goes into All profiles. Each keeps the newest $AUTO_BACKUP_KEEP, and nothing new is written when nothing has changed. Renaming a profile renames its folder; deleting a profile leaves its backups. Your earlier backups stay where they are and still restore. It runs on the phone, when the battery is not low.",
     ) {
         // Round 38: "Back up now" is a small button at the end of the Folder row (the rest of the row still picks the folder); it shows its progress itself.
         SettingsRow(

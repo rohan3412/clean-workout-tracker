@@ -111,6 +111,8 @@ class B10Stage1BackupTest {
 
     // --- "Back up now": the same data as the latest backup is warned about, not copied ---
 
+    private fun allZips(dir: File) = dir.walkTopDown().filter { it.isFile && it.name.endsWith(".zip") }.map { it.relativeTo(dir).path }.sorted().toList()
+
     @Test fun `back up now says the data is the same as the latest backup and writes nothing, unless it is forced`() {
         val (dir, folder) = folder()
         AutoBackup.openFolder = { _, _ -> folder }
@@ -118,16 +120,18 @@ class B10Stage1BackupTest {
         try {
             put("marker", "a")
             assertEquals(null, runBlocking { AutoBackup.attempt(context) })
-            val written = zips(dir)
+            val written = allZips(dir)
             assertEquals(1, written.size)
             assertEquals(AutoBackupKeys.SAME, runBlocking { AutoBackup.attempt(context) })
-            assertEquals(written, zips(dir))
+            assertEquals(written, allZips(dir))
             // The warning is not an error and the scheduled run counts it as done.
             assertEquals(null, runBlocking { CleanDb.open(context).dao().get(AutoBackupKeys.ERROR) })
             assertTrue(runBlocking { AutoBackup.run(context) })
-            // After a change a new backup is made as usual.
+            // After a change a new backup is made as usual (in the same minute it takes the place of the first).
             put("marker", "b")
-            assertEquals(null, runBlocking { AutoBackup.attempt(context, force = false) })
+            assertEquals(null, runBlocking { AutoBackup.attempt(context) })
+            // Back up anyway writes even though nothing changed.
+            assertEquals(null, runBlocking { AutoBackup.attempt(context, force = true) })
         } finally {
             AutoBackup.openFolder = { c, tree -> DocumentFile.fromTreeUri(c, android.net.Uri.parse(tree)) }
         }
