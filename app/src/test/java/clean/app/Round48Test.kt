@@ -149,7 +149,7 @@ class Round48Test {
         launch()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = shadowOf(AppWidgetManager.getInstance(context))
-        val id = manager.createWidget(WeekWidget::class.java, R.layout.widget)
+        val id = manager.createWidget(WeekWidget::class.java, R.layout.widget_week_2x2)
         val prefs = context.getSharedPreferences("widgets", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         refreshWidgets(context)

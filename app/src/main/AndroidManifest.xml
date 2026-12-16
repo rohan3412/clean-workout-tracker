@@ -259,7 +259,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Home-screen widgets; all share one layout (each has its own description and preview for the picker) and are filled in Widgets.kt. -->
+        <!-- Home-screen widgets; Today, Week, Workout live (StartWidget) and Last workout are the four in the picker; Up next, Last 7 days and Since last workout are hidden from it but kept, since a placed widget is stored by class name. Filled in Widgets.kt and WidgetKinds.kt. -->
         <!-- Redraws the widgets just after midnight (Widgets.kt). -->
         <receiver
             android:name=".WidgetMidnightReceiver"
@@ -268,7 +268,7 @@
         <receiver
             android:name=".WeekWidget"
             android:exported="false"
-            android:label="This week">
+            android:label="@string/widget_week_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -279,7 +279,7 @@
         <receiver
             android:name=".StartWidget"
             android:exported="false"
-            android:label="Start workout">
+            android:label="@string/widget_start_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -290,7 +290,7 @@
         <receiver
             android:name=".LastWidget"
             android:exported="false"
-            android:label="Last workout">
+            android:label="@string/widget_last_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -301,7 +301,7 @@
         <receiver
             android:name=".NextWidget"
             android:exported="false"
-            android:label="Up next">
+            android:label="@string/widget_next_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -312,7 +312,7 @@
         <receiver
             android:name=".DaysWidget"
             android:exported="false"
-            android:label="Last 7 days">
+            android:label="@string/widget_days_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -323,7 +323,7 @@
         <receiver
             android:name=".RestDaysWidget"
             android:exported="false"
-            android:label="Since last workout">
+            android:label="@string/widget_restdays_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -334,7 +334,7 @@
         <receiver
             android:name=".TodayWidget"
             android:exported="false"
-            android:label="Today">
+            android:label="@string/widget_today_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Today widget: four cells wide by two tall, readable at three by two, redrawn every half hour and when the look or the workouts change. -->
+<!-- The Today widget: four cells wide by two tall, resizes to 2 by 1 and 4 by 1 (the layout follows the size), redrawn when the look or the workouts change. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_today_description"
     android:initialLayout="@layout/widget_today"
-    android:minHeight="110dp"
-    android:minResizeHeight="100dp"
-    android:minResizeWidth="180dp"
     android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:maxResizeWidth="380dp"
+    android:maxResizeHeight="160dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
     android:previewLayout="@layout/widget_preview_today"
     android:resizeMode="horizontal|vertical"
-    android:targetCellHeight="2"
-    android:targetCellWidth="4"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />
