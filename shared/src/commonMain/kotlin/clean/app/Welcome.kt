@@ -101,7 +101,9 @@ fun WelcomeScreen(model: AppModel) {
     val first = profile ?: return
     val motion = LocalMotion.current
     val scope = rememberCoroutineScope()
-    var step by rememberSaveable { mutableIntStateOf(0) }
+    // A profile named when it was made (Switch profile) is not asked its name again.
+    val firstStep = remember(first.id) { if (model.namedAtCreation(first.id)) NAME + 1 else NAME }
+    var step by rememberSaveable { mutableIntStateOf(firstStep) }
     var name by rememberSaveable { mutableStateOf(first.name) }
     var unit by rememberSaveable { mutableStateOf(first.unit) }
     // Height in centimetres, and weight in [unit]; null until the ruler has been moved, which is how a page passed unanswered is told.
@@ -143,12 +145,14 @@ fun WelcomeScreen(model: AppModel) {
     }
     // History brought in does not end the welcome: the last page is still to come (the permissions are asked there).
     val history = rememberHistoryIn(model) { imported = true; step = READY }
+    // A history file handed over by another app while the welcome is up is read here, as one picked on its history page.
+    androidx.compose.runtime.LaunchedEffect(model.sharedImport) { model.sharedImport?.let { model.sharedImport = null; history.importFrom(it) } }
 
-    BackHandler(enabled = step > 0) { step-- }
+    BackHandler(enabled = step > firstStep) { step-- }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = Space.l)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
             val quiet = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (step > 0) TextButton({ step-- }, Modifier.align(Alignment.CenterStart).minTouch(), colors = quiet) { Text("Back") }
+            if (step > firstStep) TextButton({ step-- }, Modifier.align(Alignment.CenterStart).minTouch(), colors = quiet) { Text("Back") }
             Row(Modifier.clearAndSetSemantics { contentDescription = "Step ${step + 1} of $STEPS" }, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                 repeat(STEPS) { i ->
                     Box(Modifier.size(width = 16.dp, height = 4.dp).background(if (i <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), SmallShape))

@@ -137,7 +137,6 @@ fun PersonalBestsScreen(model: AppModel) {
     // The newest month is open to begin with; the others open when touched.
     var opened by remember { mutableStateOf<Set<String>?>(null) }
     val open = opened ?: setOfNotNull(months.firstOrNull()?.first)
-    val seen = remember { HashSet<String>() }
     val byDate = here.byDate
     // Round 52: the first frame draws the bar, the top exercise, the switch and the first three lifts (or the newest month's first rows); the rest
     // come in the next frame, as on exercise pages since Round 49. Only from the top of the list: a list coming back to where it was scrolled
@@ -193,7 +192,9 @@ fun PersonalBestsScreen(model: AppModel) {
                         }
                         if (lift.history.size >= 2) Sparkline(lift.sparkHistory, Modifier.width(64.dp), height = 28.dp, minSpan = clean.core.liftSparkSpan(lift.sparkHistory))
                         Text(
-                            markUnit("${countUpOnce(seen, "lift:${lift.name}", 0, lift.record.value) { v -> showWeight(roundHalfUp(v * 10) / 10.0, unit) }} ${unit}", unit, other), fontWeight = FontWeight.Bold,
+                            // 2026-12-15: the figure itself from the first frame. It counted up from 0 when a row first came (opening, and every row a scroll brought
+                            // in), and its changing width pushed the sparkline beside it about (Rohan: the page jittered opening and scrolling).
+                            markUnit("${showWeight(roundHalfUp(lift.record.value * 10) / 10.0, unit)} ${unit}", unit, other), fontWeight = FontWeight.Bold,
                             style = LocalTextStyle.current,
                         )
                     }
@@ -212,7 +213,7 @@ fun PersonalBestsScreen(model: AppModel) {
                         ) {
                             Caption(runCatching { YearMonth.parse(month).format(MONTH_HEAD) }.getOrDefault(month), Modifier.weight(1f))
                             // A PR of one side of a round counts a half.
-                            Text("${countUpOnce(seen, "month:$month", 0, prCount(rows)) { v -> prsText(roundHalfUp(v * 2) / 2.0) }}  ${if (isOpen) "▾" else "▸"}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${prsText(roundHalfUp(prCount(rows) * 2) / 2.0)}  ${if (isOpen) "▾" else "▸"}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (isOpen) itemsIndexed(rows, key = { i, _ -> "$month#$i" }) { _, row ->

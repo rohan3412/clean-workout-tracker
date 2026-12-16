@@ -762,8 +762,13 @@ private fun Calendar(
  */
 fun Path.curveThrough(xs: FloatArray, ys: FloatArray) {
     if (xs.isEmpty()) return
+    curveThrough(xs, ys, monotoneSlopes(DoubleArray(xs.size) { xs[it].toDouble() }, DoubleArray(ys.size) { ys[it].toDouble() }))
+}
+
+/** The same curve with the slope at each point given ([m], dy/dx): the travelling chart line passes the slopes of the charts' own curves. */
+fun Path.curveThrough(xs: FloatArray, ys: FloatArray, m: DoubleArray) {
+    if (xs.isEmpty()) return
     moveTo(xs[0], ys[0])
-    val m = monotoneSlopes(DoubleArray(xs.size) { xs[it].toDouble() }, DoubleArray(ys.size) { ys[it].toDouble() })
     for (k in 1 until xs.size) {
         val h = (xs[k] - xs[k - 1]) / 3f
         if (h <= 0f) lineTo(xs[k], ys[k])
@@ -891,6 +896,10 @@ fun SplitLineChart(
     val tap by rememberUpdatedState(onTap)
     // The trend, as a rise per day and the value on the first day.
     val fit = remember(points, trend, partial) { if (trend) trendOf(points, partial) else null }
+    // The trend as it stood before the range moved: while it moves the old trend fades out and the new one in, both drawn on the moving
+    // scale, so nothing appears or goes in one frame once the line is still (Rohan's weight videos, 2026-12-15).
+    val settledTrend = remember { mutableStateOf<Triple<Pair<Double, Double>, Double, Double>?>(null) }
+    if (!moving) androidx.compose.runtime.SideEffect { settledTrend.value = fit?.let { Triple(it, first.toEpochDay().toDouble(), days.toDouble()) } }
     val trendColor = MaterialTheme.colorScheme.onSurfaceVariant
     // The point last tapped and where it sits, for the small card that names it.
     var picked by remember(points) { mutableStateOf<Pair<Int, Offset>?>(null) }
@@ -1040,8 +1049,17 @@ fun SplitLineChart(
                 drawLine(goalColor, Offset(left, y(goal)), Offset(size.width, y(goal)), 1.5.dp.toPx(), pathEffect = dashes)
                 if (kotlin.math.abs(y(goal) - latestY) > near) label(goal, goalPaint)
             }
-            if (!moving) fit?.let { (slope, start) ->
-                clipRect(left = left, top = top, bottom = bottom) { drawLine(trendColor, Offset(left, y(start)), Offset(size.width, y(start + slope * days)), 1.5.dp.toPx()) }
+            // A trend from [day0] for [span] days, on the scale of this frame of the move.
+            fun trendLine(f: Pair<Double, Double>, day0: Double, span: Double, alpha: Float) {
+                if (alpha <= 0f) return
+                val (slope, start) = f
+                fun xd(day: Double) = left + ((day - frame.x0) / frame.xSpan).toFloat() * (size.width - left)
+                clipRect(left = left, top = top, bottom = bottom) { drawLine(trendColor.copy(alpha = trendColor.alpha * alpha), Offset(xd(day0), y(start)), Offset(xd(day0 + span), y(start + slope * span)), 1.5.dp.toPx()) }
+            }
+            if (!moving) fit?.let { trendLine(it, first.toEpochDay().toDouble(), days.toDouble(), 1f) }
+            else {
+                settledTrend.value?.let { (f, day0, span) -> trendLine(f, day0, span, 1f - stretch.t) }
+                fit?.let { trendLine(it, first.toEpochDay().toDouble(), days.toDouble(), stretch.t) }
             }
             // The point held, marked on the line.
             scrub?.let { index ->
@@ -1461,8 +1479,11 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
                 if (at in 0f..size.width) drawLine(eraColor, Offset(at, top), Offset(at, bottom), 1.dp.toPx())
             }
             clipRect(left = if (moving) 0f else -size.width, right = size.width * drawn) {
-                for ((i, drawnLine) in paths.withIndex()) {
-                    val (path, color, marks) = drawnLine
+                // The line that travels from a card is drawn last, on top, as the travelling line is drawn over everything: drawn in its turn, a line
+                // after it covered it the moment the move ended where they cross (2026-12-15, Rohan: the end jitter of the 1RM card's line).
+                val order = paths.indices.sortedBy { it == travelling }
+                for (i in order) {
+                    val (path, color, marks) = paths[i]
                     if (marks != null) drawSplitMarks(marks, color)
                     else {
                         // The line travelling from a card stands in for this one while the card opens or closes.

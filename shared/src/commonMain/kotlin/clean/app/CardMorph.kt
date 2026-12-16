@@ -542,7 +542,15 @@ fun MorphText(
         },
         contentAlignment = alignment,
     ) {
-        androidx.compose.material3.Text(
+        // 2026-12-15 (Rohan: the History card's white line turned accent in one step): while the words travel, both versions are drawn in one
+        // colour that goes from the card's to the page's across the move ([Motion.textColour]), read at draw time so no frame recomposes.
+        val cardInk = if (cardSide) ink else other?.color
+        val pageInk = if (cardSide) other?.color else ink
+        fun travelling(own: androidx.compose.ui.graphics.Color) = androidx.compose.ui.graphics.ColorProducer {
+            if (!morphingNow() || cardInk == null || pageInk == null || cardInk == pageInk || !enabled() || Motion.textColourSteps < 0) own
+            else androidx.compose.ui.graphics.lerp(cardInk, pageInk, Motion.textColour(toPage))
+        }
+        androidx.compose.foundation.text.BasicText(
             text, resting.graphicsLayer {
                 if (!morphingNow()) return@graphicsLayer
                 val p = toPage
@@ -559,7 +567,8 @@ fun MorphText(
                     }
                 }
             },
-            ink, style = resolved, textAlign = textAlign, maxLines = maxLines, overflow = overflow, softWrap = softWrap,
+            style = if (textAlign != null) resolved.merge(androidx.compose.ui.text.TextStyle(textAlign = textAlign)) else resolved, maxLines = maxLines, overflow = overflow, softWrap = softWrap,
+            color = travelling(ink),
             // What the box does while it travels says nothing about whether the words fit where they rest (a number that shrinks to fit must not shrink for good).
             onTextLayout = {
                 mine.overflowed = it.hasVisualOverflow; mine.lines = it.lineCount
@@ -568,7 +577,7 @@ fun MorphText(
         )
         // The other side's words, set as that side sets them, drawn in the same box (they never make it bigger).
         if (other != null) Box(Modifier.matchParentSize().wrapContentSize(alignment, unbounded = true)) {
-            androidx.compose.material3.Text(
+            androidx.compose.foundation.text.BasicText(
                 other.text,
                 Modifier.layout { measurable, constraints ->
                     val placeable = measurable.measure(other.rest ?: constraints)
@@ -581,7 +590,8 @@ fun MorphText(
                     val s = fit(other, p)
                     scaleX = s; scaleY = s
                 },
-                other.color, style = other.style, textAlign = other.textAlign, maxLines = other.maxLines, overflow = other.overflow, softWrap = other.softWrap,
+                style = if (other.textAlign != null) other.style.merge(androidx.compose.ui.text.TextStyle(textAlign = other.textAlign)) else other.style,
+                maxLines = other.maxLines, overflow = other.overflow, softWrap = other.softWrap, color = travelling(other.color),
             )
         }
     }
@@ -595,8 +605,10 @@ fun MorphText(
 
 /** One side of a chart that morphs: its line as points in the window (x0, y0, x1, y1, ...), resampled to [CHART_SAMPLES], and how it is drawn. */
 class ChartLine(val rawX: FloatArray, val rawY: FloatArray, val points: FloatArray, val color: androidx.compose.ui.graphics.Color, val width: Float, val dot: androidx.compose.ui.graphics.Color?, val dotRadius: Float, val wash: ChartWash? = null) {
-    /** [rawY] with its small wiggles averaged away ([smoothedLine]): the line's course without its detail (see [pageDetailShare]). */
-    val smoothY: FloatArray by lazy { smoothedLine(rawY) }
+    /** The slope of its curve at each of its own points, as [curveThrough] works it out. */
+    val slopes: DoubleArray by lazy { clean.core.monotoneSlopes(DoubleArray(rawX.size) { rawX[it].toDouble() }, DoubleArray(rawY.size) { rawY[it].toDouble() }) }
+    /** Where each of the line's own points is along its width, 0 to 1. */
+    val shares: FloatArray by lazy { val span = (rawX.last() - rawX[0]).coerceAtLeast(0.001f); FloatArray(rawX.size) { (rawX[it] - rawX[0]) / span } }
 }
 
 /** [y] as a moving average over about a twenty-fourth of its points either side (at least one), the ends clamped: the line's course without its day-to-day wiggle. */
@@ -708,6 +720,82 @@ fun rememberChartMorph(
 const val CHART_CARD_HOLD = 0.12f
 fun chartLineProgress(q: Float): Float = ((q - CHART_CARD_HOLD) / (1f - CHART_CARD_HOLD)).coerceIn(0f, 1f)
 
+/**
+ * The travelling line at [q] (0 the card's line, 1 the page's) as points to draw [curveThrough]: on a grid of both charts' own points, each side
+ * read at every place of the grid (its own points as they are, the other's places from its finely sampled curve) and mixed point by point, so at
+ * either end it runs through that chart's own points, its curve to the pixel. The page's own wiggle comes in only as [pageDetailShare] lets it, so near the card the line is the page's course without its detail.
+ * Until 2026-12-15 the grid was the side with more points. A lift's Home card draws its last 24 sessions evenly spaced and its page draws them
+ * by date, so a lift with 24 or fewer had as many on both, the card's were the grid, and the page's line, read only at those evenly spread places,
+ * lost the detail of its clusters and gaps until its own line took over on the last frame (Rohan's Preacher Curl: the 1RM card's end jump;
+ * ChartTravelTest, MotionFramesTest's short comeback).
+ */
+class TravellingLine(val xs: FloatArray, val ys: FloatArray, val slopes: DoubleArray)
+
+fun travellingLine(from: ChartLine, to: ChartLine, q: Float): TravellingLine {
+    // The grid: both charts' own points, by where they are along the width. A place both have is taken once; a line's own points at one
+    // place (weigh-ins minutes apart, the same day) each stay a place of their own, so its steps straight up and down travel too.
+    val fs = from.shares; val ts = to.shares
+    val gridShare = ArrayList<Float>(); val ownFrom = ArrayList<Int>(); val ownTo = ArrayList<Int>()
+    run {
+        var i = 0; var j = 0
+        while (i < fs.size || j < ts.size) {
+            when {
+                i < fs.size && j < ts.size && kotlin.math.abs(fs[i] - ts[j]) <= 1e-4f -> { gridShare += fs[i]; ownFrom += i++; ownTo += j++ }
+                j >= ts.size || (i < fs.size && fs[i] < ts[j]) -> { gridShare += fs[i]; ownFrom += i++; ownTo += -1 }
+                else -> { gridShare += ts[j]; ownFrom += -1; ownTo += j++ }
+            }
+        }
+    }
+    val n = gridShare.size
+    // Each side at every place of the grid: x, y and the slope of its own curve there (the cubic [curveThrough] draws between its two points).
+    class Side(val x: FloatArray, val y: FloatArray, val m: DoubleArray, val width: Float)
+    fun read(line: ChartLine, own: List<Int>): Side {
+        val rx = line.rawX; val ry = line.rawY; val sl = line.slopes
+        val width = (rx.last() - rx[0]).coerceAtLeast(0.001f)
+        val x = FloatArray(n); val y = FloatArray(n); val m = DoubleArray(n)
+        var next = 0 // the line's next own point not yet passed
+        for (i in 0 until n) {
+            val p = own[i]
+            if (p >= 0) { x[i] = rx[p]; y[i] = ry[p]; m[i] = sl[p]; next = p + 1; continue }
+            val k = next - 1
+            when {
+                k < 0 -> { x[i] = rx[0]; y[i] = ry[0]; m[i] = sl[0] }
+                next >= rx.size || rx[next] - rx[k] <= 0f -> { x[i] = rx[k]; y[i] = ry[k]; m[i] = sl[k] }
+                else -> {
+                    val dx = rx[next] - rx[k]
+                    val at = rx[0] + gridShare[i] * width
+                    val t = ((at - rx[k]) / dx).coerceIn(0f, 1f)
+                    val t2 = t * t; val t3 = t2 * t
+                    val m0 = sl[k].toFloat(); val m1 = sl[next].toFloat()
+                    x[i] = rx[k] + t * dx
+                    y[i] = (2 * t3 - 3 * t2 + 1) * ry[k] + (t3 - 2 * t2 + t) * dx * m0 + (-2 * t3 + 3 * t2) * ry[next] + (t3 - t2) * dx * m1
+                    // dy/dx of the same Hermite cubic.
+                    m[i] = (((6 * t2 - 6 * t) * ry[k] + (3 * t2 - 4 * t + 1) * dx * m0 + (-6 * t2 + 6 * t) * ry[next] + (3 * t2 - 2 * t) * dx * m1) / dx).toDouble()
+                }
+            }
+        }
+        return Side(x, y, m, width)
+    }
+    val card = read(from, ownFrom)
+    val page = read(to, ownTo).let { p ->
+        // Near the card the page brings its course without its wiggle ([pageDetailShare]).
+        val share = pageDetailShare(q)
+        if (share >= 1f) p else {
+            val smooth = smoothedLine(p.y)
+            val sm = clean.core.monotoneSlopes(DoubleArray(n) { p.x[it].toDouble() }, DoubleArray(n) { smooth[it].toDouble() })
+            Side(p.x, FloatArray(n) { smooth[it] + (p.y[it] - smooth[it]) * share }, DoubleArray(n) { sm[it] + (p.m[it] - sm[it]) * share }, p.width)
+        }
+    }
+    val a = 1f - q
+    // The slope as change in y per share of the width, mixed, then back to per px of the mixed width.
+    val width = card.width * a + page.width * q
+    return TravellingLine(
+        FloatArray(n) { card.x[it] * a + page.x[it] * q },
+        FloatArray(n) { card.y[it] * a + page.y[it] * q },
+        DoubleArray(n) { (card.m[it] * card.width * a + page.m[it] * page.width * q) / width },
+    )
+}
+
 /** The one line of a chart on both the card and its page, drawn over both while the card [card] opens or closes ([rememberChartMorph]). */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -731,27 +819,9 @@ fun ChartMorphLine(card: String) {
                         val to = lines[name.removeSuffix("/card") + "/page"] ?: continue
                         MorphProbe.chartsDrawn += name.removeSuffix("/card")
                         MorphProbe.chartQ = q; MorphProbe.chartDraws++
-                        // The grid is the denser side's own points, so at its end the line is that chart's own curve through its own points (a page of hundreds of
-                        // weigh-ins keeps its crooked shape to the last frame and the real line takes over pixel for pixel); the other side is read at the same
-                        // places along its length from its finely sampled curve.
-                        // While the line is held at the card's shape (q 0, the last of Back) it is drawn on the card's own points, so the frame before the card's real line takes over is that line to the pixel (I-156).
-                        val gridIsCard = from.rawX.size >= to.rawX.size || q <= 0f
-                        val g = if (gridIsCard) from else to
-                        val o = if (gridIsCard) to else from
-                        val n = g.rawX.size
-                        val span = (g.rawX.last() - g.rawX[0]).coerceAtLeast(0.001f)
-                        val m = o.points.size / 2
-                        fun other(i: Int, k: Int): Float {
-                            val u = (g.rawX[i] - g.rawX[0]) / span * (m - 1)
-                            val j = u.toInt().coerceIn(0, m - 2)
-                            return o.points[2 * j + k] + (o.points[2 * j + 2 + k] - o.points[2 * j + k]) * (u - j)
-                        }
-                        fun mix(mine: Float, theirs: Float) = if (gridIsCard) mine * (1f - q) + theirs * q else theirs * (1f - q) + mine * q
-                        val xs = FloatArray(n) { mix(g.rawX[it], other(it, 0)) }
-                        // A page's dense line brings its wiggle only as far along as [pageDetailShare] lets it, so near the card it is the card's own course.
-                        val share = if (gridIsCard) 1f else pageDetailShare(q)
-                        val ys = FloatArray(n) { mix(if (gridIsCard) g.rawY[it] else g.smoothY[it] + (g.rawY[it] - g.smoothY[it]) * share, other(it, 1)) }
-                        val path = Path().apply { curveThrough(xs, ys) }
+                        val line = travellingLine(from, to, q)
+                        val xs = line.xs; val ys = line.ys
+                        val path = Path().apply { curveThrough(xs, ys, line.slopes) }
                         val color = androidx.compose.ui.graphics.lerp(from.color, to.color, q)
                         // The tint under the line goes with it: from the card's to the page's (or to none, or from none).
                         fun flat(w: ChartWash) = ChartWash(w.floor, w.top, 0f, 0f, w.reach, w.edge)

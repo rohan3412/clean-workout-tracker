@@ -14,7 +14,8 @@ import clean.app.android.AndroidPlatform
  * phone's job scheduler starts WorkManager for it. Emoji support's initializer is taken away too: it fetched a font through Google Play services, and
  * the phone's own emoji font is used instead.
  */
-class CleanApplication : Application(), Configuration.Provider {
+// Open only so the tests' TestCleanApplication can load native graphics first (see FailureGuardsTest).
+open class CleanApplication : Application(), Configuration.Provider {
     /**
      * The one [AndroidPlatform] of the process (2026-12-09). The ViewModel's factory runs once, so a platform made per Activity left the model with the
      * first Activity's instance, whose `activity` was cleared when that Activity was destroyed (a turn to the full-screen chart, a font-size change):

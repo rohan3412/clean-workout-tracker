@@ -323,6 +323,10 @@ class AndroidPlatform(private val app: Application) : Platform {
     override suspend fun healthStepsAllowed(): Boolean = Health.stepsAllowed(app)
     override fun releaseFolder(handle: String) = app.contentResolver.releasePersistableUriPermission(Uri.parse(handle), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
     override suspend fun stageFile(handle: String): String = withContext(Dispatchers.IO) { Backup.copyToCache(app, open(handle)!!).path }
+    override fun fileName(handle: String): String? = runCatching {
+        if (handle.startsWith("content:")) app.contentResolver.query(Uri.parse(handle), arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        else File(handle).name
+    }.getOrNull()?.takeIf { it.isNotBlank() }
     override fun discardStaged(path: String) { File(path).delete() }
     override suspend fun takeStaged(path: String): ByteArray = withContext(Dispatchers.IO) { File(path).let { f -> f.readBytes().also { f.delete() } } }
 

@@ -108,3 +108,35 @@ internal fun decodeUtf8(bytes: ByteArray): String =
     } catch (e: Exception) {
         throw CsvFormatException("File is not valid UTF-8")
     }
+
+/** How an imported file's bytes were read ([decodeImportText]). */
+enum class TextEncoding { UTF_8, UTF_16, WINDOWS_1252 }
+
+class DecodedText(val text: String, val encoding: TextEncoding)
+
+/** What Windows-1252 puts at bytes 0x80 to 0x9F; every other byte is the Latin-1 letter of the same number. */
+private const val WINDOWS_1252_HIGH = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ"
+
+/**
+ * The text of a file the user picked (KB-5, IP-3): UTF-8 (a byte-order mark kept in the text for the readers that drop it), else UTF-16 when it
+ * starts with a byte-order mark, else Windows-1252, which decodes any bytes (what Excel's plain "CSV" writes). Strong's own file is UTF-8, so it
+ * is read as before; [WorkoutCsv.parse] and the measurement files keep their strict [decodeUtf8].
+ */
+fun decodeImportText(bytes: ByteArray): DecodedText {
+    val b0 = bytes.getOrNull(0)?.toInt()?.and(0xFF)
+    val b1 = bytes.getOrNull(1)?.toInt()?.and(0xFF)
+    if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)) {
+        val little = b0 == 0xFF
+        val units = CharArray((bytes.size - 2) / 2) { i ->
+            val hi = bytes[2 + i * 2 + (if (little) 1 else 0)].toInt() and 0xFF
+            val lo = bytes[2 + i * 2 + (if (little) 0 else 1)].toInt() and 0xFF
+            ((hi shl 8) or lo).toChar()
+        }
+        return DecodedText(units.concatToString(), TextEncoding.UTF_16)
+    }
+    return try {
+        DecodedText(bytes.decodeToString(throwOnInvalidSequence = true), TextEncoding.UTF_8)
+    } catch (e: Exception) {
+        DecodedText(CharArray(bytes.size) { i -> val v = bytes[i].toInt() and 0xFF; if (v in 0x80..0x9F) WINDOWS_1252_HIGH[v - 0x80] else v.toChar() }.concatToString(), TextEncoding.WINDOWS_1252)
+    }
+}

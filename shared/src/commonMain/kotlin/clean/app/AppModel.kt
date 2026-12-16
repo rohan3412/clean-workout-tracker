@@ -76,6 +76,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import clean.app.data.WorkoutImport
+import clean.app.data.MeasurementImport
 import clean.core.libraryVariations
 import clean.core.libraryExercise
 import clean.app.data.RenameEntry
@@ -524,6 +527,8 @@ sealed interface Screen {
     /** [day] (`yyyy-MM-dd`), when given, is shown highlighted with its month in view. */
     data class Calendar(val day: String? = null) : Screen
     data object Bmi : Screen
+    /** Push, pull and legs: the share of the working sets, what it is and what counts where (the Profile chip). */
+    data object TrainingSplit : Screen
     /** Every variation of [exercise]'s overall exercise, taken together. */
     data class Overall(val exercise: String) : Screen
     /** Round 57: one exercise with its equipment and every variation of it the user has, together ([parent] is `Exercise (Equipment)`). */
@@ -708,6 +713,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var importTemplatesNow by mutableStateOf(false)
     /** Set by the empty Profile card to have Settings open the file picker for an import. */
     var importNow by mutableStateOf(false)
+    /** B5 stage 2: the workout file being checked (`ImportCheck.kt`); the page is drawn over everything while it is set, and Back clears it. */
+    var importCheck by mutableStateOf<ImportCheck?>(null)
 
     /** Built-in exercises never logged stay out of the lists until searched for. */
 
@@ -1447,6 +1454,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var speedReport by mutableStateOf<String?>(null)
     /** Whether the Profile page shows its edit dialog (name, units, height, profiles). */
     var profileEdit by mutableStateOf(false)
+    /** Whether the Profile page shows Switch profile: the profiles to pick from, and a new one made there and then. */
+    var profileSwitch by mutableStateOf(false)
 
     /** Bumped when the active profile's picture is set or removed, so the circle reads its file again. */
     var avatarStamp by mutableStateOf(0)
@@ -1982,7 +1991,83 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // --- Profiles ---
 
     fun switchTo(id: Long) = viewModelScope.launch { dao.put(Kv("active", id.toString())) }
-    fun createProfile(name: String) = viewModelScope.launch { switchTo(repo.createProfile(name)) }
+    /** A profile made from Switch profile, already named: its welcome starts at the next question (kv `named:<id>`). */
+    /**
+     * Writes [import] into [profileId] and says so. Run here and not in the page's scope, and not to be cancelled once started, so leaving Settings
+     * (Back) while it runs neither rolls it back nor leaves the user without a result (IP-8). [then] runs once it is written. A sheet shows the steps
+     * (B5 stage 3) and then the result with Undo; a second import is refused while one runs.
+     */
+    fun importWorkouts(profileId: Long, import: WorkoutImport, then: () -> Unit = {}): Job {
+        if (importRunning) { message = "An import is already running"; return viewModelScope.launch { } }
+        val run = ImportSheet.Progress("Adding ${plural(import.workouts, "workout")}", clean.app.data.ImportStep.SAVING, null)
+        importSheet = run
+        return viewModelScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    repo.commit(profileId, import, progress = { step, f ->
+                        run.step = step
+                        run.fraction = when (step) { clean.app.data.ImportStep.SAVING -> 0.7f * f; clean.app.data.ImportStep.NUMBERING -> 0.7f + 0.15f * f; else -> 0.85f }
+                    })
+                }
+                run.step = clean.app.data.ImportStep.RECORDS
+                run.fraction = 0.85f
+                platform.refreshWidgets()
+                // The records are worked out from the history the screens now see: wait (briefly) for it to hold the new workouts, then start them.
+                val newest = import.rows.maxOfOrNull { it.date }
+                if (newest != null && profileId == activeId.value) withTimeoutOrNull(8_000) {
+                    workouts.first { list -> list.any { it.date == newest } }
+                    warm(Screen.PersonalBests)
+                    warming[BESTS_KEY]?.join()
+                }
+                importSheet = ImportSheet.Result(
+                    profileId, profiles.value.firstOrNull { it.id == profileId }?.name.orEmpty(), import.workouts, setCount(import.rows), import.weights.size, import.alreadyThere, import.from, import.to,
+                )
+                then()
+            } catch (e: Exception) {
+                importSheet = null
+                message = e.message ?: "That did not work"
+            }
+        }
+    }
+
+    /** The sheet of an import (progress, result or error), or null (`ImportSheets.kt`). */
+    var importSheet by mutableStateOf<ImportSheet?>(null)
+    /** Whether a file is being read or written (a check page open is not: it is the user choosing), so no second import starts. */
+    val importRunning: Boolean get() = importSheet is ImportSheet.Progress
+
+    /** Undo on the result card: takes out what the import just added (nothing was changed since). */
+    fun undoImport(profileId: Long) {
+        importSheet = null
+        viewModelScope.launch {
+            try {
+                val removed = withContext(NonCancellable) { repo.removeImport(profileId) }
+                platform.refreshWidgets()
+                message = removed?.said() ?: "Nothing to undo"
+            } catch (e: Exception) {
+                message = e.message ?: "That did not work"
+            }
+        }
+    }
+
+    /** [importWorkouts] for a measurements zip. */
+    fun importMeasurements(profileId: Long, import: MeasurementImport, then: () -> Unit = {}): Job = viewModelScope.launch {
+        try {
+            withContext(NonCancellable) { repo.commit(profileId, import) }
+            platform.refreshWidgets()
+            message = "${import.newEntries.size} entries imported"
+            then()
+        } catch (e: Exception) {
+            message = e.message ?: "That did not work"
+        }
+    }
+
+    fun createProfile(name: String) = viewModelScope.launch {
+        val id = repo.createProfile(name)
+        dao.put(Kv("named:$id", "on"))
+        switchTo(id)
+    }
+    /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
+    fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
     fun update(profile: Profile) = viewModelScope.launch { dao.update(profile) }
     fun deleteProfile(id: Long) = viewModelScope.launch {
         val other = profiles.value.firstOrNull { it.id != id } ?: return@launch
@@ -3050,6 +3135,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** A templates file handed to the app by another one (a shared file opened with Clean), waiting to be looked at. */
     var sharedFile by mutableStateOf<String?>(null)
+    /** A workout or measurements file (a CSV or a zip) handed to the app by another one, waiting for Settings' import (or the welcome's) to read it. */
+    var sharedImport by mutableStateOf<String?>(null)
 
     fun templatesFile(list: List<Template> = templates.value): String = JSONObject().put("clean_templates", 1)
         .put("templates", JSONArray(list.map { JSONObject().put("name", it.name).put("exercises", it.blocksJson()).also { o -> if (it.folder.isNotEmpty()) o.put("folder", it.folder) } })).toString(2)

@@ -1516,7 +1516,7 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, modifier:
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            for (option in options) {
+            for ((index, option) in options.withIndex()) {
                 val on = option == selected
                 Box(
                     Modifier.weight(1f).heightIn(min = 40.dp)
@@ -1527,7 +1527,15 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, modifier:
                     val ink = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                     val weight = if (on) FontWeight.SemiBold else FontWeight.Normal
                     if (on && morph != null) MorphText(androidx.compose.ui.text.AnnotatedString(label(option)), morph, onPage = true, style = MaterialTheme.typography.labelLarge, color = ink, fontWeight = weight, maxLines = 1)
-                    else Text(label(option), style = MaterialTheme.typography.labelLarge, color = ink, fontWeight = weight, maxLines = 1)
+                    else {
+                        // 2026-12-15: the words go from the quiet colour to the text colour as the thumb slides over them, not at once (read at draw time).
+                        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+                        val loud = MaterialTheme.colorScheme.onSurface
+                        androidx.compose.foundation.text.BasicText(
+                            label(option), style = MaterialTheme.typography.labelLarge.merge(androidx.compose.ui.text.TextStyle(fontWeight = weight)), maxLines = 1,
+                            color = { if (at < 0) quiet else androidx.compose.ui.graphics.lerp(quiet, loud, Motion.colourStep((1f - abs(pos.value - index)).coerceIn(0f, 1f))) },
+                        )
+                    }
                 }
             }
         }

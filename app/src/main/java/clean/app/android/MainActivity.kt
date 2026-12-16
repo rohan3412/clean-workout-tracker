@@ -52,6 +52,12 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         else -> null
     }
 
+    /** Whether a handed-over file is a templates file (JSON); anything else is history to import. */
+    private fun isTemplates(uri: android.net.Uri): Boolean {
+        val type = runCatching { contentResolver.getType(uri) }.getOrNull() ?: intent?.type
+        return type == "application/json" || uri.lastPathSegment?.endsWith(".json", ignoreCase = true) == true
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         widgetAction = actionOf(intent); sharedFile = fileOf(intent)
@@ -116,12 +122,18 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         setContent {
             // A templates file opened with Clean, or shared to it, goes to the Workout sheet's import.
+            // A CSV or a zip (Strong's export shared to Clean, or opened with it from a file manager) goes to Settings' import, as if picked there.
             LaunchedEffect(sharedFile) {
                 sharedFile?.let {
-                    model.stack.clear()
-                    model.openWorkoutSheet()
-                    model.sharedFile = it.toString()
                     sharedFile = null
+                    if (isTemplates(it)) {
+                        model.stack.clear()
+                        model.openWorkoutSheet()
+                        model.sharedFile = it.toString()
+                    } else {
+                        model.sharedImport = it.toString()
+                        if (!model.welcoming) { model.settingsPage = PAGE_TRANSFER; model.stack.clear(); model.open(Screen.Settings) }
+                    }
                 }
             }
             LaunchedEffect(widgetAction) {

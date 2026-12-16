@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -26,15 +27,13 @@ import clean.app.data.Profile
 import clean.core.shortNumber
 
 /**
- * Editing the profile and switching between profiles, opened from the Profile page ("Edit", Height, Switch profile). It used to be the
+ * Editing the profile (name, units, height), opened from the Profile page ("Edit", Height); switching is [ProfileSwitchDialog]. It used to be the
  * first page of Settings; since 1.1.0 Settings has no Profile heading.
  */
 @Composable
 fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
     val profiles by model.profiles.collectAsState()
     val profile by model.profile.collectAsState()
-    var adding by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<Profile?>(null) }
     CleanDialog(
         onDismissRequest = onClose,
         title = { Text("Profile") },
@@ -54,29 +53,50 @@ fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Caption("Profiles")
-                for (p in profiles) {
-                    Row(Modifier.fillMaxWidth().clickable { model.switchTo(p.id) }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = p.id == profile?.id, onClick = { model.switchTo(p.id) })
-                        Text(p.name, Modifier.weight(1f))
-                        if (profiles.size > 1) IconButton(onClick = { deleting = p }) { Icon(CleanIcons.Delete, "Delete profile") }
-                    }
-                }
-                QuietButton("New profile", { adding = true }, Modifier.fillMaxWidth())
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
     )
-    if (adding) {
-        var name by remember { mutableStateOf("") }
-        CleanDialog(
-            onDismissRequest = { adding = false },
-            title = { Text("New profile") },
-            text = { CleanTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
-            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { model.createProfile(name.trim()); adding = false }) { Text("Create") } },
-            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
-        )
-    }
+}
+
+/**
+ * Switch profile (Rohan, 2026-12-15): the profiles, the current one marked; tapping one switches to it. New profile asks a name and makes it
+ * there and then, switched to; its welcome starts after the name. Nothing here renames a profile (the edit dialog's name field did, when a
+ * new profile's name was typed into it).
+ */
+@Composable
+fun ProfileSwitchDialog(model: AppModel, onClose: () -> Unit) {
+    val profiles by model.profiles.collectAsState()
+    val profile by model.profile.collectAsState()
+    var adding by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<Profile?>(null) }
+    fun create() { if (name.isNotBlank()) { model.createProfile(name.trim()); onClose() } }
+    CleanDialog(
+        onDismissRequest = onClose,
+        title = { Text("Switch profile") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                for (p in profiles) {
+                    Row(Modifier.fillMaxWidth().clickable { if (p.id != profile?.id) model.switchTo(p.id); onClose() }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = p.id == profile?.id, onClick = { if (p.id != profile?.id) model.switchTo(p.id); onClose() })
+                        Text(p.name, Modifier.weight(1f))
+                        if (profiles.size > 1) IconButton(onClick = { deleting = p }) { Icon(CleanIcons.Delete, "Delete ${p.name}") }
+                    }
+                }
+                if (adding) CleanTextField(
+                    name, { name = it }, label = { Text("New profile's name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = KeyboardActions(onDone = { create() }),
+                )
+                else QuietButton("New profile", { adding = true }, Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            if (adding) TextButton(enabled = name.isNotBlank(), onClick = { create() }) { Text("Create") }
+            else TextButton(onClick = onClose) { Text("Close") }
+        },
+        dismissButton = if (adding) ({ TextButton(onClick = { adding = false; name = "" }) { Text("Cancel") } }) else null,
+    )
     deleting?.let { p ->
         Confirm("Delete ${p.name}?", "All of this profile's workouts and measurements are removed from this phone. Export first if you want to keep them.", "Delete", { model.deleteProfile(p.id) }, danger = true) { deleting = null }
     }

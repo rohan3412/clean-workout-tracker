@@ -94,6 +94,7 @@ object CleanIcons {
     /** Two arrows chasing each other: pick another. */
     val Cycle = line("Cycle", "M4.5 10 V9 a3.5 3.5 0 0 1 3.5 -3.5 H18.5", "M15.5 2.5 L18.5 5.5 L15.5 8.5", "M19.5 14 V15 a3.5 3.5 0 0 1 -3.5 3.5 H5.5", "M8.5 15.5 L5.5 18.5 L8.5 21.5")
     val Info = line("Info", "M3.5 12 a8.5 8.5 0 1 0 17 0 a8.5 8.5 0 1 0 -17 0", "M12 11 V16.5", "M11.1 7.9 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0")
+    val Warning = line("Warning", "M12 4 L21.5 19.5 H2.5 Z", "M12 10 V14.2", "M11.1 16.9 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0")
     val Face = line("Face", "M3.5 12 a8.5 8.5 0 1 0 17 0 a8.5 8.5 0 1 0 -17 0", "M8.3 10 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0", "M13.9 10 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0", "M8.8 14.2 Q12 17 15.2 14.2")
     /** The PR mark (Round 42) as a line icon, for the totals bar beside Timer and Dumbbell; the favourite star stays StarLine (audit L-7). */
     val SparkleLine = line("SparkleLine", "M12 3.5 C12 9 15 12 20.5 12 C15 12 12 15 12 20.5 C12 15 9 12 3.5 12 C9 12 12 9 12 3.5 Z")

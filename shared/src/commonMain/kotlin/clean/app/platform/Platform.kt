@@ -240,6 +240,8 @@ interface Platform {
 
     /** Copies a picked file into the app's cache and returns the path of the copy. */
     suspend fun stageFile(handle: String): String
+    /** The name the user knows the picked file by (`workouts.csv`), or null when it cannot be had cheaply; shown on the check page (B5 stage 3). */
+    fun fileName(handle: String): String? = null
     fun discardStaged(path: String)
 
     /** The bytes of a staged file; the copy is deleted. */

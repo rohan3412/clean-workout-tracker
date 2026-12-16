@@ -102,6 +102,7 @@ private var AVATAR_KEPT: Pair<String, ImageBitmap>? = null
 @Composable
 fun ProfileTab(model: AppModel) {
     if (model.profileEdit) ProfileEditDialog(model) { model.profileEdit = false }
+    if (model.profileSwitch) ProfileSwitchDialog(model) { model.profileSwitch = false }
     val state = model.tabLists.getValue(Tab.Profile)
     BarEnd(Tab.Profile, state)
     // Round 17 (13): holding the avatar floats a small card (total training time) beside it; the page is the blur source of that sibling card while it is up.
@@ -466,7 +467,8 @@ private fun StrengthSection(model: AppModel) {
             if (split != null) {
                 val order = SplitGroup.entries.sortedByDescending { split.of(it) }
                 val lead = order.first()
-                Chip("${lead.label} ${clean.core.percentText(split.of(lead))}", order.drop(1).joinToString(" · ") { "${it.label.lowercase()} ${split.of(it)}" }) { model.open(Screen.Body) }
+                // Rohan (2026-12-15): every share with its %, and what the figures are of; it opens the page that explains them.
+                Chip("${lead.label} ${clean.core.percentText(split.of(lead))}", "Last 4 weeks · " + order.drop(1).joinToString(" · ") { "${it.label.lowercase()} ${clean.core.percentText(split.of(it))}" }) { model.open(Screen.TrainingSplit) }
             }
         }
     }
@@ -540,11 +542,11 @@ private fun milestoneProgress(model: AppModel, m: Milestone): String = when (m.k
     else -> "${m.current.toLong()} of ${m.target}"
 }
 
-/** Switching profile (or adding one) is the dialog that lists them. */
+/** Switching profile (or adding one) is the dialog that lists them; editing the name is Edit's, never this. */
 @Composable
 private fun SwitchRow(model: AppModel) {
     Column(Modifier.padding(top = SECTION_GAP, start = Space.l, end = Space.l)) {
-        Row(Modifier.fillMaxWidth().clickable { model.editProfile() }.minTouch(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable { model.profileSwitch = true }.minTouch(), verticalAlignment = Alignment.CenterVertically) {
             Text("Switch profile", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

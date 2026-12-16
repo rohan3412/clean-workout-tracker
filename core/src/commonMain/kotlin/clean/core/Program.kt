@@ -152,7 +152,7 @@ private fun evaluateWeek(monday: LocalDate, days: List<ProgramDay?>, inWeek: Lis
     }
     val training = slots.filter { it.day != null }
     val met = training.isNotEmpty() && training.all { it.workout != null }
-    return ProgramWeek(monday, slots, met, current, if (met) training.maxOf { LocalDate.parse(it.workout!!.take(10)) } else null)
+    return ProgramWeek(monday, slots, met, current, if (met) training.maxOf { LocalDate.parse(workoutDay(it.workout!!)) } else null)
 }
 
 private fun candidatesByWeek(workouts: List<Workout>, overallOf: (String) -> String): Map<LocalDate, List<Candidate>> {

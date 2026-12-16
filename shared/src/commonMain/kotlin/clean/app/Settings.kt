@@ -112,6 +112,7 @@ import clean.core.exportJson
 import clean.core.exportPlainCsv
 import clean.core.needsUnit
 import clean.core.readImportFile
+import clean.core.DateOrder
 import clean.core.OneRmFormula
 import clean.core.RestEndFeedback
 import clean.core.restEndFeedback
@@ -120,6 +121,19 @@ import clean.core.estimate1Rm
 import clean.core.shortNumber
 import kotlinx.datetime.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import clean.app.ui.theme.LocalCleanColors
+import clean.app.data.ImportRecord
+import clean.app.data.ImportRemoval
+import clean.app.data.ImportStep
+import clean.app.data.importLastKey
+import clean.app.data.importRemovable
+import clean.app.data.asText
+import clean.core.PlainImportError
+import clean.core.plainImportError
+import clean.core.agoText
+import clean.core.parseStrongDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -187,6 +201,10 @@ fun SettingsScreen(model: AppModel) {
             model.importNow = false
             history.pickImport()
         }
+    }
+    // A workout or measurements file another app handed to Clean (Rohan, 2026-12-15: Strong's export shared straight to Clean).
+    LaunchedEffect(model.sharedImport) {
+        model.sharedImport?.let { model.sharedImport = null; history.importFrom(it) }
     }
     // The format is chosen in the export sheet; the file picker then names the file.
     var exporting by remember { mutableStateOf(false) }
@@ -377,6 +395,7 @@ fun SettingsScreen(model: AppModel) {
                     footer = "From Strong, Hevy, Lyfta, Fitbod, FitNotes, GymMane or openGym, or any CSV with a date, an exercise and reps. A zip with one of them in it works too, and so does Strong's measurements zip. A Clean backup picked here is restored instead. Clean says what the file is and what it would add before anything is saved.",
                 ) {
                     ActionRow("Import", { history.pickImport() })
+                    LastImportRow(model, profile?.id)
                 }
             }
             "s-export" -> section("s-export") {
@@ -920,8 +939,8 @@ fun SettingsScreen(model: AppModel) {
     }
 }
 
-/** The two ways of bringing history in: pick a file of workouts or measurements, or pick a Clean backup. */
-class HistoryIn(val pickImport: () -> Unit, val pickRestore: () -> Unit)
+/** The ways of bringing history in: pick a file of workouts or measurements, pick a Clean backup, or one handed over by another app ([importFrom]). */
+class HistoryIn(val pickImport: () -> Unit, val pickRestore: () -> Unit, val importFrom: (String) -> Unit)
 
 /**
  * The Import and Restore flows of Settings, Data, for Settings and for the welcome questionnaire: a picked file is looked at, a summary is
@@ -933,14 +952,9 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
     val profile by model.profile.collectAsState()
-    var workoutImport by remember { mutableStateOf<WorkoutImport?>(null) }
-    // A file with names close to ones this profile or the library has: the review (I-049) comes before the summary.
-    var review by remember { mutableStateOf<Pair<WorkoutImport, List<NamePair>>?>(null) }
     var measurementImport by remember { mutableStateOf<MeasurementImport?>(null) }
     // A picked backup is inspected and held until the user confirms that it replaces everything.
     var restore by remember { mutableStateOf<PendingRestore?>(null) }
-    // A file whose weights carry no unit, held until the user says kg or lb.
-    var awaitingUnit by remember { mutableStateOf<ImportFile?>(null) }
 
     /** Runs [work] for the active profile and reports anything that goes wrong instead of crashing. */
     fun task(work: suspend (Long) -> Unit) {
@@ -953,10 +967,10 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             }
         }
     }
-    /** Shows [import]'s summary, or first the review of its similar names when it has any. */
-    suspend fun offer(id: Long, import: WorkoutImport) {
-        val pairs = model.repo.similarNamesIn(id, import)
-        if (pairs.isEmpty()) workoutImport = import else review = import to pairs
+    /** Opens the page that checks [file] before anything is written (`ImportCheck.kt`): the profile, the unit and the names are asked there. */
+    suspend fun offer(file: ImportFile, fileName: String? = null) {
+        val into = profile ?: return
+        model.importCheck = ImportCheck.open(model.repo, file, into, onImported, fileName)
     }
     suspend fun offerRestore(file: String) {
         try {
@@ -975,93 +989,59 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             }
         }
     }
-    // An import that fails keeps what happened on screen, step by step: on an iPhone one was reported to do nothing at all.
-    var failed by remember { mutableStateOf<List<String>?>(null) }
-    val pickImport = platform.rememberFilePicker { uri ->
+    var pickImportAgain: () -> Unit = {}
+    // A file picked here, or one another app handed over (Strong's export shared to Clean, a CSV opened with it): the same steps. A sheet shows
+    // the reading and the checking (B5 stage 3); one that fails says so in plain words, with what happened step by step under Details.
+    fun importUri(uri: String?) {
         val id = profile?.id
         if (uri == null) model.message = "No file was chosen"
-        else if (id == null) failed = listOf("A file was chosen, but there is no profile to import into.")
-        else scope.launch {
-            val steps = mutableListOf("A file was chosen.")
-            try {
-                // A Clean backup is a zip too, and goes to the restore instead.
-                model.message = "Reading the file…"
-                val picked = platform.stageFile(uri)
-                steps += "It was copied into the app."
-                if (withContext(ioDispatcher) { platform.isBackup(picked) }) offerRestore(picked)
-                else {
-                    val bytes = platform.takeStaged(picked)
-                    steps += "It holds ${thousands(bytes.size.toLong())} bytes."
-                    model.message = "Reading ${thousands(maxOf(1, bytes.size / 1024).toLong())} KB…"
-                    // Strong's measurements zip is the one thing here that is not a workout file.
-                    val measurements = withContext(Dispatchers.Default) { runCatching { model.repo.previewMeasurements(id, bytes) }.getOrNull() }?.takeIf { it.files.isNotEmpty() }
-                    if (measurements != null) measurementImport = measurements
+        else if (id == null) model.importSheet = ImportSheet.Failed(plainImportError(IllegalStateException("A file was chosen, but there is no profile to import into.")), null)
+        else if (model.importRunning || model.importCheck != null) model.message = "An import is already running"
+        else {
+            lateinit var job: Job
+            val run = ImportSheet.Progress("Reading the file", ImportStep.READING) { job.cancel(); model.importSheet = null }
+            model.importSheet = run
+            job = scope.launch {
+                val steps = mutableListOf("A file was chosen.")
+                try {
+                    val name = platform.fileName(uri)
+                    // A Clean backup is a zip too, and goes to the restore instead.
+                    val picked = platform.stageFile(uri)
+                    steps += "It was copied into the app."
+                    run.fraction = 0.15f
+                    if (withContext(ioDispatcher) { platform.isBackup(picked) }) offerRestore(picked)
                     else {
-                        val file = withContext(Dispatchers.Default) { readImportFile(bytes) }
-                        steps += "It was read as a workout file."
-                        if (file.source != ImportSource.STRONG && withContext(Dispatchers.Default) { needsUnit(file.text) }) awaitingUnit = file
-                        else offer(id, model.repo.previewImport(id, file, profile?.unit == "lb"))
+                        val bytes = platform.takeStaged(picked)
+                        steps += "It holds ${thousands(bytes.size.toLong())} bytes."
+                        run.step = ImportStep.CHECKING
+                        run.fraction = 0.4f
+                        // Strong's measurements zip is the one thing here that is not a workout file.
+                        val measurements = withContext(Dispatchers.Default) { runCatching { model.repo.previewMeasurements(id, bytes) }.getOrNull() }?.takeIf { it.files.isNotEmpty() }
+                        if (measurements != null) measurementImport = measurements
+                        else {
+                            val file = withContext(Dispatchers.Default) { readImportFile(bytes) }
+                            steps += "It was read as a workout file."
+                            run.fraction = 0.7f
+                            offer(file, name)
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    val plain = plainImportError(e)
+                    model.importSheet = ImportSheet.Failed(PlainImportError(plain.cause, plain.steps, (steps + plain.details).joinToString("\n")), { pickImportAgain() })
+                } finally {
+                    if (model.importSheet === run) model.importSheet = null
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                failed = steps + (e.message ?: e.toString())
             }
         }
     }
-    failed?.let { steps ->
-        CleanDialog(
-            onDismissRequest = { failed = null },
-            title = { Text("The import did not work") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(Space.s)) { for (step in steps) Text(step) } },
-            confirmButton = { TextButton(onClick = { failed = null }) { Text("Close") } },
-        )
-    }
-    awaitingUnit?.let { file ->
-        // Tapping outside cancels; the two buttons are the answers.
-        CleanDialog(
-            onDismissRequest = { awaitingUnit = null },
-            title = { Text("Which unit are the weights in?") },
-            text = { Text("This file does not say whether its weights are kilograms or pounds.") },
-            confirmButton = { TextButton(onClick = { awaitingUnit = null; task { offer(it, model.repo.previewImport(it, file, false)) } }) { Text("kg") } },
-            dismissButton = { TextButton(onClick = { awaitingUnit = null; task { offer(it, model.repo.previewImport(it, file, true)) } }) { Text("lb") } },
-        )
-    }
-    review?.let { (import, pairs) ->
-        NameReviewDialog(
-            pairs,
-            onContinue = { names -> review = null; task { workoutImport = model.repo.renameIncoming(it, import, names) } },
-            onSkip = { review = null; workoutImport = import },
-            onCancel = { review = null },
-        )
-    }
-    workoutImport?.let { import ->
-        WorkoutImportDialog(
-            import,
-            onConfirm = { cut ->
-                task {
-                    model.message = "Adding ${plural(cut.workouts, "workout")}…"
-                    model.repo.commit(it, cut)
-                    platform.refreshWidgets()
-                    model.message = "${cut.workouts} workouts imported" + if (cut.weights.isEmpty()) "" else " and ${cut.weights.size} weigh-ins"
-                    onImported()
-                }
-            },
-            onDismiss = { workoutImport = null },
-        )
-    }
+    val pickImport = platform.rememberFilePicker { importUri(it) }
+    pickImportAgain = { pickImport() }
     measurementImport?.let { import ->
         MeasurementImportDialog(
             import,
-            onConfirm = { cut ->
-                task {
-                    model.repo.commit(it, cut)
-                    platform.refreshWidgets()
-                    model.message = "${cut.newEntries.size} entries imported"
-                    onImported()
-                }
-            },
+            onConfirm = { cut -> profile?.id?.let { model.importMeasurements(it, cut, onImported) } },
             onDismiss = { measurementImport = null },
         )
     }
@@ -1098,7 +1078,7 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             confirmButton = {},
         )
     }
-    return HistoryIn({ pickImport() }, { pickRestore() })
+    return HistoryIn({ pickImport() }, { pickRestore() }, { importUri(it) })
 }
 
 /** A backup that has been looked at, with what is on the phone now, waiting for the user to confirm the replacement. */
@@ -1205,32 +1185,6 @@ private fun ImportDialog(title: String, lines: List<String>, canImport: Boolean,
     )
 }
 
-/** The summary of a workout file about to be imported, with the earliest date to keep (import from a date); [onConfirm] gets what is left of it. */
-@Composable
-private fun WorkoutImportDialog(import: WorkoutImport, onConfirm: (WorkoutImport) -> Unit, onDismiss: () -> Unit) {
-    var choice by remember(import) { mutableStateOf(ImportFrom.ALL) }
-    var picked by remember(import) { mutableStateOf<LocalDate?>(null) }
-    val today = remember { LocalDate.now() }
-    val cut = remember(import, choice, picked) { import.cutTo(choice, today, picked) }
-    ImportDialog(
-        title = import.label,
-        lines = listOfNotNull(
-            "${cut.workouts} workouts to add (${cut.rows.count { it.setOrder != "Note" && it.setOrder != "Rest Timer" }} sets)",
-            if (cut.from != null) "From ${prettyDay(cut.from)} to ${prettyDay(cut.to!!)}" else if (import.from == null) "Nothing new in this file" else null,
-            if (cut.newExercises > 0) "${cut.newExercises} exercises new to this profile" else null,
-            if (cut.weights.isNotEmpty()) "${cut.weights.size} weigh-ins to add" else null,
-            "${cut.alreadyThere} workouts already here, left as they are",
-        ) + cut.skipped.map { (why, n) -> "$n left out: $why" } + listOfNotNull(impossibleLine(cut.impossible)),
-        canImport = cut.rows.isNotEmpty() || cut.weights.isNotEmpty(),
-        onConfirm = { onConfirm(cut) },
-        onDismiss = onDismiss,
-        choice = if (import.rows.isEmpty() && import.weights.isEmpty()) null else ({
-            FromChoiceRow(choice, picked, import.newestStored != null, "Since my last workout here") { c, d -> choice = c; picked = d }
-            workoutsFromSentence(import, cut)?.let { Text(it, Modifier.testTag("import from sentence"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }),
-    )
-}
-
 /** The summary of a measurements zip about to be imported, with the earliest date to keep. */
 @Composable
 private fun MeasurementImportDialog(import: MeasurementImport, onConfirm: (MeasurementImport) -> Unit, onDismiss: () -> Unit) {
@@ -1252,36 +1206,6 @@ private fun MeasurementImportDialog(import: MeasurementImport, onConfirm: (Measu
             FromChoiceRow(choice, picked, import.newestStored.isNotEmpty(), "Since my last entry here") { c, d -> choice = c; picked = d }
             measurementsFromSentence(import, cut)?.let { Text(it, Modifier.testTag("import from sentence"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }),
-    )
-}
-
-/**
- * The review of similar names (I-049): one list for every name in the file that looks like an exercise already here, each a switch for logging its sets under the
- * name already here. Everything starts off, so the file's own spelling stays unless the user says otherwise; "Skip" leaves them all as they are.
- */
-@Composable
-private fun NameReviewDialog(pairs: List<NamePair>, onContinue: (Map<String, String>) -> Unit, onSkip: () -> Unit, onCancel: () -> Unit) {
-    val use = remember { mutableStateMapOf<String, Boolean>() }
-    CleanDialog(
-        onDismissRequest = onCancel,
-        title = { Text(if (pairs.size == 1) "One name looks familiar" else "${pairs.size} names look familiar") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text("Switch one on to log its sets under the name you already have. Left off, the name stays as the file has it.")
-                Column(Modifier.testTag("name review").heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                    for (pair in pairs) SettingsSwitch(
-                        pair.incoming, use[pair.incoming] == true, { use[pair.incoming] = it },
-                        Modifier.testTag("review ${pair.incoming}"), summary = "${pair.why.words} ${pair.suggested}",
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    TextButton(onClick = { for (p in pairs) use[p.incoming] = true }, modifier = Modifier.testTag("review all")) { Text("All on") }
-                    TextButton(onClick = { for (p in pairs) use[p.incoming] = false }) { Text("All off") }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onContinue(pairs.filter { use[it.incoming] == true }.associate { it.incoming to it.suggested }) }, modifier = Modifier.testTag("review continue")) { Text("Continue") } },
-        dismissButton = { TextButton(onClick = onSkip, modifier = Modifier.testTag("review skip")) { Text("Skip") } },
     )
 }
 
@@ -1341,5 +1265,35 @@ private fun DockPreview(model: AppModel, look: clean.app.ui.theme.Look) {
             TabBar(model, TAB_ORDER, Modifier.weight(1f))
             if (!model.flag("dock.left", false)) plus()
         }
+    }
+}
+
+/**
+ * B5 stage 3 (IP-1): for 7 days after an import, "Last import" with Remove. Remove asks first, with the counts it would take out; workouts changed since
+ * stay (the dialog says how many), and nothing else is touched.
+ */
+@Composable
+private fun LastImportRow(model: AppModel, profileId: Long?) {
+    val options by model.options.collectAsState()
+    val text = profileId?.let { options[importLastKey(it)] }
+    val record = remember(text) { ImportRecord.decode(text) }
+    val now = remember(text) { LocalDateTime.now() }
+    var asking by remember { mutableStateOf<ImportRemoval?>(null) }
+    val scope = rememberCoroutineScope()
+    if (profileId == null || record == null || !importRemovable(record.whenText, now)) return
+    val ago = parseStrongDate(record.whenText)?.date?.let { agoText(it, now.date) }.orEmpty().replaceFirstChar { it.lowercase() }
+    SettingsRow(
+        "Last import", Modifier.testTag("last import"), summary = listOf(record.label, plural(record.workouts.size, "workout"), ago).filter { it.isNotEmpty() }.joinToString(" · "),
+        trailing = { Text("Remove", color = LocalCleanColors.current.danger, fontWeight = FontWeight.SemiBold) },
+        onClick = { scope.launch { asking = model.repo.previewRemoval(profileId) } },
+    )
+    asking?.let { r ->
+        CleanDialog(
+            onDismissRequest = { asking = null },
+            title = { Text("Remove ${plural(r.workouts, "workout")}, ${plural(r.sets, "set")}" + (if (r.weighIns > 0) " and ${plural(r.weighIns, "weigh-in")}" else "") + " that this import added?") },
+            text = if (r.kept > 0) ({ Text("${r.kept} you changed since stay as they are.", Modifier.testTag("last import kept")) }) else null,
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { asking = null; model.undoImport(profileId) }, modifier = Modifier.testTag("last import remove")) { Text("Remove", color = LocalCleanColors.current.danger) } },
+        )
     }
 }

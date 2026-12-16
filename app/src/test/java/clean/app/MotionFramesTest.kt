@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -64,6 +65,8 @@ import kotlinx.datetime.LocalDateTime
 class MotionFramesTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    private var seedMany = false
+    private val MANY_LIFTS = listOf("Bench Press (Barbell)", "Lat Pulldown (Machine)", "Squat (Barbell)", "Deadlift (Barbell)", "Overhead Press (Barbell)", "Bent Over Row (Barbell)", "Incline Bench Press (Barbell)", "Leg Press", "Bicep Curl (Dumbbell)", "Triceps Pushdown (Cable - Straight Bar)", "Lateral Raise (Dumbbell)", "Romanian Deadlift (Barbell)", "Seated Cable Row", "Leg Extension (Machine)", "Lying Leg Curl (Machine)", "Chest Fly (Dumbbell)", "Pull Up", "Hip Thrust (Barbell)", "Calf Raise (Machine)", "Face Pull (Cable)")
     private fun seed() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.app.Application>()
         val repo = Repo(CleanDb.open(context))
@@ -76,15 +79,39 @@ class MotionFramesTest {
         val header = "\"Workout #\";\"Date\";\"Workout Name\";\"Duration (sec)\";\"Exercise Name\";\"Set Order\";\"Weight (kg)\";\"Reps\";\"RPE\";\"Distance (meters)\";\"Seconds\";\"Notes\";\"Workout Notes\""
         val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val start = LocalDateTime.now().minusDays(40).withHour(18).withMinute(0).withSecond(0)
-        val rows = (0 until 14).flatMap { n ->
+        val rows = (0 until (if (seedMany) 40 else 14)).flatMap { n ->
             val date = start.plusDays(n * 3L).format(format)
             val name = if (n % 2 == 0) "Push" else "Pull"
-            val lift = if (n % 2 == 0) "Bench Press (Barbell)" else "Lat Pulldown (Machine)"
-            (1..3).map { set -> "\"${n + 1}\";\"$date\";\"$name\";\"3600\";\"$lift\";\"$set\";\"${60 + n}.0\";\"8\";\"\";\"\";\"\";\"\";\"\"" }
+            val lift = if (seedMany) MANY_LIFTS[n % MANY_LIFTS.size] else if (n % 2 == 0) "Bench Press (Barbell)" else "Lat Pulldown (Machine)"
+            // Bumpy (Rohan, 2026-12-15: a straight line hides what a real chart shows): the weight goes up and down and the reps differ.
+            val kg = if (seedBumpy) 60 + n + BUMPS[n % BUMPS.size] else 60 + n
+            (1..3).map { set -> "\"${n + 1}\";\"$date\";\"$name\";\"3600\";\"$lift\";\"$set\";\"$kg.0\";\"${if (seedBumpy) 5 + (n * 3 + set) % 6 else 8}\";\"\";\"\";\"\";\"\";\"\"" }
         }
-        val bytes = (listOf(header) + rows).joinToString("\n", postfix = "\n").toByteArray()
+        // A realistic history ([RealisticHistories]) instead: the lift whose 1RM card opens follows it (its values as kilos, reps 5 to 10), and a
+        // second lift has a few sessions, so the first is the most logged (Rohan, 2026-12-15: an evenly spaced line let the 1RM card's end jump through).
+        val history = seedHistory?.let { RealisticHistories.all()[it]!! }
+        val realRows = if (history == null) emptyList() else {
+            val r = kotlin.random.Random(5)
+            val days = (history.map { it.first to "Preacher Curl (Machine)" } + RealisticHistories.beginner(java.time.LocalDate.now()).map { it.first to "Lat Pulldown (Machine)" })
+            days.sortedBy { it.first }.groupBy { it.first }.entries.withIndex().flatMap { (w, e) ->
+                val date = e.key.atTime(18, 0).format(format)
+                e.value.flatMap { (day, lift) ->
+                    val kg = (if (lift.startsWith("Preacher")) history else RealisticHistories.beginner(java.time.LocalDate.now())).first { it.first == day }.second
+                    (1..3).map { set -> "\"${w + 1}\";\"$date\";\"Arms\";\"3600\";\"$lift\";\"$set\";\"${clean.core.decimalText(Math.round(kg * 2) / 2.0)}\";\"${r.nextInt(5, 11)}\";\"\";\"\";\"\";\"\";\"\"" }
+                }
+            }
+        }
+        val bytes = (listOf(header) + (if (history != null) realRows else rows)).joinToString("\n", postfix = "\n").toByteArray()
         repo.commit(id, repo.previewWorkouts(id, bytes))
+        // Weigh-ins, so the Weight card opens its page and not the page with the log-weight sheet over it (the sheet a profile with none gets).
+        if (seedWeights && seedSporadic) repo.dao.insertMeasurements(RealisticHistories.sporadicWeighIns(java.time.LocalDateTime.now().withSecond(0).withNano(0)).map { (at, kg) -> clean.app.data.MeasurementEntity(0, id, "weight.csv", at.format(format), clean.core.decimalText(kg)) })
+        else if (seedWeights) repo.dao.insertMeasurements((0 until 30).map { clean.app.data.MeasurementEntity(0, id, "weight.csv", LocalDate.now().minusDays(it * 3L).atTime(8, 0).format(clean.core.STRONG_DATE_FORMAT), clean.core.decimalText(82.0 - it * 0.1 + (if (seedBumpy) BUMPS[it % BUMPS.size] * 0.3 else 0.0))) })
     }
+    private var seedWeights = false
+    private var seedBumpy = false
+    private var seedHistory: String? = null
+    private var seedSporadic = false
+    private val BUMPS = listOf(0, 4, -3, 6, 1, -5, 3, 8, -2, 5, -4, 2)
 
     private var window: android.view.View? = null
     private lateinit var model: AppModel
@@ -151,6 +178,9 @@ class MotionFramesTest {
     }
 
     private fun launch(preset: String? = null, lastFirst: Boolean = false): ActivityScenario<MainActivity> {
+        // The count of open sheets is the process's, not the Activity's: one left by an earlier test (a sheet in its own window outliving its
+        // test) shrank every later test's page by 4 % (2026-12-15, the whole class run).
+        SheetDepth.open = 0
         seed()
         runBlocking {
             val dao = Repo(CleanDb.open(ApplicationProvider.getApplicationContext<android.app.Application>())).dao
@@ -1984,5 +2014,213 @@ class MotionFramesTest {
         assertTrue("the sheet was dismissed", model.clash == null)
         scenario.close()
     }
+
+    /** Pixels that change from each frame to the next. */
+    private fun changes(frames: List<Bitmap>) = frames.zipWithNext().map { (x, y) -> val a = pixels(x); val b = pixels(y); a.indices.count { diff(a[it], b[it]) > 24 && !isIgnored(it, x.width) } }
+
+    /** Every "<number> <unit>" text on the screen now. */
+    private fun weightTexts(): Set<String> {
+        fun walk(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
+        return compose.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap(::walk)
+            .flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+            .filter { Regex("""^[0-9.,]+ (kg|lb)$""").matches(it) }.toSet()
+    }
+
+    /**
+     * 2026-12-15 (Rohan: "just opening it causes the bug, scrolling down the page causes a similar bug"): a Personal bests row's number
+     * counted up from a lower figure the first time the row was composed, on opening and again for every row a scroll brought in; the
+     * number's width changed as it counted and pushed the sparkline beside it. Every number shown is the row's own figure in every frame,
+     * and a list that has stopped scrolling is still.
+     */
+    @Test fun personalBestsNumbersStayPutOpeningAndScrolling() {
+        seedMany = true
+        val scenario = launch(null, lastFirst = true)
+        compose.mainClock.advanceTimeBy(2_000); compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val shownOpening = mutableListOf<Set<String>>()
+        compose.runOnIdle { model.warm(Screen.PersonalBests); model.open(Screen.PersonalBests) }
+        repeat(60) { compose.mainClock.advanceTimeBy(16); Thread.sleep(3); compose.waitForIdle(); shownOpening += weightTexts() }
+        compose.mainClock.autoAdvance = true; compose.waitForIdle()
+        val atRest = weightTexts()
+        assertTrue("Personal bests shows no weights", atRest.size >= 5)
+        val countedOpening = shownOpening.flatten().toSet() - atRest
+        assertTrue("opening: numbers that are no row's figure were shown on the way: ${countedOpening.take(12)}", countedOpening.isEmpty())
+        compose.mainClock.autoAdvance = false
+        val frames = mutableListOf(frame())
+        val shownScrolling = mutableListOf<Set<String>>()
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollAction()).onLast().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(centerX, bottom - 20f), androidx.compose.ui.geometry.Offset(centerX, top + 20f), 250) }
+        repeat(30) { compose.mainClock.advanceTimeBy(16); Thread.sleep(3); compose.waitForIdle(); frames += frame(); shownScrolling += weightTexts() }
+        compose.mainClock.autoAdvance = true; compose.waitForIdle()
+        val afterScroll = weightTexts()
+        saveStrip("bests-scroll", frames.subList(0, 12), 6, 2)
+        val countedScrolling = shownScrolling.flatten().toSet() - afterScroll - atRest
+        assertTrue("scrolling: numbers that are no row's figure were shown on the way: ${countedScrolling.take(12)}", countedScrolling.isEmpty())
+        val moving = changes(frames).drop(2)
+        assertTrue("scrolling: the list kept changing after it stopped: $moving", moving.all { it <= 5 })
+        scenario.close()
+    }
+
+    /**
+     * 2026-12-15 (Rohan: "the graph expansion transition end jitter bug, present in all graph cards"): opening a graph card, the page
+     * stood still for a frame or more and then moved again (the Weight card's whole page jumped 4 px right and 10 px down after three
+     * still frames, with no weigh-ins: the log-weight sheet), or its last frame changed far more than the one before (the 1RM card: its
+     * line drawn over the page's other series, which covered it once the page's own line took over). Past its busiest frame a move only
+     * settles. Bumpy lifts and weigh-ins (Rohan: a straight line hides it).
+     */
+    private fun graphCardEndsWithoutAJump(name: String, key: String, history: String? = null, sporadic: Boolean = false) {
+        seedWeights = key == "home:weight"
+        seedSporadic = sporadic
+        seedBumpy = true
+        seedHistory = history
+        try {
+        val scenario = launch(null, lastFirst = true)
+        compose.runOnIdle { model.tab = Tab.Home }; compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2_000); compose.waitForIdle()
+        scrollTo(key); compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        val f = mutableListOf(frame())
+        // Which frames still had the travelling line drawn over the charts.
+        val travelling = mutableListOf(false)
+        compose.onNodeWithTag("card:$key", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(8f, 8f)) }
+        repeat(70) { val before = MorphProbe.chartDraws; compose.mainClock.advanceTimeBy(16); f += frame(); travelling += MorphProbe.chartDraws != before }
+        compose.mainClock.autoAdvance = true
+        compose.mainClock.advanceTimeBy(3_000); compose.waitForIdle()
+        val rest = frame()
+        val c = changes(f)
+        val tag = name + (history?.let { "-" + it.replace(' ', '-') } ?: "") + (if (sporadic) "-sporadic" else "")
+        saveStrip("graph-$tag-end", f.subList(20, 44), 6, 1)
+        println("graph $tag: pixels changing frame to frame $c")
+        val began = c.indexOfFirst { it > 1000 }
+        assertTrue("$tag: the card did not open: $c", began >= 0)
+        // Past the busiest frame a move only settles: each step (a still frame between them is the curve's last pixels, not a jump) is at
+        // most three times the step before it. The 1RM card's line handing over to the page's under another series was 1434 px after 124.
+        val peak = (began until c.size).maxBy { c[it] }
+        var before = c[peak]
+        for (i in peak + 1 until c.size) {
+            if (c[i] <= 5) continue
+            assertTrue("$tag: frame $i changed ${c[i]} px after a step of $before px: $c", c[i] <= maxOf(3 * before, 300))
+            before = c[i]
+        }
+        assertNoPopAfterStill(tag, c)
+        // The travelling line's last frame is the page's own chart, as it stands once all is still (Rohan's Preacher Curl, 2026-12-15: the
+        // line reshaped in the one frame its page's line took over, 3,250 px of the chart changing on a frame that should have changed little).
+        val last = travelling.lastIndexOf(true)
+        if (last >= 0) {
+            val a = pixels(f[last]); val b = pixels(rest)
+            val off = a.indices.count { diff(a[it], b[it]) > 24 && !isIgnored(it, rest.width) }
+            println("graph $tag: the travelling line's last frame ($last) differs from the page at rest in $off px")
+            assertTrue("$tag: the travelling line's last frame ($last) differs from the page at rest in $off px", off <= 400)
+            // And the frame the page's own line takes over changes about as much as the step before it, not many times more (the old short
+            // comeback: 320 px, then 2,728 px).
+            // At most 300 px whatever the step before: a line drawn over the chart and the chart's own line differ by single edge pixels (the
+            // sporadic weigh-ins: 224 px of scattered edge pixels, the same line); the real jumps were 2,068 and 2,728.
+            val handOff = c.getOrNull(last)
+            if (handOff != null && last >= 1) assertTrue("$tag: the hand-off frame changed $handOff px after a step of ${c[last - 1]} px: $c", handOff <= maxOf(c[last - 1] * 3 / 2, 300))
+        }
+        scenario.close()
+        } finally { seedHistory = null; seedSporadic = false }
+    }
+    /**
+     * 2026-12-15 (Rohan: the History card's white line turned into the accent heading in one jump): the words that travel go from the
+     * card's colour to the page's through shades in between, over several frames. [steps] other than the app's are rendered for comparing.
+     */
+    private fun historyCardColour(steps: Int): List<Int> {
+        val was = Motion.textColourSteps
+        Motion.textColourSteps = steps
+        try {
+            val scenario = launch(null)
+            compose.runOnIdle { model.tab = Tab.Progress }; compose.waitForIdle()
+            compose.runOnIdle { model.open(Screen.History) }; compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1500); compose.waitForIdle()
+            val key = "page:history:" + latest(null)
+            val f = mutableListOf<Bitmap>()
+            trail({ compose.onNodeWithTag("card:$key", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(8f, 8f)) } }, f)
+            saveStrip("history-colour-steps-$steps", f.subList(0, 34), 34, 1)
+            scenario.close()
+            // The travelling words' colour in each frame: the bluest of the bright pixels where the heading travels.
+            return f.subList(0, 30).map { b ->
+                val px = pixels(b); val w = b.width
+                val bright = (0 until w * 260).filter { it / w >= 30 }.map { px[it] }.filter { (((it shr 16) and 255) + ((it shr 8) and 255) + (it and 255)) / 3 > 140 }
+                val excess = bright.map { (it and 255) - ((it shr 16) and 255) }.sorted()
+                val cut = excess.getOrElse(excess.size * 9 / 10) { 0 }
+                val top = bright.filter { (it and 255) - ((it shr 16) and 255) >= cut }
+                if (top.isEmpty()) 0 else top.map { (it and 255) - ((it shr 16) and 255) }.average().toInt()
+            }
+        } finally { Motion.textColourSteps = was }
+    }
+
+    @Test fun historyCardWordsChangeColourThroughShades() {
+        val blue = historyCardColour(Motion.textColourSteps)
+        val start = blue.first(); val end = blue.last()
+        val between = blue.count { kotlin.math.abs(it - start) > 12 && kotlin.math.abs(it - end) > 12 }
+        assertTrue("the words' colour (blue over red per frame $blue) passed through only $between in-between shades", between >= 3)
+    }
+
+    /** The check above fails the way the app was before (each version in its own colour, crossing over in about one frame). */
+    @Test fun historyCardColourCheckCatchesTheOneStepChange() {
+        val blue = historyCardColour(-1)
+        val start = blue.first(); val end = blue.last()
+        val between = blue.count { kotlin.math.abs(it - start) > 12 && kotlin.math.abs(it - end) > 12 }
+        println("one-step colour: blue over red per frame $blue, $between in between")
+        assertTrue("without the blend $between frames were in between: the check would not catch it", between < 3)
+    }
+
+    @Test fun weightGraphCardEndsWithoutAJump() = graphCardEndsWithoutAJump("weight", "home:weight")
+    @Test fun volumeGraphCardEndsWithoutAJump() = graphCardEndsWithoutAJump("volume", "home:volume")
+    @Test fun oneRmGraphCardEndsWithoutAJump() = graphCardEndsWithoutAJump("onerm", "home:onerm0")
+    // The 1RM card on histories shaped like real ones (Rohan, 2026-12-15: tests on realistic data, more than one set of it).
+    @Test fun oneRmGraphCardEndsWithoutAJumpAfterAComeback() = graphCardEndsWithoutAJump("onerm", "home:onerm0", "comeback")
+    @Test fun oneRmGraphCardEndsWithoutAJumpAfterAShortComeback() = graphCardEndsWithoutAJump("onerm", "home:onerm0", "short comeback")
+    @Test fun oneRmGraphCardEndsWithoutAJumpOverASteadyYear() = graphCardEndsWithoutAJump("onerm", "home:onerm0", "steady year")
+    @Test fun weightGraphCardEndsWithoutAJumpOnSporadicWeighIns() = graphCardEndsWithoutAJump("weight", "home:weight", sporadic = true)
+
+    /**
+     * Once a move has gone still, nothing jumps (Rohan's weight videos, 2026-12-15: the chart settled, then 2 to 4 frames later its line
+     * took on its same-day steps and the trend line appeared, all in one frame). Still: two frames in a row changing at most 5 px; after
+     * that no frame may change more than 60.
+     */
+    private fun assertNoPopAfterStill(tag: String, c: List<Int>) {
+        val peak = c.indices.maxBy { c[it] }
+        // Past the busiest frame a move only settles: no step is more than three times the one before it (the range switch's last frame:
+        // 62 px, then 3,022 as the same-day steps came back).
+        var before = c[peak]
+        for (i in peak + 1 until c.size) {
+            if (c[i] <= 5) continue
+            assertTrue("$tag: frame $i changed ${c[i]} px after a step of $before px: $c", c[i] <= maxOf(3 * before, 300))
+            before = c[i]
+        }
+        val still = (peak + 1 until c.size - 1).firstOrNull { c[it] <= 5 && c[it + 1] <= 5 } ?: return
+        val pop = (still until c.size).firstOrNull { c[it] > 60 }
+        assertTrue("$tag: still from frame $still, then frame $pop changed ${pop?.let { c[it] }} px: $c", pop == null)
+    }
+
+    /** The weight page's range buttons on sporadic weigh-ins: each switch moves, goes still and stays still. */
+    @Test fun weightRangeSwitchesSettleWithoutAPopOnSporadicWeighIns() {
+        val scenario = launch()
+        val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        runBlocking { for ((at, kg) in RealisticHistories.sporadicWeighIns(java.time.LocalDateTime.now().withSecond(0).withNano(0))) assertTrue("weigh-in", model.addMeasurement("weight.csv", kg, at.format(format))) }
+        compose.runOnIdle { model.setOption("ui.measurementRange", "90") }
+        compose.waitForIdle()
+        compose.runOnIdle { model.open(Screen.MeasurementDetail("weight.csv")) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(3000)
+        val wrong = mutableListOf<String>()
+        for (to in listOf("30", "90", "365", "0", "90")) {
+            compose.mainClock.autoAdvance = false
+            val f = mutableListOf(frame())
+            compose.runOnIdle { model.setOption("ui.measurementRange", to) }
+            repeat(70) { compose.mainClock.advanceTimeBy(16); f += frame() }
+            compose.mainClock.autoAdvance = true
+            compose.mainClock.advanceTimeBy(2000); compose.waitForIdle()
+            val c = changes(f)
+            println("weight range to $to: $c")
+            saveStrip("weight-sporadic-$to", f.subList(10, 58), 8, 2)
+            try { assertNoPopAfterStill("to $to", c) } catch (e: AssertionError) { wrong += e.message ?: "" }
+        }
+        scenario.close()
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
+    @Test fun oneRmGraphCardEndsWithoutAJumpOnAnIrregularHistory() = graphCardEndsWithoutAJump("onerm", "home:onerm0", "irregular")
 }
 private fun <T> List<T>.step(n: Int) = filterIndexed { i, _ -> i % n == 0 }

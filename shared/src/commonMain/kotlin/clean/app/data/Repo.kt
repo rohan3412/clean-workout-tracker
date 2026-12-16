@@ -9,6 +9,8 @@ import clean.core.cutByDate
 import clean.core.importCutoff
 import clean.core.newestDate
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import clean.core.time.now
 import clean.core.ImportFile
 import clean.core.ImportSource
 import clean.core.MeasurementEntry
@@ -31,9 +33,17 @@ import clean.core.restoreRows
 import clean.core.withSidesMarker
 import clean.core.rowsFor
 import clean.core.impossibleDates
+import clean.core.DateAmbiguity
+import clean.core.DateOrder
+import clean.core.TextEncoding
+import clean.core.splitUnreadableDates
+import clean.core.UNREADABLE_DATE_REASON
+import clean.core.UNREADABLE_DAY
+import clean.core.workoutDay
+import clean.core.parseStrongDate
 
 /** What an import would add, shown to the user before anything is written. */
-class WorkoutImport(
+data class WorkoutImport(
     val rows: List<WorkoutRow>, val workouts: Int, val alreadyThere: Int, val from: String?, val to: String?,
     /** What kind of file it was, how many of its exercises this profile has not logged, what was left out and why, and the weigh-ins to add. */
     val label: String = "", val newExercises: Int = 0, val skipped: Map<String, Int> = emptyMap(), val weights: List<ForeignWeight> = emptyList(),
@@ -41,6 +51,14 @@ class WorkoutImport(
     val impossible: List<String> = emptyList(),
     /** The start of the newest workout already stored (for "since my last workout here"), and the exercise names in [rows] this profile has not logged. */
     val newestStored: String? = null, val newNames: Set<String> = emptySet(),
+    /** Said when the file was not UTF-8 and was read as Windows text, so the names with accents are to be checked. */
+    val readAs: String? = null,
+    /** Set when the file's dates read two ways (03/04/2026) and the user has not said which: [clean.core.DateAmbiguity.assumed] was used. */
+    val dateAmbiguity: DateAmbiguity? = null,
+    /** The first row left out for each reason in [skipped] (the date as the file wrote it, or the exercise and date), and how many of the file's workouts are skipped only because the profile has a workout that day at another start (IP-11, counted in [alreadyThere]). */
+    val skippedExamples: Map<String, String> = emptyMap(), val sameDay: Int = 0,
+    /** The exercise names this profile has logged, so a name chosen on the check page is judged new or not. */
+    val stored: Set<String> = emptySet(),
 )
 /** [newestStored] maps a file name to the date of its newest stored entry, for "since my last entry here". */
 class MeasurementImport(val files: List<MeasurementFile>, val newEntries: List<MeasurementEntity>, val alreadyThere: Int, val newestStored: Map<String, String> = emptyMap())
@@ -53,9 +71,9 @@ fun WorkoutImport.cutTo(choice: ImportFrom, today: LocalDate, picked: LocalDate?
     val cutoff = importCutoff(choice, today, picked, newestStored) ?: return this
     val kept = cutByDate(rows, cutoff) { it.date }
     val dates = kept.map { it.date }.distinct()
-    return WorkoutImport(
-        kept, dates.size, alreadyThere, dates.minOrNull(), dates.maxOrNull(), label, kept.map { it.exerciseName }.filter { it in newNames }.distinct().size,
-        skipped, cutByDate(weights, cutoff) { it.date }, impossibleDates(dates), newestStored, newNames,
+    return copy(
+        rows = kept, workouts = dates.size, from = dates.minOrNull(), to = dates.maxOrNull(), newExercises = kept.map { it.exerciseName }.filter { it in newNames }.distinct().size,
+        weights = cutByDate(weights, cutoff) { it.date }, impossible = impossibleDates(dates),
     )
 }
 
@@ -86,6 +104,7 @@ class Repo(private val db: CleanDb) {
         dao.remove("draft:$id")
         dao.remove("draft:rest:$id")
         dao.remove("draft:finished:$id")
+        dao.remove(importLastKey(id))
         dao.remove(correctionKey(id))
         dao.remove(correctionFromKey(id))
         dao.remove(renameLogKey(id))
@@ -111,30 +130,44 @@ class Repo(private val db: CleanDb) {
     suspend fun previewWorkouts(profileId: Long, bytes: ByteArray): WorkoutImport = previewRows(profileId, WorkoutCsv.parse(bytes), ImportSource.STRONG.label)
 
     /** A Strong file goes the exact way above; any other recognised file is read by `parseForeign` into the same kind of rows. */
-    suspend fun previewImport(profileId: Long, file: ImportFile, lbs: Boolean): WorkoutImport = withContext(Dispatchers.Default) {
-        if (file.source == ImportSource.STRONG) previewWorkouts(profileId, file.bytes)
-        else parseForeign(file.text, lbs).let { previewRows(profileId, toRows(it), file.source.label, it.skipped, it.weights) }
+    suspend fun previewImport(profileId: Long, file: ImportFile, lbs: Boolean, dateOrder: DateOrder? = null): WorkoutImport = withContext(Dispatchers.Default) {
+        val readAs = if (file.encoding == TextEncoding.WINDOWS_1252) "Read as Windows text, not UTF-8: check the letters with accents in the names" else null
+        // A Strong file as Strong wrote it is read strictly (it then exports byte for byte); one changed on the way (saved through another app) loosely.
+        if (file.source == ImportSource.STRONG) try { previewWorkouts(profileId, file.bytes) } catch (e: clean.core.CsvFormatException) {
+            previewRows(profileId, clean.core.readStrongLoosely(file.text), ImportSource.STRONG.label, readAs = readAs)
+        }
+        else parseForeign(file.text, lbs, dateOrder = dateOrder).let { previewRows(profileId, toRows(it), file.source.label, it.skipped, it.weights, readAs, it.dateAmbiguity, it.skippedExamples) }
     }
 
-    private suspend fun previewRows(profileId: Long, rows: List<WorkoutRow>, label: String, skipped: Map<String, Int> = emptyMap(), weights: List<ForeignWeight> = emptyList()): WorkoutImport {
-        val stored = dao.rowsNow(profileId)
-        val have = stored.mapTo(HashSet()) { it.date }
-        val fresh = rows.filter { it.date !in have }
+    private suspend fun previewRows(
+        profileId: Long, all: List<WorkoutRow>, label: String, leftOut: Map<String, Int> = emptyMap(), weights: List<ForeignWeight> = emptyList(),
+        readAs: String? = null, dateAmbiguity: DateAmbiguity? = null, leftOutExamples: Map<String, String> = emptyMap(),
+    ): WorkoutImport {
+        // A row whose date is not a date would be stored and then break every screen that dates a workout (KB-1): left out, and said.
+        val (rows, unreadable) = splitUnreadableDates(all)
+        val skipped = if (unreadable == 0) leftOut else leftOut + (UNREADABLE_DATE_REASON to (leftOut[UNREADABLE_DATE_REASON] ?: 0) + unreadable)
+        val examples = if (unreadable == 0 || UNREADABLE_DATE_REASON in leftOutExamples) leftOutExamples else leftOutExamples + (UNREADABLE_DATE_REASON to all.first { r -> parseStrongDate(r.date) == null }.date)
+        // Only the days and the names are needed, so they are asked for alone (SP-6), not the whole table.
+        val have = dao.datesNow(profileId).toHashSet()
+        // IP-11 (Rohan, 2026-12-16): a workout on a day this profile already has one, at another start second, is the same session logged twice: already here.
+        val haveDays = have.mapNotNullTo(HashSet()) { d -> workoutDay(d).takeIf { it != UNREADABLE_DAY } }
+        val sameDay = rows.map { it.date }.distinct().count { it !in have && workoutDay(it) in haveDays }
+        val fresh = rows.filter { it.date !in have && workoutDay(it.date) !in haveDays }
         val dates = fresh.map { it.date }.distinct()
-        val known = stored.mapTo(HashSet()) { it.exerciseName }
+        val known = dao.exerciseNamesNow(profileId).toHashSet()
         // A weigh-in is skipped when its day has one already.
-        val weighed = dao.measurementsNow(profileId).filter { it.file == "weight.csv" }.mapTo(HashSet()) { it.date.take(10) }
+        val weighed = dao.measurementDatesNow(profileId, "weight.csv").mapTo(HashSet()) { it.take(10) }
         val newNames = fresh.map { it.exerciseName }.filter { it !in known }.toSet()
         return WorkoutImport(
             fresh, dates.size, rows.map { it.date }.distinct().size - dates.size, dates.minOrNull(), dates.maxOrNull(),
             label, newNames.size, skipped, weights.filter { it.date.take(10) !in weighed }.distinctBy { it.date.take(10) },
-            impossibleDates(dates), newestDate(have), newNames,
+            impossibleDates(dates), newestDate(have), newNames, readAs, dateAmbiguity, examples, sameDay, known,
         )
     }
 
     /** The names in [import] that look like an exercise this profile has or the library knows (I-049); empty when every name is plain. */
     suspend fun similarNamesIn(profileId: Long, import: WorkoutImport): List<NamePair> = withContext(Dispatchers.Default) {
-        val stored = dao.rowsNow(profileId).mapTo(HashSet()) { it.exerciseName }
+        val stored = dao.exerciseNamesNow(profileId).toHashSet()
         val incoming = HashMap<String, Int>()
         for (row in import.rows) if (row.setOrder != "Note" && row.setOrder != "Rest Timer") incoming[row.exerciseName] = (incoming[row.exerciseName] ?: 0) + 1
         similarNames(incoming, stored)
@@ -143,19 +176,71 @@ class Repo(private val db: CleanDb) {
     /** [import] with the exercise names in [names] (the file's spelling to the one chosen) written in its rows; the file's other names are untouched. */
     suspend fun renameIncoming(profileId: Long, import: WorkoutImport, names: Map<String, String>): WorkoutImport {
         if (names.isEmpty()) return import
-        val known = dao.rowsNow(profileId).mapTo(HashSet()) { it.exerciseName }
+        val known = dao.exerciseNamesNow(profileId).toHashSet()
         val rows = import.rows.map { row -> names[row.exerciseName]?.let { row.copy(exerciseName = it) } ?: row }
         val newNames = rows.map { it.exerciseName }.filter { it !in known }.toSet()
-        return WorkoutImport(
-            rows, import.workouts, import.alreadyThere, import.from, import.to, import.label,
-            newNames.size, import.skipped, import.weights, import.impossible, import.newestStored, newNames,
-        )
+        return import.copy(rows = rows, newExercises = newNames.size, newNames = newNames)
     }
 
-    suspend fun commit(profileId: Long, import: WorkoutImport) = db.withTransaction {
-        dao.insertRows(import.rows.map { RowEntity.of(profileId, it) })
+    /**
+     * Writes [import] and returns what it added, kept under kv `import.last:<profile>` (the one before is replaced) for Undo and Settings' Remove (IP-1).
+     * Rows go in in chunks of 500 and [progress] hears each step with how far it is (0 to 1); the numbers of the workouts follow the insert, in the same transaction.
+     */
+    suspend fun commit(
+        profileId: Long, import: WorkoutImport, now: LocalDateTime = LocalDateTime.now(),
+        progress: (ImportStep, Float) -> Unit = { _, _ -> },
+    ): ImportRecord = db.withTransaction {
+        val entities = import.rows.map { RowEntity.of(profileId, it) }
+        var done = 0
+        for (chunk in entities.chunked(500)) {
+            dao.insertRows(chunk)
+            done += chunk.size
+            progress(ImportStep.SAVING, done / entities.size.toFloat())
+        }
+        progress(ImportStep.NUMBERING, 0f)
         renumber(profileId)
-        dao.insertMeasurements(import.weights.map { MeasurementEntity(profileId = profileId, file = "weight.csv", date = it.date, value = Measurements.newText(it.kg)) })
+        progress(ImportStep.NUMBERING, 1f)
+        val weights = import.weights.map { MeasurementEntity(profileId = profileId, file = "weight.csv", date = it.date, value = Measurements.newText(it.kg)) }
+        val ids = dao.insertMeasurements(weights)
+        val days = import.rows.groupBy { it.date }.map { (date, rows) -> ImportedDay(date, fingerprint(rows), rows.count { it.setOrder != "Note" && it.setOrder != "Rest Timer" }) }
+        val record = ImportRecord(
+            now.asText(), import.label, days,
+            weights.mapIndexed { i, w -> ImportedWeight(ids[i], w.date, w.value) },
+        )
+        dao.put(Kv(importLastKey(profileId), record.encode()))
+        record
+    }
+
+    /** What the profile's last import added and what is still as it was written: the counts Remove would take out and the changed workouts it would keep; null with no record. */
+    suspend fun previewRemoval(profileId: Long): ImportRemoval? = classify(profileId)?.let { it.removal }
+
+    /** Takes out what the last import added and has not been changed since (the workouts as written, the weigh-ins as written), renumbers, and forgets the record. */
+    suspend fun removeImport(profileId: Long): ImportRemoval? = db.withTransaction {
+        val found = classify(profileId) ?: return@withTransaction null
+        for (date in found.dates) dao.deleteWorkout(profileId, date)
+        found.weightIds.chunked(500).forEach { dao.deleteMeasurementsById(it) }
+        if (found.dates.isNotEmpty()) renumber(profileId)
+        dao.remove(importLastKey(profileId))
+        found.removal
+    }
+
+    private class Classified(val dates: List<String>, val weightIds: List<Long>, val removal: ImportRemoval)
+
+    private suspend fun classify(profileId: Long): Classified? {
+        val record = ImportRecord.decode(dao.get(importLastKey(profileId))) ?: return null
+        val dates = ArrayList<String>()
+        var sets = 0
+        var kept = 0
+        for (day in record.workouts) {
+            val rows = dao.rowsOn(profileId, day.date)
+            // Gone (deleted or moved by an edit) is neither removed nor counted; present but different was changed since.
+            if (rows.isEmpty()) continue
+            if (fingerprint(rows.map { it.toRow() }) == day.fingerprint) { dates += day.date; sets += day.sets } else kept++
+        }
+        val weights = record.weighIns.chunked(500).flatMap { dao.measurementsById(it.map { w -> w.id }) }
+        val same = record.weighIns.associateBy { it.id }
+        val weightIds = weights.filter { m -> same[m.id]?.let { it.date == m.date && it.value == m.value && m.profileId == profileId && m.file == "weight.csv" } == true }.map { it.id }
+        return Classified(dates, weightIds, ImportRemoval(dates.size, sets, weightIds.size, kept))
     }
 
     /** Every stored row in order, for the exports that are not Strong's. */
