@@ -1102,7 +1102,7 @@ fun SplitLineChart(
     // The goal is named by its teal level on the axis (and by the page that set it); the trend and the way to the full screen share one quiet line.
     FullScreenLink(FullChart(title, listOf(ChartSeries(title, unit, null, allPoints, imbalance, names)))) {
         Column {
-            fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit, allPoints.map { it.value }.average().takeIf { !it.isNaN() }), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // 2026-12-10 (audit D-13): the "Dashed: this week so far" line is gone from here; Trends says it once at the top, and the chart's own "so far" label above names the week.
         }
     }
@@ -1197,19 +1197,21 @@ fun trendOf(points: List<ChartPoint>, partialLast: Boolean = false): Pair<Double
 }
 
 /**
- * What the trend says under a chart: "Trend: +1.5 kg a month", "Trend: −0.03 workouts a week, per month" with a [unitWords] that names what is counted, "Trend: level".
- * [slope] is the rise per day. The minus is the app's own (U+2212) and nothing is left double-spaced when the unit is empty.
+ * What the trend says under a chart (B3, UX-3): "Trend: +1.5 kg a month"; with a [unitWords] that names what is counted, one rate in words, "Up about 3 sets a week
+ * each month"; "Trend: level" when it moves less than about 2 % of [typical] (the chart's average) a month. [slope] is the rise per day. The minus is the app's
+ * own (U+2212) and nothing is left double-spaced when the unit is empty. A large figure is rounded to the figure's own precision (1196, not 1195.74).
  */
-fun trendLine(slope: Double, unit: String, unitWords: String? = null): String {
+fun trendLine(slope: Double, unit: String, unitWords: String? = null, typical: Double? = null): String {
     val month = roundHalfUp(slope * 30 * 100) / 100.0
-    if (month == 0.0) return "Trend: level"
-    val amount = (if (month > 0) "+" else "−") + shortNumber(kotlin.math.abs(month))
-    val per = when {
-        unitWords != null -> "$amount $unitWords, per month"
-        unit.isEmpty() -> "$amount a month"
-        else -> "$amount $unit a month"
+    if (month == 0.0 || (typical != null && typical > 0.0 && kotlin.math.abs(month) < typical * 0.02)) return "Trend: level"
+    val size = kotlin.math.abs(month)
+    if (unitWords != null) {
+        val about = if (size >= 2.0) roundHalfUp(size).toDouble() else roundHalfUp(size * 10) / 10.0
+        return "${if (month > 0) "Up" else "Down"} about ${shortNumber(about)} $unitWords each month"
     }
-    return "Trend: $per"
+    val shown = if (size >= 100.0) roundHalfUp(size).toDouble() else size
+    val amount = (if (month > 0) "+" else "−") + shortNumber(shown)
+    return "Trend: " + if (unit.isEmpty()) "$amount a month" else "$amount $unit a month"
 }
 
 /** What a chart's small card says about one point: its figure, the workout's name when it has one, the day, and "Open" when a tap opens the day. */

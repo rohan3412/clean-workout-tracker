@@ -105,12 +105,24 @@ fun DeltaChip(text: String, rose: Boolean, spoken: String? = null, modifier: Mod
 /** One of the three smaller figures under a page's hero: [delta] against what came before, when there is something to compare with. */
 class HeroStat(val label: String, val value: String, val delta: String?, val rose: Boolean, val spoken: String? = null)
 
+/** B3 (UX-2): a workouts change as a chip says it; under half a workout it is noise and not shown. */
+fun workoutsDelta(diff: Double): String? = signed(diff).takeIf { it != "0" }
+
+/** B3 (UX-2): a PR change, whole; none when it rounds to nothing. */
+fun prsDelta(diff: Double): String? = signed(diff).takeIf { it != "0" }
+
+/** B3 (UX-2): a chip with the words for what it is against: "+2 % vs usual". */
+fun heroChipText(delta: String, versus: String) = "$delta vs $versus"
+
+/** B3 (UX-2): the one caption under the hero's figures. */
+fun heroCaption(versus: String) = "Change against $versus"
+
 /**
  * The top of a Month or Week page: the volume large with its change against [versus] in the accent, then the workouts, time and PRs smaller beside each other.
  * The strings come counted up by the page (countUpOnce) and the deltas worked out from the log.
  */
 @Composable
-fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus: String, stats: List<HeroStat>) {
+fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus: String, stats: List<HeroStat>, statVersus: String = "usual", caption: String = heroCaption(versus)) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Caption("Volume")
@@ -123,9 +135,10 @@ fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus
             for (s in stats) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Caption(s.label)
                 Text(s.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                if (s.delta != null && s.delta != "0" && s.delta != clean.core.percentText(0)) DeltaChip(s.delta, s.rose, spoken = s.spoken)
+                if (s.delta != null && s.delta != "0" && s.delta != clean.core.percentText(0)) DeltaChip(heroChipText(s.delta, statVersus), s.rose, spoken = s.spoken)
             }
         }
+        Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -409,4 +422,11 @@ fun RankedRow(rank: Int, name: String, figure: String, fraction: Float, spoken: 
         }
         Text(figure, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
+}
+
+/** B3 (UX-20): the PRs figure on a hero: the whole count, with "+ 1 side" when one side of a round counted a half ("3 + 1 side"), never "3.5". */
+fun prsFigure(count: Double): String {
+    val whole = kotlin.math.floor(count)
+    val side = count - whole >= 0.5
+    return if (!side) shortNumber(whole) else if (whole == 0.0) "1 side" else "${shortNumber(whole)} + 1 side"
 }
