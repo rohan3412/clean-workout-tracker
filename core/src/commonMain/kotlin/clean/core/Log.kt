@@ -101,8 +101,8 @@ data class Workout(
     /** The Workout Notes column as stored (the first row that has any); empty when none. */
     val notes: String = "",
 ) {
-    /** `YYYY-MM-DD`. */
-    val day: String = date.take(10)
+    /** `YYYY-MM-DD`, always a real day: an impossible one is the month's last day, and text that is no date at all is [UNREADABLE_DAY] (KB-1). */
+    val day: String = workoutDay(date)
 
     /** Working sets in the whole workout. */
     val workingSets: Int = blocks.sumOf { it.workingSets }
@@ -311,3 +311,19 @@ fun kgToLb(kg: Double): Double = jRound(kg / KG_PER_LB * 2) / 2.0
 /** A number for the screen: no trailing `.0`, at most two decimals. */
 fun shortNumber(value: Double): String =
     plainDecimal(value, 2)
+
+/** What the import preview says about rows whose date could not be read (also the reason the foreign reader gives). */
+const val UNREADABLE_DATE_REASON = "the date could not be read"
+
+/** The day shown for a stored date that is not a date (a row stored by an older version); the text itself stays as it was stored. */
+const val UNREADABLE_DAY = "1970-01-01"
+
+/** The `YYYY-MM-DD` day of a stored workout [date]; never a day that [LocalDate.parse] would refuse. */
+fun workoutDay(date: String): String =
+    parseStrongDate(date)?.date?.toString() ?: runCatching { kotlinx.datetime.LocalDate.parse(date.take(10)).toString() }.getOrDefault(UNREADABLE_DAY)
+
+/** [rows] without those whose date is not one (`yyyy-MM-dd HH:mm:ss`, a day past its month's end counting as one), and how many were left out. */
+fun splitUnreadableDates(rows: List<WorkoutRow>): Pair<List<WorkoutRow>, Int> {
+    val kept = rows.filter { parseStrongDate(it.date) != null }
+    return kept to rows.size - kept.size
+}

@@ -132,6 +132,19 @@ object Motion {
     const val TEXT_IN_TO = 0.65f
     fun textOut(grown: Float): Float = 1f - ((grown - TEXT_OUT_FROM) / (TEXT_OUT_TO - TEXT_OUT_FROM)).coerceIn(0f, 1f)
     fun textIn(grown: Float): Float = ((grown - TEXT_IN_FROM) / (TEXT_IN_TO - TEXT_IN_FROM)).coerceIn(0f, 1f)
+    /**
+     * How far travelling words have gone from the card's colour to the page's (0 to 1), by how far the container has grown: across
+     * [TEXT_COLOUR_FROM]..[TEXT_COLOUR_TO], in [textColourSteps] even steps (0: smoothly; below 0: not blended, each version in its own colour, as before, for tests). 2026-12-15: the step count is being chosen by Rohan.
+     */
+    const val TEXT_COLOUR_FROM = 0.1f
+    const val TEXT_COLOUR_TO = 0.95f
+    var textColourSteps = 5
+    fun textColour(grown: Float): Float = colourStep(((grown - TEXT_COLOUR_FROM) / (TEXT_COLOUR_TO - TEXT_COLOUR_FROM)).coerceIn(0f, 1f))
+    /** A colour blend [c] (0 to 1) of anything that moves, in [textColourSteps] even steps (0: as it is). */
+    fun colourStep(c: Float): Float {
+        val n = textColourSteps
+        return if (n <= 0 || c >= 1f || c <= 0f) c else kotlin.math.floor(c * n) / n
+    }
     /** A row going below the page by itself fades only late in the way, 250 to 450 ms of the 500, so nothing is left when it ends (Back: 50 to 250 ms) */
     fun rowOut(): TweenSpec<Float> = tween(clockMillis() * 2 / 5, delayMillis = clockMillis() / 2, easing = LinearEasing)
     fun rowIn(): TweenSpec<Float> = tween(clockMillis() * 2 / 5, delayMillis = clockMillis() / 10, easing = LinearEasing)

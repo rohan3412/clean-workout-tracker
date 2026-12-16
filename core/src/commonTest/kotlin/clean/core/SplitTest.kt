@@ -45,4 +45,20 @@ class SplitTest {
         assertNull(split(workout("2025-02-01 10:00:00", "Crunch", n)))
         assertNull(split())
     }
+
+    @Test
+    fun `the page's figures say which exercises made each group and a month ends where the next begins`() {
+        val n = SetType.NORMAL
+        val w = listOf(
+            workout("2025-01-31 10:00:00", "Bench", n, n), workout("2025-02-01 10:00:00", "Mixed", n, n), workout("2025-02-02 10:00:00", "Bench", n, n, n),
+            workout("2025-03-01 10:00:00", "Squat", n),
+        )
+        val feb = splitSets(w, "2025-02-01", "2025-03-01") { primary[it].orEmpty() }
+        assertEquals(4.0, feb.of(SplitGroup.PUSH))
+        assertEquals(1.0, feb.of(SplitGroup.PULL))
+        assertEquals(0.0, feb.of(SplitGroup.LEGS))
+        assertEquals(listOf("Bench" to 3.0, "Mixed" to 1.0), feb.exercises[SplitGroup.PUSH])
+        assertEquals(TrainingSplit(80, 20, 0), feb.shares())
+        assertEquals(trainingSplit(w, "2025-02-01") { primary[it].orEmpty() }, splitSets(w, "2025-02-01") { primary[it].orEmpty() }.shares())
+    }
 }

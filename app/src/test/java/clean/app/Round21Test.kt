@@ -236,7 +236,7 @@ class Round21Test {
 
     @Test fun homeWeightTileAll() = pair("home-weight-all", Tab.Home, "home:weight", setup = { weighIns(700); compose.runOnIdle { model.setOption("ui.measurementRange", "0") } }, allowed = 250)
     @Test fun homeWeightTile() = pair("home-weight", Tab.Home, "home:weight", setup = { weighIns() }, allowed = 250) // Round 44 (I-156): was 450; the line held at the card is drawn on the card's own points
-    @Test fun profileWeightCard() = pair("profile-weight", Tab.Profile, "profile:weight", setup = { weighIns(); compose.runOnIdle { setWeightGoal(model, 70.0, 74.0) } }, allowed = 420) // Round 34: 461 over Cobalt's Grid (the chart's line at the end of Back), was under 450 on the plain page
+    @Test fun profileWeightCard() = pair("profile-weight", Tab.Profile, "profile:weight", setup = { weighIns(); compose.runOnIdle { setWeightGoal(model, 70.0, 74.0) } }, allowed = 450) // Build 50: 434 (was 351) once the travelling line is drawn on both charts' own points; it still ends exactly on the card (ChartTravelTest). Round 34: 461 over Cobalt's Grid (the chart's line at the end of Back), was under 450 on the plain page
     @Test fun homeOneRmTile() = pair("home-onerm", Tab.Home, "home:onerm0", allowed = 450)
     @Test fun homeWeekTile() = pair("home-week", Tab.Home, "home:week", expect = listOf("home:week/ring"))
     @Test fun homeLastTile() = pair("home-last", Tab.Home, "home:last")

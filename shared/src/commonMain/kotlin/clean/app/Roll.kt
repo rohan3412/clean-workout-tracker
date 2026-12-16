@@ -2,7 +2,8 @@ package clean.app
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,7 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -94,27 +98,54 @@ fun rememberRoll(text: AnnotatedString): Roll {
 /**
  * The digits of [from] rolling to [to]: aligned at the left, where the text is drawn at rest (so nothing shifts when the roll begins), each changed digit slides up out while the new one comes in from below;
  * a changed unit or word crosses over. Drawn over the text at rest (which is hidden meanwhile), so the layout never moves.
+ *
+ * Each character is a slice of the whole text laid out once, so it sits exactly where the text at rest puts it: letter spacing and kerning
+ * included, and the last frame of the roll is the text at rest (Rohan's video, 2026-12-15: drawn one character at a time, the figures had gaps
+ * that closed with a jump after they had stopped; `RollLandsTest`).
  */
 @Composable
 fun RollOverlay(from: AnnotatedString, to: AnnotatedString, progress: () -> Float, style: TextStyle, fontWeight: FontWeight?, modifier: Modifier = Modifier) {
-    val n = maxOf(from.length, to.length)
-    Row(modifier) {
-        for (i in 0 until n) {
-            val o = if (i < from.length) i else -1
-            val c = if (i < to.length) i else -1
-            val old = if (o >= 0) from.subSequence(o, o + 1) else AnnotatedString("")
-            val new = if (c >= 0) to.subSequence(c, c + 1) else AnnotatedString("")
-            if (old.text == new.text) {
-                Text(new, style = style, fontWeight = fontWeight, maxLines = 1, softWrap = false)
-                continue
-            }
-            val digits = old.text.firstOrNull()?.isDigit() == true || new.text.firstOrNull()?.isDigit() == true
-            Box(Modifier.clipToBounds()) {
-                Text(old, Modifier.graphicsLayer { val p = progress(); alpha = 1f - p; if (digits) translationY = -size.height * p }, style = style, fontWeight = fontWeight, maxLines = 1, softWrap = false)
-                Text(new, Modifier.graphicsLayer { val p = progress(); alpha = p; if (digits) translationY = size.height * (1f - p) }, style = style, fontWeight = fontWeight, maxLines = 1, softWrap = false)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val shown = if (fontWeight != null) style.merge(TextStyle(fontWeight = fontWeight)) else style
+    val color = shown.color.takeOrElse { androidx.compose.material3.LocalContentColor.current }
+    val now = remember(to, shown) { measurer.measure(to, shown, maxLines = 1, softWrap = false) }
+    val was = remember(from, shown) { measurer.measure(from, shown, maxLines = 1, softWrap = false) }
+    val density = LocalDensity.current
+    val width = with(density) { maxOf(now.size.width, was.size.width).toDp() }
+    val height = with(density) { now.size.height.toDp() }
+    Spacer(modifier.size(width, height).drawBehind {
+        val p = progress()
+        clipRect(0f, 0f, size.width, size.height) {
+            for (i in 0 until maxOf(from.length, to.length)) {
+                val old = from.text.getOrNull(i)
+                val new = to.text.getOrNull(i)
+                if (old == new && new != null) {
+                    // The same character: where the text at rest has it, coming from where the old text had it.
+                    val shift = (was.slice(i).first - now.slice(i).first) * (1f - p)
+                    slice(now, i, color, 1f, shift, 0f)
+                    continue
+                }
+                val digits = old?.isDigit() == true || new?.isDigit() == true
+                if (old != null) slice(was, i, color, 1f - p, 0f, if (digits) -size.height * p else 0f)
+                if (new != null) slice(now, i, color, p, 0f, if (digits) size.height * (1f - p) else 0f)
             }
         }
-    }
+    })
+}
+
+/** Character [i] of [layout]: the edges halfway to its neighbours, so a glyph that reaches past its box is drawn whole. */
+private fun androidx.compose.ui.text.TextLayoutResult.slice(i: Int): Pair<Float, Float> {
+    val n = layoutInput.text.length
+    val box = getBoundingBox(i)
+    val left = if (i == 0) -1e4f else (getBoundingBox(i - 1).right + box.left) / 2f
+    val right = if (i == n - 1) 1e4f else (box.right + getBoundingBox(i + 1).left) / 2f
+    return left to right
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.slice(layout: androidx.compose.ui.text.TextLayoutResult, i: Int, color: androidx.compose.ui.graphics.Color, alpha: Float, dx: Float, dy: Float) {
+    if (alpha <= 0f) return
+    val (left, right) = layout.slice(i)
+    clipRect(left + dx, -1e4f, right + dx, 1e4f) { drawText(layout, color, androidx.compose.ui.geometry.Offset(dx, dy), alpha.coerceIn(0f, 1f)) }
 }
 
 /** A plain text whose digits roll when it changes (and that holds the old figure until it is seen, when it has a [key]). */

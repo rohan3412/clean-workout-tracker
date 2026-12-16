@@ -59,6 +59,18 @@
 
                 <data android:mimeType="application/json" />
             </intent-filter>
+            <!-- A workout or measurements export (Strong's CSV or zip) shared to Clean or opened with it: read by Settings' import. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
+                <data android:mimeType="application/zip" />
+            </intent-filter>
             <!-- Health Connect asks every app that writes to it for a page saying why; it opens the app, where Settings, Data says it. -->
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />

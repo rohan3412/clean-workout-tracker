@@ -276,6 +276,8 @@ fun App(model: AppModel) {
         CompositionLocalProvider(LocalFemaleFigure provides female) {
             // Its notices are in the page's own flow, over its button, so nothing is drawn over a page's heading (`WelcomeScreen`).
             WelcomeScreen(model)
+            ImportCheckOverlay(model)
+            ImportSheets(model)
         }
         return
     }
@@ -471,6 +473,7 @@ fun App(model: AppModel) {
             is Screen.PrTimeline -> PrTimelineScreen(model, screen.exercise)
             is Screen.Calendar -> CalendarScreen(model, screen.day)
             Screen.Bmi -> BmiScreen(model)
+            Screen.TrainingSplit -> TrainingSplitScreen(model)
             is Screen.Overall -> OverallScreen(model, screen.exercise)
             is Screen.Family -> FamilyScreen(model, screen.parent)
             is Screen.NoteReview -> NoteReviewScreen(model, screen.exercise)
@@ -511,6 +514,8 @@ fun App(model: AppModel) {
         // Just under a top bar's row (56 dp: its back, Finish and rest buttons stay free) or under a tab's heading (72 dp), as small as its words; it takes no touch but its own.
         UndoBar(model, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (top == null) 72.dp else 56.dp), sheetHaze)
         WeekPill(model, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BAR_GAP + BAR_HEIGHT + BAR_GAP + Space.m))
+        ImportCheckOverlay(model)
+        ImportSheets(model)
         TemplateOfferDialog(model)
         EditWarning(model)
         ClashSheet(model)

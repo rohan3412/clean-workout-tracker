@@ -222,6 +222,8 @@ class IosPlatform(private val host: IosHost) : Platform {
     override fun folderName(handle: String): String? = IosHandles.folderName(handle)
     override fun releaseFolder(handle: String) {}
 
+    override fun fileName(handle: String): String? = handle.substringBefore('?').substringAfterLast('/').replace("%20", " ").takeIf { it.isNotBlank() && '.' in it }
+
     override suspend fun stageFile(handle: String): String = withContext(Dispatchers.Default) {
         IosHandles.stage(handle, "picked.zip") ?: throw IllegalStateException("That file could not be read")
     }

@@ -108,7 +108,7 @@ import kotlinx.datetime.LocalDate
 import dev.chrisbanes.haze.hazeSource
 
 internal val MONTH_TITLE = LocalePattern("MMMM yyyy")
-private val MONTH_SHORT = LocalePattern("MMM")
+internal val MONTH_SHORT = LocalePattern("MMM")
 
 /** What a [LinkRow]'s title (or the first part of its line, the date) is on the page its card opens: the same role and [id] there make it one text that travels (see [MorphText]). */
 class RowMorph(val role: String, val id: String)

@@ -32,10 +32,15 @@ class Stretch(val from: Frame?, private val fromPoints: List<List<ChartPoint>>?,
         return Frame(mix(f.x0, to.x0), mix(f.xSpan, to.xSpan), List(to.ys.size) { mix(f.ys[it], to.ys[it]) })
     }
 
-    /** Line [i]'s points for this frame of the move: both ranges' together, by day. */
+    /**
+     * Line [i]'s points for this frame of the move: the new range's, all of them, and the old range's on days the new one does not have. Several
+     * points on one day (weigh-ins minutes apart) are all kept, in order: keeping one per day dropped them while the range moved and brought
+     * them back in the one frame it stopped (Rohan's weight videos, 2026-12-15).
+     */
     fun union(i: Int, now: List<ChartPoint>): List<ChartPoint> {
         val old = fromPoints?.getOrNull(i) ?: return now
-        return (old + now).distinctBy { it.date }.sortedBy { it.date }
+        val days = now.mapTo(HashSet()) { it.date }
+        return (now + old.filter { it.date !in days }).sortedBy { it.date }
     }
 }
 

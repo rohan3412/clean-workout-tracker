@@ -160,7 +160,14 @@ interface CleanDao {
     @Query("SELECT COUNT(*) FROM workout_row WHERE profileId = :p") suspend fun rowCount(p: Long): Int
     @Query("SELECT COUNT(*) FROM workout_row WHERE profileId = :p AND date LIKE :day || '%'") suspend fun rowCountOn(p: Long, day: String): Int
     @Query("SELECT COUNT(*) FROM measurement WHERE profileId = :p") suspend fun measurementCount(p: Long): Int
-    @Insert suspend fun insertRows(rows: List<RowEntity>)
+    /** Returns the new ids, in order: an import keeps what it added so Undo can find it (IP-1). */
+    @Insert suspend fun insertRows(rows: List<RowEntity>): List<Long>
+    /** The days and exercise names a profile has, without reading a row (SP-6: the import preview read the whole table three times for these). */
+    @Query("SELECT DISTINCT date FROM workout_row WHERE profileId = :p") suspend fun datesNow(p: Long): List<String>
+    @Query("SELECT DISTINCT exerciseName FROM workout_row WHERE profileId = :p") suspend fun exerciseNamesNow(p: Long): List<String>
+    @Query("SELECT date FROM measurement WHERE profileId = :p AND file = :file") suspend fun measurementDatesNow(p: Long, file: String): List<String>
+    @Query("SELECT * FROM measurement WHERE id IN (:ids)") suspend fun measurementsById(ids: List<Long>): List<MeasurementEntity>
+    @Query("DELETE FROM measurement WHERE id IN (:ids)") suspend fun deleteMeasurementsById(ids: List<Long>)
     @Update suspend fun updateRows(rows: List<RowEntity>)
     @Query("DELETE FROM workout_row WHERE profileId = :p AND date = :date") suspend fun deleteWorkout(p: Long, date: String)
     @Query("DELETE FROM workout_row WHERE profileId = :p") suspend fun deleteRows(p: Long)
@@ -173,7 +180,7 @@ interface CleanDao {
     // Newest first, as Strong writes them.
     @Query("SELECT * FROM measurement WHERE profileId = :p ORDER BY date DESC, id") fun measurements(p: Long): Flow<List<MeasurementEntity>>
     @Query("SELECT * FROM measurement WHERE profileId = :p ORDER BY date DESC, id") suspend fun measurementsNow(p: Long): List<MeasurementEntity>
-    @Insert suspend fun insertMeasurements(entries: List<MeasurementEntity>)
+    @Insert suspend fun insertMeasurements(entries: List<MeasurementEntity>): List<Long>
     @Update suspend fun updateMeasurement(entry: MeasurementEntity)
     @Query("DELETE FROM measurement WHERE id = :id") suspend fun deleteMeasurement(id: Long)
     @Query("DELETE FROM measurement WHERE profileId = :p") suspend fun deleteMeasurements(p: Long)

@@ -34,11 +34,22 @@ class ForeignWorkout(val start: LocalDateTime, val name: String, val durationSec
 class ForeignWeight(val date: String, val kg: Double)
 
 /** [skipped] maps a reason to how many rows (or sets, or workouts) were left out for it. */
-class ForeignImport(val source: ImportSource, val workouts: List<ForeignWorkout>, val weights: List<ForeignWeight>, val skipped: Map<String, Int>)
+class ForeignImport(
+    val source: ImportSource, val workouts: List<ForeignWorkout>, val weights: List<ForeignWeight>, val skipped: Map<String, Int>, val dateAmbiguity: DateAmbiguity? = null,
+    /** The first row left out for each reason in [skipped], as the file has it (the date cell, or the exercise and the date), for the page to show. */
+    val skippedExamples: Map<String, String> = emptyMap(),
+)
+
+enum class DateOrder { DAY_FIRST, MONTH_FIRST }
+class DateAmbiguity(val sample: String, val dayFirst: LocalDate, val monthFirst: LocalDate, val assumed: DateOrder)
 
 /** A file the user picked, found to be something Clean can read. [bytes] are exactly the file's (out of a zip if it was in one). */
-class ImportFile(val source: ImportSource, val bytes: ByteArray) {
-    val text: String get() = decodeUtf8(bytes)
+class ImportFile(val source: ImportSource, val bytes: ByteArray, firstRead: DecodedText? = null) {
+    /** [firstRead] is the text the reader already decoded to recognise the file, so a big file is decoded once (IP-7). */
+    private val decoded by lazy { firstRead ?: decodeImportText(bytes) }
+    val text: String get() = decoded.text
+    /** How the bytes were read; anything but [TextEncoding.UTF_8] is to be said in the preview ("read as Windows text"). */
+    val encoding: TextEncoding get() = decoded.encoding
 }
 
 /**
@@ -48,17 +59,20 @@ class ImportFile(val source: ImportSource, val bytes: ByteArray) {
 fun readImportFile(bytes: ByteArray): ImportFile {
     val isZip = bytes.size > 3 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
     if (!isZip) {
-        val source = detectFormat(decodeUtf8(bytes))
+        val read = decodeImportText(bytes)
+        if (read.text.removePrefix("\uFEFF").isBlank()) throw CsvFormatException("The file is empty")
+        val source = detectFormat(read.text)
         if (source == ImportSource.UNKNOWN) {
             throw CsvFormatException("Clean does not know this file. It needs a date, an exercise and reps in columns, or to be an export from Strong, Hevy, Lyfta, Fitbod, FitNotes, GymMane or openGym.")
         }
-        return ImportFile(source, bytes)
+        return ImportFile(source, bytes, read)
     }
     val found = mutableListOf<ImportFile>()
     for (entry in readZipItems(bytes) { it.endsWith(".csv", true) || it.endsWith(".json", true) }) {
         val data = entry.bytes
-        val source = runCatching { detectFormat(decodeUtf8(data)) }.getOrDefault(ImportSource.UNKNOWN)
-        if (source != ImportSource.UNKNOWN) found += ImportFile(source, data)
+        val read = decodeImportText(data)
+        val source = runCatching { detectFormat(read.text) }.getOrDefault(ImportSource.UNKNOWN)
+        if (source != ImportSource.UNKNOWN) found += ImportFile(source, data, read)
     }
     return when (found.size) {
         1 -> found[0]
@@ -75,11 +89,13 @@ internal fun readCsv(text: String, limit: Int = Int.MAX_VALUE): List<List<String
     var commas = 0
     var semicolons = 0
     var quoted = false
+    var atStart = true // no character of the cell read yet: only there does a quote open a quoted cell (KB-6)
     for (c in s) {
-        if (c == '"') quoted = !quoted
+        if (c == '"' && (quoted || atStart)) { quoted = !quoted; atStart = false }
         else if (!quoted && (c == '\n' || c == '\r')) break
-        else if (!quoted && c == ',') commas++
-        else if (!quoted && c == ';') semicolons++
+        else if (!quoted && c == ',') { commas++; atStart = true }
+        else if (!quoted && c == ';') { semicolons++; atStart = true }
+        else atStart = false
     }
     val separator = if (semicolons > commas) ';' else ','
     val records = mutableListOf<List<String>>()
@@ -88,22 +104,24 @@ internal fun readCsv(text: String, limit: Int = Int.MAX_VALUE): List<List<String
     var i = 0
     var inQuotes = false
     var pending = false // something has been read since the last line ended
-    fun endCell() { fields += cell.toString(); cell.setLength(0) }
+    var cellStart = true // nothing of this cell read yet: a quote here opens a quoted cell, anywhere else it is text (KB-6)
+    fun endCell() { fields += cell.toString(); cell.setLength(0); cellStart = true }
     fun endLine() {
         if (pending) { endCell(); records += fields }
         fields = mutableListOf()
         pending = false
+        cellStart = true
     }
     while (i < s.length && records.size < limit) {
         val c = s[i++]
         when {
             inQuotes && c == '"' -> if (s.getOrNull(i) == '"') { cell.append('"'); i++ } else inQuotes = false
             inQuotes -> cell.append(c)
-            c == '"' -> { inQuotes = true; pending = true }
+            c == '"' && cellStart -> { inQuotes = true; pending = true; cellStart = false }
             c == separator -> { endCell(); pending = true }
             c == '\r' -> { if (s.getOrNull(i) == '\n') i++; endLine() }
             c == '\n' -> endLine()
-            else -> { cell.append(c); pending = true }
+            else -> { cell.append(c); pending = true; cellStart = false }
         }
     }
     if (records.size < limit) endLine()
@@ -202,23 +220,70 @@ private fun clockSeconds(s: String?): Double? {
 
 private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
-/** A date, and whether it carried a time of day: `2026-10-12 18:00:00`, `2026-10-12T18:00`, `2026-10-12`, `12 Oct 2026, 18:00`. */
-private fun foreignDate(s: String): Pair<LocalDateTime, Boolean>? {
+private val ISO_DATE = Regex("^(\\d{4})([-/.])(\\d{1,2})\\2(\\d{1,2})(?:[ T]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?")
+private val NUMERIC_DATE = Regex("^(\\d{1,2})([-/.])(\\d{1,2})\\2(\\d{4})(?:[ T,]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\s*([AaPp])\\.?[Mm]\\.?)?)?")
+private val NAMED_DATE = Regex("^(\\d{1,2})\\s+([A-Za-z]{3})[A-Za-z]*\\.?,?\\s+(\\d{4})(?:,?\\s+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?")
+
+/**
+ * A date, and whether it carried a time of day: `2026-10-12 18:00:00`, `2026/10/12`, `2026-10-12T18:00`, `12 Oct 2026, 18:00`, and with the day and
+ * month first and the year last (`12/10/2026`, `10/12/2026 6:00 PM`, `12-10-2026`, `12.10.2026`): the two numbers in the order [order] says, except
+ * that a dotted date is always day first.
+ */
+private fun foreignDate(s: String, order: DateOrder = DateOrder.DAY_FIRST): Pair<LocalDateTime, Boolean>? {
     val t = s.trim()
-    fun make(y: Int, mo: Int, d: Int, h: String, mi: String, sec: String): Pair<LocalDateTime, Boolean>? = runCatching {
+    fun make(y: Int, mo: Int, d: Int, h: Int?, mi: String, sec: String): Pair<LocalDateTime, Boolean>? = runCatching {
         val day = LocalDate.of(y, mo, d)
-        if (h.isEmpty()) day.atStartOfDay() to false else day.atTime(h.toInt(), mi.toInt(), sec.takeIf { it.isNotEmpty() }?.toInt() ?: 0) to true
+        if (h == null) day.atStartOfDay() to false else day.atTime(h, mi.toInt(), sec.takeIf { it.isNotEmpty() }?.toInt() ?: 0) to true
     }.getOrNull()
-    Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})(?:[ T]+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?").find(t)?.let {
+    ISO_DATE.find(t)?.let {
         val g = it.groupValues
-        return make(g[1].toInt(), g[2].toInt(), g[3].toInt(), g[4], g[5], g[6])
+        return make(g[1].toInt(), g[3].toInt(), g[4].toInt(), g[5].takeIf { h -> h.isNotEmpty() }?.toInt(), g[6], g[7])
     }
-    Regex("^(\\d{1,2})\\s+([A-Za-z]{3})[A-Za-z]*\\.?,?\\s+(\\d{4})(?:,?\\s+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?").find(t)?.let {
+    NUMERIC_DATE.find(t)?.let {
+        val g = it.groupValues
+        val monthFirst = g[2] != "." && order == DateOrder.MONTH_FIRST
+        var hour = g[5].takeIf { h -> h.isNotEmpty() }?.toInt()
+        if (hour != null && g[8].isNotEmpty()) {
+            if (hour !in 1..12) return null
+            hour = hour % 12 + if (g[8].lowercase() == "p") 12 else 0
+        }
+        return make(g[4].toInt(), if (monthFirst) g[1].toInt() else g[3].toInt(), if (monthFirst) g[3].toInt() else g[1].toInt(), hour, g[6], g[7])
+    }
+    NAMED_DATE.find(t)?.let {
         val g = it.groupValues
         val month = MONTHS.indexOf(g[2].lowercase()) + 1
-        return if (month == 0) null else make(g[3].toInt(), month, g[1].toInt(), g[4], g[5], g[6])
+        return if (month == 0) null else make(g[3].toInt(), month, g[1].toInt(), g[4].takeIf { h -> h.isNotEmpty() }?.toInt(), g[5], g[6])
     }
     return null
+}
+
+/**
+ * Which order the file's `12/10/2026`-style dates are in, from the dates themselves (IP-5): a first number over 12 is a day, a second number over 12 is a
+ * day too. A file whose every such date fits both readings is not guessed: [forced] if the user has answered, else day first, with the question to put to
+ * them (the first date that reads two ways, and both of its readings) returned alongside.
+ */
+private fun guessDateOrder(cells: List<String>, forced: DateOrder?): Pair<DateOrder, DateAmbiguity?> {
+    var dayFirst = 0
+    var monthFirst = 0
+    var sample: Triple<String, Int, Int>? = null
+    var sampleYear = 0
+    for (raw in cells) {
+        val m = NUMERIC_DATE.find(raw.trim()) ?: continue
+        if (m.groupValues[2] == ".") continue
+        val a = m.groupValues[1].toInt()
+        val b = m.groupValues[3].toInt()
+        if (a > 12) dayFirst++ else if (b > 12) monthFirst++ else if (a != b && sample == null) { sample = Triple(raw.trim(), a, b); sampleYear = m.groupValues[4].toInt() }
+    }
+    val proven = dayFirst > 0 || monthFirst > 0
+    val order = forced ?: when {
+        monthFirst > dayFirst -> DateOrder.MONTH_FIRST
+        else -> DateOrder.DAY_FIRST
+    }
+    val ask = if (proven || sample == null) null else {
+        val (text, a, b) = sample
+        DateAmbiguity(text, LocalDate.of(sampleYear, b, a), LocalDate.of(sampleYear, a, b), order)
+    }
+    return order to ask
 }
 
 /** The effort as Clean keeps it (6 to 10 in half steps), from an RPE, a RIR, or a column that holds either. */
@@ -250,19 +315,19 @@ private class Draft(var start: LocalDateTime, var hasTime: Boolean, val name: St
  * Reads [text] (a file [detectFormat] knows) into workouts. [lbs] says what an unlabelled weight column is in. Workouts come out
  * in date order with unique start times, since Clean keys a workout by its start. [zone] places openGym's epoch times.
  */
-fun parseForeign(text: String, lbs: Boolean, zone: TimeZone = TimeZone.currentSystemDefault()): ForeignImport {
+fun parseForeign(text: String, lbs: Boolean, zone: TimeZone = TimeZone.currentSystemDefault(), dateOrder: DateOrder? = null): ForeignImport {
     val t = text.removePrefix("﻿")
     return when (val source = detectFormat(t)) {
         ImportSource.OPENGYM -> parseOpenGym(t, zone)
         ImportSource.STRONG -> throw CsvFormatException("A Strong export is read as it is, not through here")
         ImportSource.UNKNOWN -> throw CsvFormatException("Clean does not know this file")
-        else -> parseTable(source, tableOf(t)!!, lbs)
+        else -> parseTable(source, tableOf(t)!!, lbs, dateOrder)
     }
 }
 
 private const val DEFAULT_NAME = "Workout"
 
-private fun parseTable(source: ImportSource, t: Table, lbs: Boolean): ForeignImport {
+private fun parseTable(source: ImportSource, t: Table, lbs: Boolean, dateOrder: DateOrder?): ForeignImport {
     val date = t.col(*DATE_COLUMNS)
     val exercise = t.col(*EXERCISE_COLUMNS)
     val reps = t.col(*REPS_COLUMNS)
@@ -285,15 +350,20 @@ private fun parseTable(source: ImportSource, t: Table, lbs: Boolean): ForeignImp
     val end = t.col("end_time")
     val hevy = source == ImportSource.HEVY
     val skipped = LinkedHashMap<String, Int>()
-    fun skip(reason: String) { skipped[reason] = (skipped[reason] ?: 0) + 1 }
+    val examples = LinkedHashMap<String, String>()
+    fun skip(reason: String, example: String? = null) {
+        skipped[reason] = (skipped[reason] ?: 0) + 1
+        if (example != null && reason !in examples) examples[reason] = example
+    }
 
+    val (order, ambiguity) = if (date < 0) DateOrder.DAY_FIRST to null else guessDateOrder(t.rows.mapNotNull { it.getOrNull(date) }, dateOrder)
     val drafts = LinkedHashMap<String, Draft>()
     for (r in t.rows) {
         fun cell(i: Int): String? = if (i >= 0) r.getOrNull(i) else null
-        val parsed = cell(date)?.let(::foreignDate)
-        if (parsed == null) { skip("the date could not be read"); continue }
+        val parsed = cell(date)?.let { foreignDate(it, order) }
+        if (parsed == null) { skip(UNREADABLE_DATE_REASON, cell(date)); continue }
         val name = cell(exercise)
-        if (name.isNullOrBlank()) { skip("no exercise name"); continue }
+        if (name.isNullOrBlank()) { skip("no exercise name", cell(date)); continue }
 
         val weightKg = number(cell(kg)) ?: number(cell(lb))?.let(::lbToKg) ?: number(cell(plain))?.let { if (lbs) lbToKg(it) else it }
         val repCount = number(cell(reps))?.let { jRound(it).toInt() }
@@ -302,13 +372,13 @@ private fun parseTable(source: ImportSource, t: Table, lbs: Boolean): ForeignImp
             val unit = cell(distanceUnit)?.trim()?.lowercase() ?: "km"
             it * if (unit.startsWith("mi")) 1609.344 else if (unit == "m" || unit.startsWith("meter") || unit.startsWith("metre")) 1.0 else 1000.0
         }
-        if ((repCount == null || repCount == 0) && secs == null && metres == null) { skip("no reps, time or distance"); continue }
+        if ((repCount == null || repCount == 0) && secs == null && metres == null) { skip("no reps, time or distance", listOfNotNull(name, cell(date)).joinToString(", ")); continue }
         val set = ForeignSet(setType(cell(kindCol), cell(warmup)), weightKg, repCount?.takeIf { it > 0 }, secs, metres, effort(cell(rpe), cell(rir), cell(mixed)))
 
         val title = cell(workout)
         val key = if (hevy) "${title}\u0000${cell(date)}" else "${parsed.first.toLocalDate()}\u0000${title ?: ""}"
         val draft = drafts.getOrPut(key) {
-            val length = if (hevy) foreignDate(cell(end) ?: "")?.let { Duration.between(parsed.first, it.first).seconds.coerceAtLeast(0) } else clockSeconds(cell(duration))?.toLong()
+            val length = if (hevy) foreignDate(cell(end) ?: "", order)?.let { Duration.between(parsed.first, it.first).seconds.coerceAtLeast(0) } else clockSeconds(cell(duration))?.toLong()
             Draft(parsed.first, parsed.second, title?.takeIf { it.isNotBlank() } ?: DEFAULT_NAME, length ?: 0)
         }
         // Rows of one workout that carry clock times give it the earliest of them; without any it starts at midnight.
@@ -328,7 +398,7 @@ private fun parseTable(source: ImportSource, t: Table, lbs: Boolean): ForeignImp
         while (!used.add(start)) start = start.plusMinutes(1)
         ForeignWorkout(start, d.name, d.duration, d.blocks.mapIndexed { i, b -> ForeignBlock(b.first, d.notes[i], b.second) })
     }
-    return ForeignImport(source, workouts, emptyList(), skipped)
+    return ForeignImport(source, workouts, emptyList(), skipped, ambiguity, examples)
 }
 
 // --- openGym's backup ---
@@ -395,4 +465,33 @@ fun toRows(import: ForeignImport): List<WorkoutRow> = import.workouts.flatMapInd
             NewBlock(b.exercise, b.notes.map(::NewNote) + b.sets.map { NewSet(it.type, it.weightKg, it.reps, it.seconds, it.distanceMeters, it.rpe) })
         },
     )
+}
+
+/**
+ * A Strong export that is no longer exactly as Strong wrote it (Rohan, 2026-12-15: saved from the share sheet through another app, it failed
+ * with "Record 1: field does not start with a quote"): a byte-order mark, Windows line endings, quotes dropped, `,` instead of `;`. Read by
+ * [readCsv] and Strong's column names, each cell's text kept exactly; a file without the "Workout #" column gets one numbered by date.
+ * [WorkoutCsv.parse] stays the strict reader for a file as Strong wrote it.
+ */
+fun readStrongLoosely(text: String): List<WorkoutRow> {
+    val records = readCsv(text).filter { r -> r.any { it.isNotEmpty() } }
+    val head = records.firstOrNull()?.map { it.trim().lowercase() } ?: throw CsvFormatException("The file is empty")
+    fun at(vararg names: String) = names.firstNotNullOfOrNull { n -> head.indexOf(n).takeIf { it >= 0 } } ?: -1
+    val number = at("workout #")
+    val date = at("date")
+    val exercise = at("exercise name")
+    val order = at("set order")
+    val weight = at("weight (kg)", "weight")
+    if (date < 0 || exercise < 0 || order < 0) throw CsvFormatException("This Strong file has no Date, Exercise Name or Set Order column")
+    if (weight < 0 && head.any { it.startsWith("weight") }) throw CsvFormatException("This Strong file has its weights in pounds; export it from Strong in kilograms")
+    val cols = listOf(at("workout name"), at("duration (sec)", "duration"), at("reps"), at("rpe"), at("distance (meters)", "distance"), at("seconds"), at("notes"), at("workout notes"))
+    val rows = records.drop(1)
+    fun cell(r: List<String>, i: Int) = if (i < 0) "" else r.getOrElse(i) { "" }
+    val numbers = if (number >= 0) null else rows.map { cell(it, date) }.distinct().sorted().withIndex().associate { (i, d) -> d to (i + 1).toString() }
+    return rows.map { r ->
+        WorkoutRow(
+            numbers?.get(cell(r, date)) ?: cell(r, number), cell(r, date), cell(r, cols[0]), cell(r, cols[1]), cell(r, exercise), cell(r, order),
+            cell(r, weight), cell(r, cols[2]), cell(r, cols[3]), cell(r, cols[4]), cell(r, cols[5]), cell(r, cols[6]), cell(r, cols[7]),
+        )
+    }
 }

@@ -22,24 +22,42 @@ data class TrainingSplit(val push: Int, val pull: Int, val legs: Int) {
 }
 
 /**
- * The split of the working sets of [workouts] done on or after [since] (`YYYY-MM-DD`) between push, pull and legs. A set counts once, shared
- * equally between the groups of the exercise's main muscles ([primaryOf]); an exercise with no main muscle in a group is left out. Null when
- * nothing counts. The percents are rounded by largest remainder so they add up to 100.
+ * The working sets of each group from [since] up to, not including, [until] (`YYYY-MM-DD`, null for today on): a set counts once, shared
+ * equally between the groups of the exercise's main muscles ([primaryOf]); an exercise with no main muscle in a group is left out.
+ * [exercises] is what each group's sets came from, most sets first.
  */
-fun trainingSplit(workouts: List<Workout>, since: String, primaryOf: (String) -> Set<Muscle>): TrainingSplit? {
+class SplitSets(val sets: DoubleArray, val exercises: Map<SplitGroup, List<Pair<String, Double>>>) {
+    fun of(group: SplitGroup) = sets[group.ordinal]
+    val total get() = sets.sum()
+
+    /** The percents, rounded by largest remainder so they add up to 100; null when nothing counts. */
+    fun shares(): TrainingSplit? {
+        val sum = total
+        if (sum <= 0.0) return null
+        val exact = sets.map { it / sum * 100 }
+        val floors = exact.map { it.toInt() }.toIntArray()
+        var left = 100 - floors.sum()
+        for (i in exact.indices.sortedByDescending { exact[it] - floors[it] }) if (left-- > 0) floors[i]++
+        return TrainingSplit(floors[0], floors[1], floors[2])
+    }
+}
+
+fun splitSets(workouts: List<Workout>, since: String, until: String? = null, primaryOf: (String) -> Set<Muscle>): SplitSets {
     val totals = DoubleArray(3)
+    val each = SplitGroup.entries.associateWith { HashMap<String, Double>() }
     val groups = HashMap<String, List<SplitGroup>>()
-    for (w in workouts) if (w.day >= since) for (b in w.blocks) {
+    for (w in workouts) if (w.day >= since && (until == null || w.day < until)) for (b in w.blocks) {
         val sets = b.workingSets
         if (sets == 0) continue
         val g = groups.getOrPut(b.exercise) { primaryOf(b.exercise).mapNotNull(::splitGroupOf).distinct() }
-        for (x in g) totals[x.ordinal] += sets.toDouble() / g.size
+        for (x in g) {
+            val share = sets.toDouble() / g.size
+            totals[x.ordinal] += share
+            each.getValue(x).let { it[b.exercise] = (it[b.exercise] ?: 0.0) + share }
+        }
     }
-    val sum = totals.sum()
-    if (sum <= 0.0) return null
-    val exact = totals.map { it / sum * 100 }
-    val floors = exact.map { it.toInt() }.toIntArray()
-    var left = 100 - floors.sum()
-    for (i in exact.indices.sortedByDescending { exact[it] - floors[it] }) if (left-- > 0) floors[i]++
-    return TrainingSplit(floors[0], floors[1], floors[2])
+    return SplitSets(totals, each.mapValues { (_, m) -> m.entries.sortedByDescending { it.value }.map { it.key to it.value } })
 }
+
+/** The split of the working sets of [workouts] done on or after [since] (`YYYY-MM-DD`): [splitSets] as percents that add up to 100. */
+fun trainingSplit(workouts: List<Workout>, since: String, primaryOf: (String) -> Set<Muscle>): TrainingSplit? = splitSets(workouts, since, null, primaryOf).shares()

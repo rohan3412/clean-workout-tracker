@@ -63,7 +63,7 @@ fun exerciseGoalProgress(
     }
     val best = recordsOf(sessions, rule, loadType, bodyweightAt).estimated1Rm?.value ?: 0.0
     if (reached) return GoalProgress(1.0, true, null)
-    val points = progressOf(sessions, rule, loadType, bodyweightAt).mapNotNull { p -> p.estimated1Rm?.let { LocalDate.parse(p.date.take(10)) to it } }
+    val points = progressOf(sessions, rule, loadType, bodyweightAt).mapNotNull { p -> p.estimated1Rm?.let { LocalDate.parse(workoutDay(p.date)) to it } }
     return GoalProgress((best / target).coerceIn(0.0, 1.0), false, projectDate(points, target, today))
 }
 
