@@ -103,7 +103,7 @@ fun DeltaChip(text: String, rose: Boolean, spoken: String? = null, modifier: Mod
 }
 
 /** One of the three smaller figures under a page's hero: [delta] against what came before, when there is something to compare with. */
-class HeroStat(val label: String, val value: String, val delta: String?, val rose: Boolean, val spoken: String? = null)
+class HeroStat(val label: String, val value: String, val delta: String?, val rose: Boolean, val spoken: String? = null, val note: String? = null)
 
 /** B3 (UX-2): a workouts change as a chip says it; under half a workout it is noise and not shown. */
 fun workoutsDelta(diff: Double): String? = signed(diff).takeIf { it != "0" }
@@ -134,7 +134,10 @@ fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             for (s in stats) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Caption(s.label)
-                Text(s.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text(s.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (s.note != null) Text(s.note, Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
                 if (s.delta != null && s.delta != "0" && s.delta != clean.core.percentText(0)) DeltaChip(heroChipText(s.delta, statVersus), s.rose, spoken = s.spoken)
             }
         }
@@ -424,9 +427,38 @@ fun RankedRow(rank: Int, name: String, figure: String, fraction: Float, spoken: 
     }
 }
 
-/** B3 (UX-20): the PRs figure on a hero: the whole count, with "+ 1 side" when one side of a round counted a half ("3 + 1 side"), never "3.5". */
-fun prsFigure(count: Double): String {
-    val whole = kotlin.math.floor(count)
-    val side = count - whole >= 0.5
-    return if (!side) shortNumber(whole) else if (whole == 0.0) "1 side" else "${shortNumber(whole)} + 1 side"
+/** B3 (UX-20): the PRs figure on a hero: the whole count (the half a side counts is [prsSideNote]), never "3.5". */
+fun prsFigure(count: Double): String = shortNumber(kotlin.math.floor(count))
+
+/**
+ * B3 (UX-7): a change since something, with the baseline written as what it is: "−0.9 kg vs a month ago (16 Nov)" or, when it is the entry before,
+ * "−1.55 kg vs last weigh-in (14 Dec)". [moved] is null for no change. The date has its year when it is not this one. Home, the weight page, the
+ * measurements and Profile all use it, so one weight is never two unexplained changes.
+ */
+fun weightChangeLine(moved: String?, base: LocalDate, today: LocalDate, previousEntry: Boolean, noun: String = "weigh-in"): String {
+    val date = base.format(LocalePattern(if (base.year == today.year) "d MMM" else "d MMM yyyy"))
+    return "${moved ?: "no change"} ${if (previousEntry) "vs last $noun" else "vs a month ago"} ($date)"
 }
+
+/** B3 (UX-30): the weight page's smoothed value; "Trend" is the slope's word no longer. */
+fun smoothedWeightLine(figure: String, unit: String) = "Smoothed weight $figure $unit".trim()
+
+/** B3 (UX-30): which line of the weight chart is which. */
+const val WEIGHT_LEGEND = "Dashed: each weigh-in. Solid: the trend."
+
+/** B3 (UX-28): the Body page's notice about exercises with no muscles, agreeing with its count. */
+fun unsetExercisesLine(n: Int) =
+    if (n == 1) "1 of your exercises is not in the library and its name gave no clue, so it is missing from the figure."
+    else "$n of your exercises are not in the library and their names gave no clue, so they are missing from the figure."
+
+/** B3 (UX-29): the ends and the middle of the Sides scale (the colours are unchanged). */
+val SIDES_LEGEND = listOf("left stronger", "even", "right stronger")
+
+/** B3 (UX-32): fewer than four readings are not a trend; two would draw a straight line. */
+fun showsMeasurementSparkline(readings: Int) = readings >= 4
+
+/** B3 (UX-27): what a muscle page says of a muscle with no sets, in place of fatigue and retained-strength rows that would read as broken. */
+fun neverTrainedLine(label: String) = "You have not trained the ${label.lowercase()} yet."
+
+/** B3 (UX-20): the small note beside the hero's PRs count when one side of a round counted a half; the count itself stays whole so it fits at 360 dp. */
+fun prsSideNote(count: Double): String? = if (count - kotlin.math.floor(count) >= 0.5) "+ 1 side" else null

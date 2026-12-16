@@ -309,7 +309,7 @@ private fun BodySection(model: AppModel) {
             val change = before?.let { b ->
                 val d = (last.value.toDoubleOrNull() ?: return@let "") - (b.value.toDoubleOrNull() ?: return@let "")
                 val text = shortNumber(roundHalfUp(d * 10) / 10.0)
-                "${if (d > 0) "+" else ""}$text since ${parseDate(b.date)?.toLocalDate()?.format(SHORT_DAY) ?: b.date}"
+                parseDate(b.date)?.toLocalDate()?.let { day -> weightChangeLine(if (text == "0" || text == "-0") null else (if (d > 0) "+" else "") + text, day, LocalDate.now(), true, "reading") } ?: ""
             }.orEmpty()
             ValueRow(label, "${shown(last, unit)} $fileUnit".trim(), change) { model.open(Screen.MeasurementDetail(file.name)) }
         }
@@ -345,12 +345,7 @@ private fun WeightCard(model: AppModel, weights: List<Pair<LocalDate, Double>>, 
     val recent = weights.filter { it.first >= LocalDate.now().minusDays(30) }
     // As Home's tile: from the first weigh-in of the last 30 days; with only one in that time, from the one before it.
     val base = if (recent.size >= 2) recent.first() else weights.getOrNull(weights.size - 2)
-    val moved = base?.let { showWeight(current.second - it.second, unit) }
-    val change = when {
-        base == null -> null
-        moved == "0" || moved == "-0" -> "no change since ${base.first.format(SHORT_DAY)}"
-        else -> "${if (current.second > base.second) "+" else ""}$moved since ${base.first.format(SHORT_DAY)}"
-    }
+    val change = base?.let { homeWeightLine(current.second - it.second, unit, it.first, LocalDate.now(), recent.size < 2) }
     Tile("Weight", Modifier.fillMaxWidth(), "profile:weight", onClick = { model.open(Screen.MeasurementDetail("weight.csv")) }) {
         TileNumberAdd("Log body weight", { logging = true }, { origin[0] = it }) { TileNumber(showWeight(current.second, unit), unit, "tile:profile:weight") }
         TileLine(listOfNotNull(change, goal?.let { "goal ${showWeight(it.targetKg, unit)}" }).joinToString(" · "))
