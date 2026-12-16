@@ -72,8 +72,11 @@ interface Platform {
     /** The phone's own "Remove animations" setting; read again each time the app comes to the front. */
     val systemAnimationsOff: Boolean
 
-    /** Whether the notification permission is held (or not needed, before Android 13). */
+    /** Whether the app's notifications reach the user: the permission is held (or not needed, before Android 13) and they are not switched off in the phone's settings. */
     val notificationsPermitted: Boolean
+
+    /** Opens the phone's settings page for this app's notifications. */
+    fun openNotificationSettings()
 
     /** The longer side of the screen in pixels, the size a photo is decoded to for full-screen viewing. */
     val screenLongSidePx: Int

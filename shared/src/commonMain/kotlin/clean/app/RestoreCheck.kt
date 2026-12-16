@@ -64,7 +64,9 @@ fun RestoreCheckScreen(model: AppModel) {
     var asked by remember { mutableStateOf<List<Missing>?>(null) }
     var left by remember { mutableStateOf(emptySet<Missing>()) }
     var again by remember { mutableIntStateOf(0) }
-    LaunchedEffect(model.loaded, options, again) {
+    // Android stops showing its prompt after two refusals, so after one the button goes to the phone's settings instead.
+    var refused by remember { mutableStateOf(false) }
+    LaunchedEffect(model.loaded, options, again, model.permissionChecks) {
         if (!model.loaded || options.isEmpty()) return@LaunchedEffect
         val rows = asked ?: Missing.entries.filter { isMissing(it, platform, options) }
         if (asked == null) {
@@ -76,7 +78,7 @@ fun RestoreCheckScreen(model: AppModel) {
         asked = rows
     }
     val notifications = platform.rememberNotificationPermissionRequest { granted ->
-        if (!granted) model.message = "Not allowed. It can be allowed in the phone's settings"
+        if (!granted) refused = true
         again++
     }
     val health = platform.rememberHealthPermissionRequest(false) { again++ }
@@ -104,9 +106,10 @@ fun RestoreCheckScreen(model: AppModel) {
                         value = if (item !in left) "Done" else null,
                         trailing = item.action?.takeIf { item in left }?.let { label ->
                             {
-                                SmallButton(label, {
+                                val toSettings = item == Missing.NOTIFICATIONS && refused
+                                SmallButton(if (toSettings) "Open settings" else label, {
                                     when (item) {
-                                        Missing.NOTIFICATIONS -> notifications()
+                                        Missing.NOTIFICATIONS -> if (toSettings) platform.openNotificationSettings() else notifications()
                                         Missing.HEALTH -> health()
                                         Missing.STEPS -> steps()
                                         Missing.FOLDER -> folder()

@@ -1374,6 +1374,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         get() = notice?.text
         set(value) { notice = value?.let { Notice(it) } }
 
+    /** Counts up when the phone's notification permission may have changed (the app came back, a permission prompt was answered), so it is read again. */
+    var permissionChecks by mutableStateOf(0)
+        private set
+
+    /** The answer to a permission prompt; a refusal says [refused] with the way to the phone's settings, since Android stops asking after the second one. */
+    fun notificationsAnswered(granted: Boolean, refused: String) {
+        permissionChecks++
+        if (!granted) notice = Notice(refused, "Open settings") { platform.openNotificationSettings() }
+    }
+
     /** Whether "Back up now" (Settings, Data) is running. Kept here, so leaving the page does not stop a backup half way. */
     var backingUpNow by mutableStateOf(false)
         private set
@@ -2617,6 +2627,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     fun onStarted() {
         clock.started = true
+        permissionChecks++
         refreshToday()
         refreshSteps()
         syncAlerts()

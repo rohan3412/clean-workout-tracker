@@ -133,7 +133,11 @@ class AndroidPlatform(private val app: Application) : Platform {
     override val systemAnimationsOff: Boolean
         get() = android.provider.Settings.Global.getFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     override val notificationsPermitted: Boolean
-        get() = Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        get() = (Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+    override fun openNotificationSettings() {
+        app.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
     override val screenLongSidePx: Int get() = app.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }
 
     override fun log(message: String) { Log.i("Clean", message) }
@@ -203,7 +207,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     @Composable
     override fun rememberNotificationPermissionRequest(onResult: (Boolean) -> Unit): () -> Unit {
-        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onResult(it) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onResult(it && notificationsPermitted) }
         return { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 
