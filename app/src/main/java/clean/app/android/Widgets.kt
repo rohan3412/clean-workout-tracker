@@ -301,20 +301,23 @@ private val WIDGETS: List<CleanWidget> = listOf(WeekWidget(), StartWidget(), Las
  * The launcher icon's shortcuts: Start, Resume (while a workout runs) and Log weight. Start names the template the Today card
  * would start, Resume shows only while a workout runs, Log bodyweight opens the weight ruler. The links are the app's own, `clean://`.
  */
-private fun applyShortcuts(context: Context, data: WidgetData) {
+internal fun applyShortcuts(context: Context, data: WidgetData) {
     val next = upNext(data)
     val named = next[3].isNotEmpty()
     fun open(link: Uri?, action: String?): Intent = Intent(Intent.ACTION_VIEW, link, context, MainActivity::class.java).also { if (action != null) it.putExtra("widget", action) }
     // Shortcuts name the launcher activity they belong to: the icon alias that is enabled now (AppIcon), since a disabled alias takes its shortcuts with it.
     val activity = AppIcon.enabledComponent(context)
     fun build(kind: ShortcutKind, rank: Int): ShortcutInfo {
+        // Some launchers show only the short label, and a bare "Pull" beside the app icon is unclear: "Start Pull" when it fits in 24 (B4, WN-26).
         val (short, long, intent) = when (kind) {
-            ShortcutKind.START -> Triple(if (named) next[1].take(24) else "Start workout", if (named) "Start ${next[1]}".take(40) else "Start workout", open(null, if (named) next[3] else "start"))
+            ShortcutKind.START -> Triple(if (named) "Start ${next[1]}".takeIf { it.length <= 24 } ?: next[1].take(24) else "Start workout", if (named) "Start ${next[1]}".take(40) else "Start workout", open(null, if (named) next[3] else "start"))
             ShortcutKind.RESUME -> Triple("Resume workout", "Resume workout", open(Uri.parse("clean://resume"), null))
             ShortcutKind.WEIGHT -> Triple("Log bodyweight", "Log bodyweight", open(Uri.parse("clean://weight"), null))
         }
+        // One glyph each, so the long-press menu is not three copies of the app icon (B4, WN-10).
+        val glyph = when (kind) { ShortcutKind.START -> R.drawable.ic_shortcut_start; ShortcutKind.RESUME -> R.drawable.ic_shortcut_resume; ShortcutKind.WEIGHT -> R.drawable.ic_shortcut_weight }
         return ShortcutInfo.Builder(context, kind.key).setShortLabel(short).setLongLabel(long).setRank(rank).setActivity(activity)
-            .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher)).setIntent(intent).build()
+            .setIcon(Icon.createWithResource(context, glyph)).setIntent(intent).build()
     }
     val manager = context.getSystemService(ShortcutManager::class.java) ?: return
     manager.dynamicShortcuts = shortcutsShown(data.inProgress).mapIndexed { rank, kind -> build(kind, rank) }

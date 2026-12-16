@@ -232,16 +232,17 @@ fun SettingsScreen(model: AppModel) {
     }
     // Asked once, when the background alert for a rest is switched on; if it is refused the switch stays off.
     val askNotifications = platform.rememberNotificationPermissionRequest { granted ->
-        if (granted) model.setOption("rest.background", "on") else model.message = "Notifications are not allowed, so nothing will alert you in the background"
+        if (granted) model.setOption("rest.background", "on")
+        model.notificationsAnswered(granted, "Notifications are not allowed, so nothing will alert you in the background")
     }
     // The same, when the workout notification is switched on; refused, it stays off.
     val askWorkoutNotice = platform.rememberNotificationPermissionRequest { granted ->
         model.setOption("workout.notif", if (granted) "on" else "off")
-        if (!granted) model.message = "Notifications are not allowed, so the workout will not show on the lock screen"
+        model.notificationsAnswered(granted, "Notifications are not allowed, so the workout will not show on the lock screen")
     }
     // And when the first day of a workout reminder is chosen; refused, the days are kept but nothing can be shown.
     val askReminder = platform.rememberNotificationPermissionRequest { granted ->
-        if (!granted) model.message = "Notifications are not allowed, so the reminders cannot be shown"
+        model.notificationsAnswered(granted, "Notifications are not allowed, so the reminders cannot be shown")
     }
 
     // Round 37: a main page of nine rows, each with what it is set to now; each opens one short page, with jump chips when it has three groups or more.
@@ -607,6 +608,8 @@ fun SettingsScreen(model: AppModel) {
                             else if (!platform.notificationsPermitted) askNotifications()
                             else model.setOption("rest.background", "on")
                         }
+                        NotificationsOffRow(model, model.flag("rest.background", false))
+                        ExactAlarmRow(model, model.flag("rest.background", false))
                         Toggle(model, "rest.return", "Go back to the workout when the rest ends")
                     }
                 }
@@ -759,6 +762,7 @@ fun SettingsScreen(model: AppModel) {
                         else if (!platform.notificationsPermitted) askWorkoutNotice()
                         else model.setOption("workout.notif", "on")
                     }
+                    NotificationsOffRow(model, clean.core.workoutNotifOn(stored["workout.notif"]))
                     // Workout-day reminders: off until a day is chosen.
                     val remindDays = clean.core.parseRemindDays(stored["remind.days"])
                     val remindAt = clean.core.parseClock(stored["remind.time"]) ?: clean.core.REMIND_DEFAULT_TIME
@@ -774,6 +778,7 @@ fun SettingsScreen(model: AppModel) {
                     if (remindDays.isNotEmpty()) SettingsRow("Reminder time", summary = "Not on a day you have already trained", value = clean.core.clockText(remindAt), onClick = {
                         platform.pickTime(remindAt / 60, remindAt % 60) { hour, minute -> model.setOption("remind.time", clean.core.clockText(hour * 60 + minute)) }
                     }, chevron = true)
+                    NotificationsOffRow(model, remindDays.isNotEmpty())
                     var plateUnit by remember { mutableStateOf<String?>(null) }
                     val unit = profile?.unit ?: "kg"
                     SettingsRow("Bar and plates", summary = "Your own bar and plates, for the plate calculator in a barbell set's menu", onClick = { plateUnit = unit }, chevron = true)
@@ -1109,6 +1114,22 @@ private suspend fun exportBytes(model: AppModel, profileId: Long, kind: ExportKi
             else -> exportPlainCsv(buildWorkouts(rows), model.oneRm.value)
         }.encodeToByteArray()
     }
+}
+
+/** Under a switch that needs notifications, while it is [on] and the phone has the app's notifications off: says so, and a tap opens the phone's settings. */
+@Composable
+private fun NotificationsOffRow(model: AppModel, on: Boolean) {
+    val platform = LocalPlatform.current
+    val permitted = remember(model.permissionChecks, on) { platform.notificationsPermitted }
+    if (on && !permitted) SettingsRow("Open notification settings", summary = "Notifications are off for Clean in the phone's settings", onClick = { platform.openNotificationSettings() }, chevron = true)
+}
+
+/** On Android 12 and 12L, while the background rest alert is [on] and exact alarms are not allowed: says the alert may come late, and a tap opens the phone's page to allow them. */
+@Composable
+private fun ExactAlarmRow(model: AppModel, on: Boolean) {
+    val platform = LocalPlatform.current
+    val blocked = remember(model.permissionChecks, on) { platform.exactAlarmsBlocked }
+    if (on && blocked) SettingsRow("Allow exact rest alarms", summary = "Without it the rest alert can come minutes late", onClick = { platform.openExactAlarmSettings() }, chevron = true)
 }
 
 /** A switch row for an on/off option stored under [key]; [about] is a short line under the title, [enabled] false greys it and takes no tap. */

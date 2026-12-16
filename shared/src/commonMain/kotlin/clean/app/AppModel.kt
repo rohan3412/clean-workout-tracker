@@ -628,7 +628,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         override fun buzz(kind: Haptic) = this@AppModel.buzz(kind)
         override fun pulse(millis: Long) = platform.pulse(millis)
         override fun bell(tone: RestTone) = platform.bell(tone)
-        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent)
+        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent, buzz, tone)
         override fun cancelRestAlert() = platform.cancelRestAlert()
         override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest?, afterRest: Boolean) = platform.postWorkoutNotice(name, since, text, rest, afterRest)
         override fun cancelWorkoutNotice() = platform.cancelWorkoutNotice()
@@ -1378,6 +1378,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var message: String?
         get() = notice?.text
         set(value) { notice = value?.let { Notice(it) } }
+
+    /** Counts up when the phone's notification permission may have changed (the app came back, a permission prompt was answered), so it is read again. */
+    var permissionChecks by mutableStateOf(0)
+        private set
+
+    /** The answer to a permission prompt; a refusal says [refused] with the way to the phone's settings, since Android stops asking after the second one. */
+    fun notificationsAnswered(granted: Boolean, refused: String) {
+        permissionChecks++
+        if (!granted) notice = Notice(refused, "Open settings") { platform.openNotificationSettings() }
+    }
 
     /** Whether "Back up now" (Settings, Data) is running. Kept here, so leaving the page does not stop a backup half way. */
     var backingUpNow by mutableStateOf(false)
@@ -2625,6 +2635,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     fun onStarted() {
         clock.started = true
+        permissionChecks++
         refreshToday()
         refreshSteps()
         syncAlerts()

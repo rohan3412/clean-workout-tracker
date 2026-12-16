@@ -72,8 +72,17 @@ interface Platform {
     /** The phone's own "Remove animations" setting; read again each time the app comes to the front. */
     val systemAnimationsOff: Boolean
 
-    /** Whether the notification permission is held (or not needed, before Android 13). */
+    /** Whether the app's notifications reach the user: the permission is held (or not needed, before Android 13) and they are not switched off in the phone's settings. */
     val notificationsPermitted: Boolean
+
+    /** Opens the phone's settings page for this app's notifications. */
+    fun openNotificationSettings()
+
+    /** True on Android 12 and 12L while exact alarms are not allowed: a rest alert is then set inexact and may come minutes late. False everywhere else, where nothing needs allowing. */
+    val exactAlarmsBlocked: Boolean
+
+    /** Opens the phone's page where exact alarms are allowed for this app. */
+    fun openExactAlarmSettings()
 
     /** The longer side of the screen in pixels, the size a photo is decoded to for full-screen viewing. */
     val screenLongSidePx: Int
@@ -151,7 +160,7 @@ interface Platform {
     // ---- Notifications and alarms
 
     /** Sets the alarms for a rest ending at [end] (clock milliseconds) and shows its countdown, for when the app is behind; with [inWorkoutNotice] the workout notification shows the countdown, so no notification of its own. [accent] is the look's accent (ARGB), passed in so the Android side need not read it from the database on the main thread (2026-12-09). */
-    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int)
+    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?)
     fun cancelRestAlert()
 
     /**

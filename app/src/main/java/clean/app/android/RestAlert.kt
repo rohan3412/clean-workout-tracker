@@ -44,6 +44,9 @@ object RestAlert {
     private const val RED_COLOUR = 0xFFE53935.toInt()
     /** The timer once the rest is over and it counts the time since. */
     internal const val GREY = 0xFF9AA0A6.toInt()
+    internal const val BUZZ = "buzz"
+    internal const val TONE = "tone"
+    internal const val ACCENT = "accent"
     internal const val ADD = "clean.app.REST_ADD"
     internal const val SKIP = "clean.app.REST_SKIP"
     /** Seconds the notification's "+15 s" adds. */
@@ -52,9 +55,14 @@ object RestAlert {
     var onAction: ((Boolean) -> Unit)? = null
     private const val RUNNING_ID = 7001
     private const val OVER_ID = 7002
-    /** A channel's sound cannot be changed once it is made, so the sound has a channel named by its tone; the first one, from before there was a choice, is taken away. */
-    private const val OLD_BELL_CHANNEL = "rest_over"
-    private fun bellChannel(tone: RestTone) = "rest_over_${tone.key}"
+    /**
+     * A channel's sound cannot be changed once it is made, so the sound has a channel named by its tone, and only the chosen tone's exists (B4, WN-9).
+     * Its importance is the ordinary one, not high: a high one slid the bell over the app (WN-21). A channel's importance cannot be changed either,
+     * which is why the id is new, and `rest_over` and `rest_over_<tone>` of the older versions are taken away.
+     */
+    private const val BELL_PREFIX = "rest_bell_"
+    private val OLD_BELL_PREFIXES = listOf("rest_over")
+    private fun bellChannel(tone: RestTone) = "$BELL_PREFIX${tone.key}"
     private const val QUIET_CHANNEL = "rest_running"
 
     /** The rest's timer colour: the look's accent, amber in the last 15 s, red in the last 5 s. */
@@ -89,18 +97,25 @@ object RestAlert {
     /** An alarm; it carries what the notification posted again at that moment needs, for when the app is gone. */
     private fun alarmFor(
         context: Context, action: String, end: Long, flags: Int, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false,
+        buzz: Boolean? = null, tone: RestTone? = null, accent: Int? = null,
     ): PendingIntent? =
         PendingIntent.getBroadcast(
             context, action.hashCode(),
-            Intent(context, RestAlertReceiver::class.java).setAction(action).putExtra("end", end).putExtra("key", key).putExtra("total", total).putExtra("next", next).putExtra("notice", inWorkoutNotice),
+            Intent(context, RestAlertReceiver::class.java).setAction(action).putExtra("end", end).putExtra("key", key).putExtra("total", total).putExtra("next", next).putExtra("notice", inWorkoutNotice)
+                .apply {
+                    // What the alarm needs to buzz, ring and colour the timer without the database (B4, WN-7); an alarm from an older version has none and the receiver reads them.
+                    if (buzz != null) putExtra(BUZZ, buzz).putExtra(TONE, tone?.key.orEmpty())
+                    if (accent != null) putExtra(ACCENT, accent)
+                },
             flags or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun channels(context: Context) {
+    private fun channels(context: Context, tone: RestTone? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.deleteNotificationChannel(OLD_BELL_CHANNEL)
-        for (tone in RestTone.entries) manager.createNotificationChannel(
-            NotificationChannel(bellChannel(tone), "Rest over: ${tone.label}", NotificationManager.IMPORTANCE_HIGH).apply {
+        val keep = tone?.let { bellChannel(it) }
+        for (channel in manager.notificationChannels) if (channel.id != keep && OLD_BELL_PREFIXES.plus(BELL_PREFIX).any { channel.id.startsWith(it) }) manager.deleteNotificationChannel(channel.id)
+        if (tone != null) manager.createNotificationChannel(
+            NotificationChannel(bellChannel(tone), "Rest over: ${tone.label}", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(Uri.parse("android.resource://${context.packageName}/${tone.raw}"), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 enableVibration(false)
             },
@@ -135,13 +150,13 @@ object RestAlert {
      * [total] the rest's length in seconds and [next] the next set in words; the buttons carry them for when the app is gone.
      * With [inWorkoutNotice] no notification of its own is shown, only the alarms.
      */
-    fun schedule(context: Context, end: Long, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false, accent: Int? = null) {
+    fun schedule(context: Context, end: Long, key: String? = null, total: Int = 0, next: String? = null, inWorkoutNotice: Boolean = false, accent: Int? = null, buzz: Boolean? = null, tone: RestTone? = null) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         val now = System.currentTimeMillis()
-        set(alarms, maxOf(now, end - 5000), alarmFor(context, COUNTDOWN, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice))
-        set(alarms, end, alarmFor(context, END, end, PendingIntent.FLAG_UPDATE_CURRENT))
+        set(alarms, maxOf(now, end - 5000), alarmFor(context, COUNTDOWN, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice, buzz, tone, accent))
+        set(alarms, end, alarmFor(context, END, end, PendingIntent.FLAG_UPDATE_CURRENT, buzz = buzz, tone = tone))
         // The timer turns amber 15 s before the end, if that is still to come.
-        if (end - 15_000 > now) set(alarms, end - 15_000, alarmFor(context, AMBER, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice))
+        if (end - 15_000 > now) set(alarms, end - 15_000, alarmFor(context, AMBER, end, PendingIntent.FLAG_UPDATE_CURRENT, key, total, next, inWorkoutNotice, accent = accent))
         else alarmFor(context, AMBER, 0, PendingIntent.FLAG_NO_CREATE)?.let { alarms.cancel(it); it.cancel() }
         // With the workout notification on, it carries the countdown and the buttons itself (WorkoutNotice), so there is only one notification.
         if (inWorkoutNotice) context.getSystemService(NotificationManager::class.java).cancel(RUNNING_ID) else post(context, end, key, total, next, accent)
@@ -234,7 +249,7 @@ object RestAlert {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel(RUNNING_ID)
         if (!manager.areNotificationsEnabled()) return
-        channels(context)
+        channels(context, tone)
         manager.notify(
             OVER_ID,
             builder(context, tone?.let { bellChannel(it) } ?: QUIET_CHANNEL).setContentTitle("Rest over").setContentText("Back to your workout.").setAutoCancel(true).setTimeoutAfter(60_000).build(),
@@ -264,13 +279,16 @@ class RestAlertReceiver : BroadcastReceiver() {
     }
 
     internal suspend fun handle(context: Context, intent: Intent) {
-        val dao = CleanDb.open(context).dao()
+        // Opened only when something below needs it: the buzz and the bell come first and do not (B4, WN-7), so a slow or broken database cannot delay or lose them.
+        val daoLazy = lazy { CleanDb.open(context).dao() }
+        val dao by daoLazy
+        val carried = intent.hasExtra(RestAlert.BUZZ)
         when (intent.action) {
             RestAlert.COUNTDOWN -> {
-                if (restEndOf(dao).vibrate) RestAlert.countdown(context, intent.getLongExtra("end", 0))
-                repost(context, dao, intent)
+                if (if (carried) intent.getBooleanExtra(RestAlert.BUZZ, true) else restEndOf(dao).vibrate) RestAlert.countdown(context, intent.getLongExtra("end", 0))
+                repost(context, daoLazy, intent)
             }
-            RestAlert.AMBER -> repost(context, dao, intent)
+            RestAlert.AMBER -> repost(context, daoLazy, intent)
             RestAlert.ADD, RestAlert.SKIP -> {
                 // The app is gone: the alarms and the stored rest are changed here.
                 val add = intent.action == RestAlert.ADD
@@ -283,7 +301,8 @@ class RestAlertReceiver : BroadcastReceiver() {
                 if (add && end > System.currentTimeMillis()) {
                     val shown = intent.getIntExtra("total", 0) + RestAlert.MORE
                     val next = intent.getStringExtra("next")
-                    RestAlert.schedule(context, end, key, shown, next, inWorkoutNotice = notice != null)
+                    val feel = restEndOf(dao)
+                    RestAlert.schedule(context, end, key, shown, next, inWorkoutNotice = notice != null, buzz = feel.vibrate, tone = if (feel.sound) RestTone.of(dao.get("rest.tone")) else null)
                     if (notice != null) WorkoutNotice.post(context, notice.name, notice.startMillis, null, rest = NoticeRest(end, key, shown, next))
                 } else if (notice != null) postPlain(context, dao, notice)
                 if (key != null) {
@@ -292,8 +311,10 @@ class RestAlertReceiver : BroadcastReceiver() {
                 }
             }
             RestAlert.END -> {
+                // The bell first, from what the alarm carries; only an alarm from an older version reads it from the database.
+                val tone = if (carried) RestTone.entries.firstOrNull { it.key == intent.getStringExtra(RestAlert.TONE) } else if (restEndOf(dao).sound) RestTone.of(dao.get("rest.tone")) else null
+                RestAlert.over(context, tone)
                 putRestOver(dao, intent.getLongExtra("end", System.currentTimeMillis()))
-                RestAlert.over(context, if (restEndOf(dao).sound) RestTone.of(dao.get("rest.tone")) else null)
                 // The workout notification goes back to its plain form.
                 noticeOf(dao)?.let { postPlain(context, dao, it) }
             }
@@ -320,14 +341,15 @@ class RestAlertReceiver : BroadcastReceiver() {
     }
 
     /** The rest's notification again, in the colour of the moment (amber, red); the same content and buttons, and no sound. */
-    private suspend fun repost(context: Context, dao: CleanDao, intent: Intent) {
+    private suspend fun repost(context: Context, daoLazy: Lazy<CleanDao>, intent: Intent) {
         val end = intent.getLongExtra("end", 0)
         if (end <= System.currentTimeMillis()) return
         val key = intent.getStringExtra("key")
         val total = intent.getIntExtra("total", 0)
         val next = intent.getStringExtra("next")
-        if (!intent.getBooleanExtra("notice", false)) { RestAlert.post(context, end, key, total, next); return }
-        noticeOf(dao)?.let { WorkoutNotice.post(context, it.name, it.startMillis, null, rest = NoticeRest(end, key, total, next)) }
+        val accent = if (intent.hasExtra(RestAlert.ACCENT)) intent.getIntExtra(RestAlert.ACCENT, 0) else null
+        if (!intent.getBooleanExtra("notice", false)) { RestAlert.post(context, end, key, total, next, accent); return }
+        noticeOf(daoLazy.value)?.let { WorkoutNotice.post(context, it.name, it.startMillis, null, rest = NoticeRest(end, key, total, next)) }
     }
 
     /** How a rest ends, read from the database (the app may not be running). */

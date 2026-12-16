@@ -57,6 +57,8 @@ import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityIsReduceTransparencyEnabled
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
+import platform.Foundation.NSURL
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIScreen
 import kotlin.experimental.ExperimentalNativeApi
@@ -95,6 +97,11 @@ class IosPlatform(private val host: IosHost) : Platform {
     override val solidGlassForced: Boolean get() = UIAccessibilityIsReduceTransparencyEnabled()
     override val systemAnimationsOff: Boolean get() = UIAccessibilityIsReduceMotionEnabled()
     override val notificationsPermitted: Boolean get() = notifications.permitted
+    override fun openNotificationSettings() = onMain {
+        NSURL.URLWithString(UIApplicationOpenSettingsURLString)?.let { UIApplication.sharedApplication.openURL(it, emptyMap<Any?, Any>(), null) }
+    }
+    override val exactAlarmsBlocked: Boolean get() = false
+    override fun openExactAlarmSettings() {}
     override val screenLongSidePx: Int get() = UIScreen.mainScreen.nativeBounds.useContents { maxOf(size.width, size.height).toInt() }
 
     override fun log(message: String) { println("Clean: $message") }
@@ -130,7 +137,7 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Notifications
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) {
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) {
         scope.launch {
             IosFeedback.prepare()
             notifications.scheduleRest(end, key, total, next, notifications.restTone())
