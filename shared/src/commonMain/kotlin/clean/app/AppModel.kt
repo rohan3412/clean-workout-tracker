@@ -257,6 +257,11 @@ data class DraftSet(
      * not known: of a left and right round, the half with the smaller number was done first.
      */
     val ticked: Long = 0,
+    /**
+     * The stored kilograms [weight] was filled from on the Correct page of a pound exercise (KB-14): the box shows the nearest half pound, so while
+     * [weight] still reads as that, saving writes these kilograms back and not the rounded pounds. Null for a set typed in Clean.
+     */
+    val keptKg: Double? = null,
 ) : DraftItem
 
 /** [superset] is a tag shared with the card next to it when the two are done in turn; it lives in the workout in progress and in templates, not in the CSV. */
@@ -386,7 +391,7 @@ data class Draft(
             JSONObject().put("exercise", b.exercise).also { o -> b.superset?.let { o.put("superset", it) }; if (b.targets.isNotEmpty()) o.put("targets", targetsJson(b.targets)); if (b.paired) o.put("paired", true) }.put("id", b.id).put("items", JSONArray(b.items.map { i ->
                 when (i) {
                     is DraftNote -> JSONObject().put("note", i.text)
-                    is DraftSet -> JSONObject().put("type", i.type.name).put("weight", i.weight).put("reps", i.reps).put("done", i.done).put("rpe", i.rpe).put("rest", i.rest).put("ticked", i.ticked).also { o -> i.exercise?.let { o.put("exercise", it) } }
+                    is DraftSet -> JSONObject().put("type", i.type.name).put("weight", i.weight).put("reps", i.reps).put("done", i.done).put("rpe", i.rpe).put("rest", i.rest).put("ticked", i.ticked).also { o -> i.exercise?.let { o.put("exercise", it) }; i.keptKg?.let { o.put("keptKg", it) } }
                 }
             }))
         }))
@@ -398,7 +403,7 @@ data class Draft(
             val blocks = o.getJSONArray("blocks").objects().map { b ->
                 DraftBlock(b.getString("exercise"), b.getJSONArray("items").objects().map { i ->
                     if (i.has("note")) DraftNote(i.getString("note"))
-                    else DraftSet(SetType.valueOf(i.getString("type")), i.getString("weight"), i.getString("reps"), i.getBoolean("done"), if (i.has("exercise")) i.getString("exercise") else null, i.optString("rpe"), i.optInt("rest"), i.optLong("ticked"))
+                    else DraftSet(SetType.valueOf(i.getString("type")), i.getString("weight"), i.getString("reps"), i.getBoolean("done"), if (i.has("exercise")) i.getString("exercise") else null, i.optString("rpe"), i.optInt("rest"), i.optLong("ticked"), if (i.has("keptKg")) i.getDouble("keptKg") else null)
                 }, if (b.has("superset")) b.getString("superset") else null, targetsOf(b.optJSONArray("targets")), b.optBoolean("paired", false), b.optLong("id").takeIf { it != 0L } ?: newCardId())
             }
             return Draft(o.getString("name"), o.getLong("start"), blocks, if (o.has("lastDone")) o.getLong("lastDone") else null, if (o.has("template")) o.getLong("template") else null,
@@ -2875,10 +2880,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (seconds <= 0) return false
         val blocks = newBlocksOf(d.counted().blocks.flatMap { runsOf(it) })
         if (blocks.isEmpty()) return false
+        // Another workout starting then would merge with this one (KB-2): the page stays open to pick another time.
+        if (correctionClashes()) { message = "A workout already starts at that time"; return false }
         correctionFrom = null
         correction = null
         viewModelScope.launch {
-            repo.correctWorkout(id, from, date, d.name.ifBlank { "Workout" }, seconds, blocks, d.note)
+            if (!repo.correctWorkout(id, from, date, d.name.ifBlank { "Workout" }, seconds, blocks, d.note)) {
+                message = "A workout already starts at that time"
+                return@launch
+            }
             // The tag goes with the workout to its new start.
             if (from != date) dao.remove("tag:$id:$from")
             if (d.tag.isEmpty()) dao.remove("tag:$id:$date") else dao.put(Kv("tag:$id:$date", d.tag))
@@ -2888,6 +2898,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             platform.refreshWidgets()
         }
         return true
+    }
+
+    /** Whether the correction's start is the start of another workout than the one it was opened from. */
+    fun correctionClashes(): Boolean {
+        val d = correction ?: return false
+        val date = d.pastDate ?: return false
+        return date != d.editOf && allWorkouts.value.any { it.date == date }
     }
 
     /** A correction's sets as saved: each one that holds what its exercise logs counts as done, the others are left out. */
@@ -3208,8 +3225,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             val type = loadTypeOf(b.exercise)
             fun draftSet(item: SetItem) = when (type) {
                 LoadType.CARDIO -> DraftSet(item.type, item.distance?.let { shortNumber(it / 1000) }.orEmpty(), item.seconds?.let { shortNumber(it / 60) }.orEmpty(), true, rpe = item.row.rpe)
-                LoadType.TIMED -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.seconds?.let { shortNumber(it) }.orEmpty(), true, rpe = item.row.rpe)
-                else -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.reps?.toString().orEmpty(), true, rpe = item.row.rpe)
+                LoadType.TIMED -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.seconds?.let { shortNumber(it) }.orEmpty(), true, rpe = item.row.rpe, keptKg = item.weight.takeIf { unit == "lb" })
+                else -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.reps?.toString().orEmpty(), true, rpe = item.row.rpe, keptKg = item.weight.takeIf { unit == "lb" })
             }
             if (b.paired) {
                 // Every round has both halves in the card: one that was not done is an empty, unticked place, which is never saved.
@@ -3379,6 +3396,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun undoFinish() { viewModelScope.launch { if (reopenFinished()) resumeWorkout() } }
 
     /** The blocks a workout's cards are saved as: the ticked sets and the notes, a left and right run as rounds (see [pairedBlocks]). */
+    /** The set's weight in kilograms: the stored one while its box still reads as that (KB-14), else what was typed. */
+    private fun weightKgOf(item: DraftSet, unit: String): Double? =
+        item.keptKg?.takeIf { item.weight == entryWeight(it, unit) } ?: parseNumber(item.weight)?.let { toKg(it, unit) }
+
     private fun newBlocksOf(runs: List<DraftBlock>): List<NewBlock> {
         // Strong stopped writing a row for each rest; Clean writes them only when asked to (Settings, Data).
         val restRows = options.value["export.rest"] == "on"
@@ -3388,8 +3409,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 when (loadTypeOf(b.exercise)) {
                     // The two boxes are kilometres and minutes for cardio, weight and seconds for a timed hold.
                     LoadType.CARDIO -> NewSet(item.type, distanceMeters = parseNumber(item.weight)?.times(1000), seconds = parseNumber(item.reps)?.times(60), rpe = item.rpe)
-                    LoadType.TIMED -> NewSet(item.type, parseNumber(item.weight)?.let { toKg(it, unit) }, seconds = parseNumber(item.reps), rpe = item.rpe)
-                    else -> NewSet(item.type, parseNumber(item.weight)?.let { toKg(it, unit) }, item.reps.trim().toIntOrNull(), rpe = item.rpe)
+                    LoadType.TIMED -> NewSet(item.type, weightKgOf(item, unit), seconds = parseNumber(item.reps), rpe = item.rpe)
+                    else -> NewSet(item.type, weightKgOf(item, unit), item.reps.trim().toIntOrNull(), rpe = item.rpe)
                 },
             ) + if (restRows && item.rest > 0) listOf(NewRest(item.rest)) else emptyList()
         }

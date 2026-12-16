@@ -28,6 +28,8 @@ import clean.core.IdRow
 import clean.core.IsoRowPlan
 import clean.core.WorkoutRow
 import clean.core.renameInProgram
+import clean.core.renamedPlaces
+import clean.core.rewrittenRows
 import clean.core.renameRows
 import clean.core.restoreRows
 import clean.core.withSidesMarker
@@ -311,13 +313,16 @@ class Repo(private val db: CleanDb) {
     /**
      * Saves a correction of a finished workout (the Correct page): the workout that started at [oldDate] is replaced by these rows in
      * one transaction, and the correction kept for the page is dropped. The workout in progress, if any, is not touched.
+     * False, and nothing done, when [date] is another workout's start: a workout is told apart by its start, so the two would merge (KB-2).
      */
-    suspend fun correctWorkout(profileId: Long, oldDate: String, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String) = db.withTransaction {
+    suspend fun correctWorkout(profileId: Long, oldDate: String, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String): Boolean = db.withTransaction {
+        if (date != oldDate && dao.rowsOn(profileId, date).isNotEmpty()) return@withTransaction false
         dao.deleteWorkout(profileId, oldDate)
         dao.insertRows(rowsFor(0, date, name, durationSeconds, blocks, workoutNotes).map { RowEntity.of(profileId, it) })
         renumber(profileId)
         dao.remove(correctionKey(profileId))
         dao.remove(correctionFromKey(profileId))
+        true
     }
 
     /** Where a correction in progress is kept between starts of the app, and the workout as it was when it was opened. */
@@ -463,7 +468,7 @@ class Repo(private val db: CleanDb) {
             at, from, to, merged, ids, workouts,
             source?.toJson(), target?.toJson(), adopted != null, regrouped.map { it.name },
             progFrom, progMoved, templates, programBefore.takeIf { programAfter != null }, programAfter, draft,
-            sidesFrom, sidesMoved,
+            sidesFrom, sidesMoved, renamedPlaces(stored.map { IdRow(it.id, it.toRow()) }, ids),
         )
         dao.put(Kv(renameLogKey(profileId), RenameEntry.toText((listOf(entry) + readRenameLog(profileId)).take(RenameEntry.KEEP))))
         entry
@@ -480,7 +485,10 @@ class Repo(private val db: CleanDb) {
      */
     suspend fun undoRename(profileId: Long, entry: RenameEntry): Int = db.withTransaction {
         val now = dao.rowsNow(profileId)
-        val back = restoreRows(now.map { IdRow(it.id, it.toRow()) }, entry.rows, entry.from, entry.to)
+        val idRows = now.map { IdRow(it.id, it.toRow()) }
+        // Rows a later rewrite gave new ids are found by their place in the workout (KB-13).
+        val ids = entry.rows + rewrittenRows(idRows, entry.rows, entry.places, entry.to)
+        val back = restoreRows(idRows, ids, entry.from, entry.to)
         val wasTo = now.filter { it.exerciseName == entry.to }.mapTo(HashSet()) { it.id }
         val restored = back.filter { it.id in wasTo && it.row.exerciseName == entry.from }
         restored.map { RowEntity.of(profileId, it.row).copy(id = it.id) }.chunked(500).forEach { dao.updateRows(it) }

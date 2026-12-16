@@ -3073,7 +3073,7 @@ fun CorrectScreen(model: AppModel) {
         if (model.saveCorrection()) {
             model.back()
             model.message = "Workout corrected"
-        } else model.message = if (!timesOk) "The end must be after the start" else "No set holds its values, so there is nothing to save"
+        } else model.message = if (model.correctionClashes()) "A workout already starts at that time" else if (!timesOk) "The end must be after the start" else "No set holds its values, so there is nothing to save"
     }
 
     /** A card changed (or was removed, when [changed] is null); a set or an exercise taken away can be put back for a few seconds. */
