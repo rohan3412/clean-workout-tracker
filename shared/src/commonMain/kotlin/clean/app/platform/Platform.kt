@@ -141,7 +141,7 @@ interface Platform {
     fun scheduleAutoBackup(frequency: AutoBackupFrequency?)
 
     /** Runs the scheduled backup into the chosen folder at once and records how it went (Round 36). Null when it worked, else the sentence that says why not. */
-    suspend fun backupNow(): String?
+    suspend fun backupNow(force: Boolean = false): String?
 
     // ---- Sounds and buzzes
 

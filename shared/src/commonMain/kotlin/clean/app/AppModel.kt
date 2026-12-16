@@ -1393,17 +1393,25 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     var backingUpNow by mutableStateOf(false)
         private set
 
+    /** "Back up now" found the data the same as in the latest backup: the page warns and offers Cancel or Back up anyway (B10). */
+    var backupSame by mutableStateOf(false)
+    private var backupChooser: (() -> Unit)? = null
+    fun backUpAnyway() = backUpNow(backupChooser, force = true)
+
     /**
      * Runs the scheduled backup into the chosen folder at once and says how it went in the notice; the last-backup time and the error are kept as the
      * scheduled run keeps them. When the folder may no longer be written to, the notice offers [chooseFolder] (Round 57).
      */
-    fun backUpNow(chooseFolder: (() -> Unit)? = null) {
+    fun backUpNow(chooseFolder: (() -> Unit)? = null, force: Boolean = false) {
         if (backingUpNow) return
         backingUpNow = true
+        backupSame = false
         val tree = kv.value[AutoBackupKeys.FOLDER].orEmpty()
         viewModelScope.launch {
-            val why = try { platform.backupNow() } catch (e: Exception) { e.message ?: "The backup could not be made" }
+            val why = try { platform.backupNow(force) } catch (e: Exception) { e.message ?: "The backup could not be made" }
             backingUpNow = false
+            // B10: the data is the same as in the latest backup: nothing was written; the page asks whether to back up anyway.
+            if (why == AutoBackupKeys.SAME) { backupSame = true; backupChooser = chooseFolder; return@launch }
             val folder = if (tree.isEmpty()) null else runCatching { platform.folderName(tree) }.getOrNull()
             notice = when {
                 why == null -> Notice("Backed up to ${folder ?: "the folder"}")

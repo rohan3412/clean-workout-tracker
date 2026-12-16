@@ -187,7 +187,7 @@ class AndroidPlatform(private val app: Application) : Platform {
     // A switched icon changes the launcher activity the shortcuts belong to, so they are published again.
     override fun applyAppIcon(theme: String) { if (AppIcon.applyIcon(app, theme)) clean.app.refreshWidgets(app) }
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency?) = AutoBackup.schedule(app, frequency)
-    override suspend fun backupNow(): String? = AutoBackup.attempt(app)
+    override suspend fun backupNow(force: Boolean): String? = AutoBackup.attempt(app, force)
 
     // ---- Sounds and buzzes
 

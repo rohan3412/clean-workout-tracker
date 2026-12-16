@@ -69,6 +69,31 @@ object Backup {
         return inFolders.map { FILES + it.relativeTo(root).invariantSeparatorsPath to it }
     }
 
+    /**
+     * A fingerprint of everything a backup would carry (B10): every table's rows, in table and row order, and the carried files' names and sizes;
+     * the backup's own kv rows do not count. Blocking.
+     */
+    fun fingerprint(context: Context): String {
+        val db = CleanDb.open(context).openHelper.readableDatabase
+        val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata', 'room_master_table') ORDER BY name").use { c ->
+            generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList()
+        }
+        val data = tables.map { t ->
+            clean.core.BackupTable(t, db.query("SELECT * FROM `$t` ORDER BY rowid").use { c ->
+                val rows = ArrayList<List<String?>>()
+                while (c.moveToNext()) rows += (0 until c.columnCount).map { i ->
+                    when (c.getType(i)) {
+                        Cursor.FIELD_TYPE_NULL -> null
+                        Cursor.FIELD_TYPE_BLOB -> c.getBlob(i).let { "blob:${it.size}:${it.contentHashCode()}" }
+                        else -> c.getString(i)
+                    }
+                }
+                rows
+            })
+        }
+        return clean.core.backupFingerprint(data, carried(context).map { (name, f) -> name to f.length() })
+    }
+
     /** Null when SQLite finds the database sound (`PRAGMA integrity_check` answers one row, "ok"), else the first problem it reports. */
     fun integrityProblem(query: (String) -> Cursor): String? =
         query("PRAGMA integrity_check").use { c ->
