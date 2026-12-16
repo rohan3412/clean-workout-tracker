@@ -13,12 +13,22 @@ import clean.app.data.CleanDb
 import clean.app.data.DB_FILE
 import clean.app.data.DB_VERSION
 import clean.app.BackupManifest
+import clean.app.RestoreFs
+import clean.app.RestoreWrite
 import kotlinx.cinterop.ExperimentalForeignApi
 
 /**
  * Backing up, restoring and wiping on the iPhone: the same zip as Android's (`BackupFormat`), the database read through the bundled SQLite
  * on a copy. Restoring reads the zip entry by entry from its file ([FileZip]), so a backup with animations is never held whole.
  */
+private object IosRestoreFs : RestoreFs {
+    override fun exists(path: String) = Fs.exists(path)
+    override fun write(path: String, bytes: ByteArray) = Fs.write(path, bytes)
+    override fun copy(from: String, to: String) = Fs.copy(from, to)
+    override fun move(from: String, to: String) = Fs.move(from, to)
+    override fun delete(path: String) = Fs.delete(path)
+}
+
 object IosBackup {
     private val dbPath get() = Fs.join(Fs.root, DB_FILE)
 
@@ -121,12 +131,7 @@ object IosBackup {
             deleteDb(check)
         }
         val carried = zip.entries.filter { !it.isDirectory }.mapNotNull { e -> BackupFormat.carriedName(e.name)?.let { it to e } }
-        CleanDb.close()
-        deleteDb(dbPath)
-        if (!Fs.write(dbPath, db)) throw Refused("The database could not be written")
-        // The photos and places belong to the database being put back, so the phone's own go either way.
-        for (folder in BackupFormat.FOLDERS) Fs.delete(Fs.join(Fs.root, folder))
-        for ((name, entry) in carried) Fs.write(Fs.join(Fs.root, name), zip.bytes(entry))
+        RestoreWrite.swap(IosRestoreFs, Fs.root, Fs.tmp, DB_FILE, db, BackupFormat.FOLDERS, carried.map { (name, entry) -> name to { zip.bytes(entry) } }) { CleanDb.close() }
     }
 
     /** Takes everything the app keeps off the phone: the database, photos, moments, places and the cache. Then restart. */

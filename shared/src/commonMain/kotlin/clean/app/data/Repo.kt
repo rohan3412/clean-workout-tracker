@@ -28,6 +28,11 @@ import clean.core.IdRow
 import clean.core.IsoRowPlan
 import clean.core.WorkoutRow
 import clean.core.renameInProgram
+import clean.core.membersOf
+import clean.core.reordered
+import clean.core.ProgramTemplateRow
+import clean.core.renamedPlaces
+import clean.core.rewrittenRows
 import clean.core.renameRows
 import clean.core.restoreRows
 import clean.core.withSidesMarker
@@ -311,14 +316,60 @@ class Repo(private val db: CleanDb) {
     /**
      * Saves a correction of a finished workout (the Correct page): the workout that started at [oldDate] is replaced by these rows in
      * one transaction, and the correction kept for the page is dropped. The workout in progress, if any, is not touched.
+     * False, and nothing done, when [date] is another workout's start: a workout is told apart by its start, so the two would merge (KB-2).
      */
-    suspend fun correctWorkout(profileId: Long, oldDate: String, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String) = db.withTransaction {
+    suspend fun correctWorkout(profileId: Long, oldDate: String, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String): Boolean = db.withTransaction {
+        if (date != oldDate && dao.rowsOn(profileId, date).isNotEmpty()) return@withTransaction false
         dao.deleteWorkout(profileId, oldDate)
         dao.insertRows(rowsFor(0, date, name, durationSeconds, blocks, workoutNotes).map { RowEntity.of(profileId, it) })
         renumber(profileId)
         dao.remove(correctionKey(profileId))
         dao.remove(correctionFromKey(profileId))
+        true
     }
+
+    // --- Programs: each edit is one transaction (KB-9) ---
+
+    /** Makes [program] with [templates] as its copies, in the order given, and returns the program's id; all or nothing. */
+    suspend fun importProgram(profileId: Long, program: ProgramEntity, templates: List<TemplateEntity>): Long = db.withTransaction {
+        val id = dao.insert(program.copy(profileId = profileId))
+        for (t in templates) dao.insert(t.copy(profileId = profileId, programId = id))
+        id
+    }
+
+    /** Makes [made] a copy of the program [sourceId]: a copy of each of its templates, in order, linked to the one it copies. Null when the source is gone. */
+    suspend fun copyProgram(profileId: Long, sourceId: Long, made: ProgramEntity): Long? = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val id = dao.insert(made.copy(profileId = profileId))
+        membersOf(have.map { it.row() }, sourceId).forEachIndexed { i, r ->
+            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = id, copyOf = it.id, position = i)) }
+        }
+        id
+    }
+
+    /** Deletes the program and its copies; the program stops being current when it was. */
+    suspend fun deleteProgram(profileId: Long, id: Long) = db.withTransaction {
+        if (dao.get(currentProgramKey(profileId))?.toLongOrNull() == id) dao.remove(currentProgramKey(profileId))
+        dao.deleteProgramTemplates(id)
+        dao.deleteProgram(id)
+    }
+
+    /** Moves the program's template [id] to place [to], reading the order as it is now. */
+    suspend fun reorderProgram(profileId: Long, programId: Long, id: Long, to: Int) = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val before = membersOf(have.map { it.row() }, programId).associate { it.id to it.position }
+        for (r in reordered(have.map { it.row() }, programId, id, to)) if (before[r.id] != r.position) have.firstOrNull { it.id == r.id }?.let { dao.put(it.copy(position = r.position)) }
+    }
+
+    /** Takes the copy [id] out of its program and closes the gap in the order. */
+    suspend fun removeFromProgram(profileId: Long, id: Long) = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val gone = have.firstOrNull { it.id == id && it.programId != 0L } ?: return@withTransaction
+        dao.deleteTemplate(id)
+        membersOf(have.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) have.firstOrNull { it.id == r.id }?.let { dao.put(it.copy(position = i)) } }
+    }
+
+    fun currentProgramKey(profileId: Long) = "programs.current:$profileId"
 
     /** Where a correction in progress is kept between starts of the app, and the workout as it was when it was opened. */
     fun correctionKey(profileId: Long) = "draft:correct:$profileId"
@@ -463,7 +514,7 @@ class Repo(private val db: CleanDb) {
             at, from, to, merged, ids, workouts,
             source?.toJson(), target?.toJson(), adopted != null, regrouped.map { it.name },
             progFrom, progMoved, templates, programBefore.takeIf { programAfter != null }, programAfter, draft,
-            sidesFrom, sidesMoved,
+            sidesFrom, sidesMoved, renamedPlaces(stored.map { IdRow(it.id, it.toRow()) }, ids),
         )
         dao.put(Kv(renameLogKey(profileId), RenameEntry.toText((listOf(entry) + readRenameLog(profileId)).take(RenameEntry.KEEP))))
         entry
@@ -480,7 +531,10 @@ class Repo(private val db: CleanDb) {
      */
     suspend fun undoRename(profileId: Long, entry: RenameEntry): Int = db.withTransaction {
         val now = dao.rowsNow(profileId)
-        val back = restoreRows(now.map { IdRow(it.id, it.toRow()) }, entry.rows, entry.from, entry.to)
+        val idRows = now.map { IdRow(it.id, it.toRow()) }
+        // Rows a later rewrite gave new ids are found by their place in the workout (KB-13).
+        val ids = entry.rows + rewrittenRows(idRows, entry.rows, entry.places, entry.to)
+        val back = restoreRows(idRows, ids, entry.from, entry.to)
         val wasTo = now.filter { it.exerciseName == entry.to }.mapTo(HashSet()) { it.id }
         val restored = back.filter { it.id in wasTo && it.row.exerciseName == entry.from }
         restored.map { RowEntity.of(profileId, it.row).copy(id = it.id) }.chunked(500).forEach { dao.updateRows(it) }
@@ -573,3 +627,6 @@ class Repo(private val db: CleanDb) {
     suspend fun addMeasurement(profileId: Long, file: String, date: String, value: Double) =
         dao.insertMeasurements(listOf(MeasurementEntity(profileId = profileId, file = file, date = date, value = Measurements.newText(value))))
 }
+
+/** The template as programs read it. */
+private fun TemplateEntity.row() = ProgramTemplateRow(id, name, programId, copyOf, position, programNote)

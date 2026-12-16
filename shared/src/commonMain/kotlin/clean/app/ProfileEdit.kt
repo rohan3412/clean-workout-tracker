@@ -42,13 +42,13 @@ fun ProfileEditDialog(model: AppModel, onClose: () -> Unit) {
                 profile?.let { p ->
                     var name by remember(p.id) { mutableStateOf(p.name) }
                     var height by remember(p.id) { mutableStateOf(p.heightCm?.let(::shortNumber) ?: "") }
-                    CleanTextField(name, { name = it; if (it.isNotBlank()) model.update(p.copy(name = it.trim())) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CleanTextField(name, { name = it; if (it.isNotBlank()) model.setProfileName(p.id, it.trim()) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                         Text("Weights in")
-                        Choice(listOf("kg", "lb"), p.unit, { it }) { model.update(p.copy(unit = it)) }
+                        Choice(listOf("kg", "lb"), p.unit, { it }) { model.setProfileUnit(p.id, it) }
                     }
                     CleanTextField(
-                        height, { height = it; model.update(p.copy(heightCm = parseNumber(it))) },
+                        height, { height = it; model.setProfileHeight(p.id, parseNumber(it)) },
                         label = { Text("Height (cm)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), keyboardActions = clearFocusOnDone(), modifier = Modifier.fillMaxWidth(),
                     )

@@ -1062,6 +1062,13 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                         scope.launch {
                             try {
                                 withContext(ioDispatcher + NonCancellable) { platform.applyBackup(r.file) }
+                            } catch (e: BackupFormat.Interrupted) {
+                                // The database is closed: there is no going on here, so say why and start again (KB-4).
+                                platform.discardStaged(r.file)
+                                model.message = e.message
+                                delay(3000)
+                                platform.restartApp()
+                                return@launch
                             } catch (e: Exception) {
                                 model.message = e.message ?: "That did not work"
                                 return@launch

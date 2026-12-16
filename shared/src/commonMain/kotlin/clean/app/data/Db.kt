@@ -150,6 +150,10 @@ interface CleanDao {
     @Query("SELECT * FROM profile ORDER BY id") suspend fun profilesNow(): List<Profile>
     @Insert suspend fun insert(profile: Profile): Long
     @Update suspend fun update(profile: Profile)
+    // One column each, so an edit never writes back the others from an older copy of the row (KB-11).
+    @Query("UPDATE profile SET name = :name WHERE id = :id") suspend fun setProfileName(id: Long, name: String)
+    @Query("UPDATE profile SET unit = :unit WHERE id = :id") suspend fun setProfileUnit(id: Long, unit: String)
+    @Query("UPDATE profile SET heightCm = :heightCm WHERE id = :id") suspend fun setProfileHeight(id: Long, heightCm: Double?)
     @Query("DELETE FROM profile WHERE id = :id") suspend fun deleteProfileRow(id: Long)
 
     // Ordered by date so an older file imported after newer workouts still exports in order;

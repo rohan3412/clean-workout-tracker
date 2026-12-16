@@ -37,6 +37,8 @@ class RenameEntry(
     /** The left and right flag [from] had (kv `sides:<profile>:<from>`), and whether it was moved to [to]. Entries from before it have none. */
     val sidesFrom: String? = null,
     val sidesMoved: Boolean = false,
+    /** How many rows the rename changed in each workout (its start to a count), to find them again after a later rewrite gave them new ids; entries from before it have none. */
+    val places: Map<String, Int> = emptyMap(),
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("at", at); put("from", from); put("to", to); put("merged", merged)
@@ -54,6 +56,7 @@ class RenameEntry(
         put("draft", draft)
         sidesFrom?.let { put("sidesFrom", it) }
         put("sidesMoved", sidesMoved)
+        put("places", JSONArray(places.map { (date, n) -> "$n $date" }))
     }
 
     /** The same entry told apart from others in the log. */
@@ -79,6 +82,7 @@ class RenameEntry(
             o.getBoolean("draft"),
             if (o.has("sidesFrom")) o.getString("sidesFrom") else null,
             o.optBoolean("sidesMoved"),
+            if (o.has("places")) o.getJSONArray("places").let { a -> (0 until a.length()).map { a.getString(it) }.associate { it.substringAfter(' ') to it.substringBefore(' ').toInt() } } else emptyMap(),
         )
 
         /** The log as stored (kv `draft:renames:<profile>`, newest first); anything unreadable is dropped. */

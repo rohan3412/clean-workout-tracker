@@ -263,8 +263,7 @@ private fun WeightTile(model: AppModel, modifier: Modifier) {
         TileNumberAdd("Log body weight", { logging = true }, { origin[0] = it }) { TileNumber(showWeight(current.second, unit), unit, "tile:home:weight") }
         if (base != null) {
             val change = current.second - base.second
-            val moved = showWeight(change, unit)
-            TileLine(if (moved == "0" || moved == "-0") "no change since ${base.first.format(SHORT_DAY)}" else "${if (change > 0) "+" else ""}$moved since ${base.first.format(SHORT_DAY)}")
+            TileLine(homeWeightLine(change, unit, base.first.format(SHORT_DAY)))
         }
         val line = weightLine(weights).takeIf { it.size >= 2 } ?: weights.takeLast(12).map { it.second }
         val reveal = rememberNewPoint(model, "home:weight", weights.size)
@@ -469,4 +468,11 @@ class PullDown(private val limit: Float) {
             return if (motion) available.copy(x = 0f) else Velocity.Zero
         }
     }
+}
+
+/** The Weight tile's line under the number: how far it moved since [since], "no change" when it did not (UX-15). */
+fun homeWeightLine(change: Double, unit: String, since: String): String {
+    val moved = showWeight(change, unit)
+    // The real minus, as the Weight page writes it, not the hyphen the number carries.
+    return if (moved == "0" || moved == "-0") "no change since $since" else "${if (change > 0) "+" else ""}${if (moved.startsWith("-")) "\u2212" + moved.drop(1) else moved} since $since"
 }

@@ -73,6 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import clean.core.SetItem
 import clean.core.NoteItem
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -257,6 +258,11 @@ data class DraftSet(
      * not known: of a left and right round, the half with the smaller number was done first.
      */
     val ticked: Long = 0,
+    /**
+     * The stored kilograms [weight] was filled from on the Correct page of a pound exercise (KB-14): the box shows the nearest half pound, so while
+     * [weight] still reads as that, saving writes these kilograms back and not the rounded pounds. Null for a set typed in Clean.
+     */
+    val keptKg: Double? = null,
 ) : DraftItem
 
 /** [superset] is a tag shared with the card next to it when the two are done in turn; it lives in the workout in progress and in templates, not in the CSV. */
@@ -386,7 +392,7 @@ data class Draft(
             JSONObject().put("exercise", b.exercise).also { o -> b.superset?.let { o.put("superset", it) }; if (b.targets.isNotEmpty()) o.put("targets", targetsJson(b.targets)); if (b.paired) o.put("paired", true) }.put("id", b.id).put("items", JSONArray(b.items.map { i ->
                 when (i) {
                     is DraftNote -> JSONObject().put("note", i.text)
-                    is DraftSet -> JSONObject().put("type", i.type.name).put("weight", i.weight).put("reps", i.reps).put("done", i.done).put("rpe", i.rpe).put("rest", i.rest).put("ticked", i.ticked).also { o -> i.exercise?.let { o.put("exercise", it) } }
+                    is DraftSet -> JSONObject().put("type", i.type.name).put("weight", i.weight).put("reps", i.reps).put("done", i.done).put("rpe", i.rpe).put("rest", i.rest).put("ticked", i.ticked).also { o -> i.exercise?.let { o.put("exercise", it) }; i.keptKg?.let { o.put("keptKg", it) } }
                 }
             }))
         }))
@@ -398,7 +404,7 @@ data class Draft(
             val blocks = o.getJSONArray("blocks").objects().map { b ->
                 DraftBlock(b.getString("exercise"), b.getJSONArray("items").objects().map { i ->
                     if (i.has("note")) DraftNote(i.getString("note"))
-                    else DraftSet(SetType.valueOf(i.getString("type")), i.getString("weight"), i.getString("reps"), i.getBoolean("done"), if (i.has("exercise")) i.getString("exercise") else null, i.optString("rpe"), i.optInt("rest"), i.optLong("ticked"))
+                    else DraftSet(SetType.valueOf(i.getString("type")), i.getString("weight"), i.getString("reps"), i.getBoolean("done"), if (i.has("exercise")) i.getString("exercise") else null, i.optString("rpe"), i.optInt("rest"), i.optLong("ticked"), if (i.has("keptKg")) i.getDouble("keptKg") else null)
                 }, if (b.has("superset")) b.getString("superset") else null, targetsOf(b.optJSONArray("targets")), b.optBoolean("paired", false), b.optLong("id").takeIf { it != 0L } ?: newCardId())
             }
             return Draft(o.getString("name"), o.getLong("start"), blocks, if (o.has("lastDone")) o.getLong("lastDone") else null, if (o.has("template")) o.getLong("template") else null,
@@ -645,8 +651,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val source = this
         return firstPageDone.filter { it }.take(1).flatMapLatest { source }.state(initial)
     }
-    private fun <T> perProfile(empty: T, query: (Long) -> Flow<T>) =
-        activeId.flatMapLatest { id -> if (id == null) flowOf(empty) else query(id) }
+    private fun <T> perProfile(empty: T, query: (Long) -> Flow<T>) = activeId.perId(empty, query)
 
     val profiles = dao.profiles().state(emptyList())
     // Room reads the table again after every write to it, a workout's draft included (each tick and each number typed); the map is made
@@ -2069,6 +2074,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
     fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
     fun update(profile: Profile) = viewModelScope.launch { dao.update(profile) }
+    fun setProfileName(id: Long, name: String) = viewModelScope.launch { dao.setProfileName(id, name) }
+    fun setProfileUnit(id: Long, unit: String) = viewModelScope.launch { dao.setProfileUnit(id, unit) }
+    fun setProfileHeight(id: Long, heightCm: Double?) = viewModelScope.launch { dao.setProfileHeight(id, heightCm) }
     fun deleteProfile(id: Long) = viewModelScope.launch {
         val other = profiles.value.firstOrNull { it.id != id } ?: return@launch
         if (activeId.value == id) dao.put(Kv("active", other.id.toString()))
@@ -2875,10 +2883,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (seconds <= 0) return false
         val blocks = newBlocksOf(d.counted().blocks.flatMap { runsOf(it) })
         if (blocks.isEmpty()) return false
+        // Another workout starting then would merge with this one (KB-2): the page stays open to pick another time.
+        if (correctionClashes()) { message = "A workout already starts at that time"; return false }
         correctionFrom = null
         correction = null
         viewModelScope.launch {
-            repo.correctWorkout(id, from, date, d.name.ifBlank { "Workout" }, seconds, blocks, d.note)
+            if (!repo.correctWorkout(id, from, date, d.name.ifBlank { "Workout" }, seconds, blocks, d.note)) {
+                message = "A workout already starts at that time"
+                return@launch
+            }
             // The tag goes with the workout to its new start.
             if (from != date) dao.remove("tag:$id:$from")
             if (d.tag.isEmpty()) dao.remove("tag:$id:$date") else dao.put(Kv("tag:$id:$date", d.tag))
@@ -2888,6 +2901,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             platform.refreshWidgets()
         }
         return true
+    }
+
+    /** Whether the correction's start is the start of another workout than the one it was opened from. */
+    fun correctionClashes(): Boolean {
+        val d = correction ?: return false
+        val date = d.pastDate ?: return false
+        return date != d.editOf && allWorkouts.value.any { it.date == date }
     }
 
     /** A correction's sets as saved: each one that holds what its exercise logs counts as done, the others are left out. */
@@ -3004,8 +3024,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** Makes a program and returns its id; the first one is not made current. */
     suspend fun createProgram(name: String, author: String = "", source: String = "", description: String = "", notes: String = "", colour: String = ""): Long? =
-        // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
-        activeId.value?.let { dao.insert(ProgramEntity(profileId = it, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })) }
+        activeId.value?.let { dao.insert(newProgram(it, name, author, source, description, notes, colour)) }
+
+    // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
+    private fun newProgram(profile: Long, name: String, author: String, source: String, description: String, notes: String, colour: String) =
+        ProgramEntity(profileId = profile, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })
 
     /** Changes a program's own fields. */
     fun updateProgram(program: TrainingProgram) = viewModelScope.launch {
@@ -3031,24 +3054,20 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** Moves the program's template [id] to place [to] of the order. */
     fun moveInProgram(programId: Long, id: Long, to: Int) = viewModelScope.launch {
-        val all = templates.value
-        val before = membersOf(all.map { it.row() }, programId)
-        for (r in reordered(all.map { it.row() }, programId, id, to)) if (before.firstOrNull { it.id == r.id }?.position != r.position) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = r.position)).join() }
+        val profile = activeId.value ?: return@launch
+        repo.reorderProgram(profile, programId, id, to)
     }
 
     /** Takes the copy [id] out of its program, and closes the gap in the order. */
     fun removeFromProgram(id: Long) = viewModelScope.launch {
-        val all = templates.value
-        val gone = all.firstOrNull { it.id == id && it.programId != 0L } ?: return@launch
-        dao.deleteTemplate(id)
-        membersOf(all.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = i)).join() } }
+        val profile = activeId.value ?: return@launch
+        repo.removeFromProgram(profile, id)
     }
 
     /** Deletes a program and its copies; the plain templates stay. */
     fun deleteProgram(id: Long) = viewModelScope.launch {
-        if (currentProgram.value?.id == id) setCurrentProgram(null)
-        dao.deleteProgramTemplates(id)
-        dao.deleteProgram(id)
+        val profile = activeId.value ?: return@launch
+        repo.deleteProgram(profile, id)
     }
 
     /** The program [id] as a file to share: its fields and templates with exercises, sets and reps, no weights. Null when it is gone. */
@@ -3064,11 +3083,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Makes a program from a file [readProgramFile] read (a [ProgramFileException] says why it cannot be read); not current. Returns the new program's id. */
     suspend fun importProgram(file: SharedProgram): Long? {
         val profile = activeId.value ?: return null
-        val id = createProgram(file.name, file.author, file.source, file.description, file.notes, file.colour) ?: return null
-        file.templates.forEachIndexed { i, t ->
-            dao.insert(TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), programId = id, position = i, programNote = t.note))
-        }
-        return id
+        val made = newProgram(profile, file.name, file.author, file.source, file.description, file.notes, file.colour)
+        val templates = file.templates.mapIndexed { i, t -> TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), position = i, programNote = t.note) }
+        return repo.importProgram(profile, made, templates)
     }
 
     /**
@@ -3092,12 +3109,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         var name = "${program.name} copy"
         var n = 2
         while (programs.value.any { it.name == name }) name = "${program.name} copy ${n++}"
-        val made = createProgram(name, program.author, program.source, program.description, program.notes) ?: return null
-        val have = dao.templatesNow(profile)
-        membersOf(templates.value.map { it.row() }, id).forEachIndexed { i, r ->
-            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = made, copyOf = it.id, position = i)) }
-        }
-        return made
+        return repo.copyProgram(profile, id, newProgram(profile, name, program.author, program.source, program.description, program.notes, ""))
     }
 
     fun saveAsTemplate(workout: Workout) {
@@ -3132,6 +3144,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** A workout as a template, for sending to someone or saving. */
     fun templateFrom(workout: Workout) = templateOf(workout, 0)
+
+    /**
+     * A file another app handed over: a templates file goes to the Workout sheet's import, a CSV or a zip (Strong's export, a backup) to Settings' import,
+     * as if picked there (AI-3: the same on Android and iPhone).
+     */
+    fun receiveSharedFile(file: String, templates: Boolean) {
+        if (templates) {
+            stack.clear()
+            openWorkoutSheet()
+            sharedFile = file
+        } else {
+            sharedImport = file
+            if (!welcoming) { settingsPage = PAGE_TRANSFER; stack.clear(); open(Screen.Settings) }
+        }
+    }
 
     /** A templates file handed to the app by another one (a shared file opened with Clean), waiting to be looked at. */
     var sharedFile by mutableStateOf<String?>(null)
@@ -3208,8 +3235,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             val type = loadTypeOf(b.exercise)
             fun draftSet(item: SetItem) = when (type) {
                 LoadType.CARDIO -> DraftSet(item.type, item.distance?.let { shortNumber(it / 1000) }.orEmpty(), item.seconds?.let { shortNumber(it / 60) }.orEmpty(), true, rpe = item.row.rpe)
-                LoadType.TIMED -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.seconds?.let { shortNumber(it) }.orEmpty(), true, rpe = item.row.rpe)
-                else -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.reps?.toString().orEmpty(), true, rpe = item.row.rpe)
+                LoadType.TIMED -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.seconds?.let { shortNumber(it) }.orEmpty(), true, rpe = item.row.rpe, keptKg = item.weight.takeIf { unit == "lb" })
+                else -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.reps?.toString().orEmpty(), true, rpe = item.row.rpe, keptKg = item.weight.takeIf { unit == "lb" })
             }
             if (b.paired) {
                 // Every round has both halves in the card: one that was not done is an empty, unticked place, which is never saved.
@@ -3379,6 +3406,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun undoFinish() { viewModelScope.launch { if (reopenFinished()) resumeWorkout() } }
 
     /** The blocks a workout's cards are saved as: the ticked sets and the notes, a left and right run as rounds (see [pairedBlocks]). */
+    /** The set's weight in kilograms: the stored one while its box still reads as that (KB-14), else what was typed. */
+    private fun weightKgOf(item: DraftSet, unit: String): Double? =
+        item.keptKg?.takeIf { item.weight == entryWeight(it, unit) } ?: parseNumber(item.weight)?.let { toKg(it, unit) }
+
     private fun newBlocksOf(runs: List<DraftBlock>): List<NewBlock> {
         // Strong stopped writing a row for each rest; Clean writes them only when asked to (Settings, Data).
         val restRows = options.value["export.rest"] == "on"
@@ -3388,8 +3419,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 when (loadTypeOf(b.exercise)) {
                     // The two boxes are kilometres and minutes for cardio, weight and seconds for a timed hold.
                     LoadType.CARDIO -> NewSet(item.type, distanceMeters = parseNumber(item.weight)?.times(1000), seconds = parseNumber(item.reps)?.times(60), rpe = item.rpe)
-                    LoadType.TIMED -> NewSet(item.type, parseNumber(item.weight)?.let { toKg(it, unit) }, seconds = parseNumber(item.reps), rpe = item.rpe)
-                    else -> NewSet(item.type, parseNumber(item.weight)?.let { toKg(it, unit) }, item.reps.trim().toIntOrNull(), rpe = item.rpe)
+                    LoadType.TIMED -> NewSet(item.type, weightKgOf(item, unit), seconds = parseNumber(item.reps), rpe = item.rpe)
+                    else -> NewSet(item.type, weightKgOf(item, unit), item.reps.trim().toIntOrNull(), rpe = item.rpe)
                 },
             ) + if (restRows && item.rest > 0) listOf(NewRest(item.rest)) else emptyList()
         }
@@ -3625,3 +3656,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         else dao.insertFiles(listOf(MeasurementFileEntity(profileId = id, name = file, header = if (unit.isEmpty()) label else "$label ($unit)")))
     }
 }
+
+/** The flow of what [query] gives for the profile [this] names ([empty] for none), starting again from [empty] whenever the profile changes, so one profile's list is never shown as another's. */
+fun <T> Flow<Long?>.perId(empty: T, query: (Long) -> Flow<T>): Flow<T> =
+    flatMapLatest { id -> if (id == null) flowOf(empty) else flow { emit(empty); emitAll(query(id)) } }
+
+/** Whether a handed-over file named [name] is a templates file (JSON); anything else is history to import. */
+fun isTemplatesFile(name: String?): Boolean = name?.endsWith(".json", ignoreCase = true) == true

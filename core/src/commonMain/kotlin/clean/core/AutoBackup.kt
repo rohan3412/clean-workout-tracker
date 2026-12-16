@@ -26,6 +26,12 @@ fun autoBackupName(now: LocalDateTime): String = PREFIX + now.format(STAMP) + ".
 /** Whether [name] is one a scheduled backup made (so anything else the user keeps in the folder is never touched). */
 fun isAutoBackupName(name: String): Boolean = NAME.matches(name)
 
+/** The temporary name a backup is written under before it is checked and given its own ([autoBackupName] less `.zip`, with `.tmp`; a provider may add `.zip` after it). */
+fun autoBackupTempName(name: String): String = name.removeSuffix(".zip") + ".tmp"
+
+/** Whether [name] is what a scheduled backup that was cut off left: its own prefix and `.tmp`, never a name [isAutoBackupName] accepts, so it is never kept or counted. */
+fun isAutoBackupLeftover(name: String): Boolean = name.startsWith(PREFIX) && !isAutoBackupName(name) && ".tmp" in name
+
 /**
  * The names to delete so that only the newest [keep] scheduled backups remain. Only names [isAutoBackupName] accepts count; the
  * newest are those that sort last, as the stamp in the name sorts by time.
