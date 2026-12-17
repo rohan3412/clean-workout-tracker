@@ -257,7 +257,8 @@ class Round23Test {
         val s = launch()
         open(Screen.ExerciseDetail(bench, tab = 3))
         see("PR history")
-        compose.onNodeWithText("PR history").performClick(); settle(600)
+        // The card's own heading (B3 UX-25 took a row from the grid, so the card is whole on the screen and its centre is one of its PR rows, which opens that workout).
+        compose.onAllNodesWithText("PR history", useUnmergedTree = true).onFirst().performClick(); settle(600)
         assertTrue("PR history did not open the timeline: $top", top == Screen.PrTimeline(bench))
         s.close()
     }

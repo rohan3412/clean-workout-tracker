@@ -1319,8 +1319,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     records.weight?.let { Cell(when (loadType) { LoadType.BODYWEIGHT -> "Most added weight"; LoadType.ASSISTED -> "Least assistance"; else -> "Heaviest weight" }, it, sided.left.weight, sided.right.weight, { r -> sign + showWeight(r.value, unit) }, unit) { r -> r.reps?.let { n -> "× $n" } } },
                     records.reps?.let { Cell("Most reps", it, sided.left.reps, sided.right.reps, { r -> r.reps.toString() }, "reps") { r -> r.weight?.let { w -> "at $sign${showWeight(w, unit)} $unit" } } },
                     records.longest?.let { Cell("Longest hold", it, sided.left.longest, sided.right.longest, { r -> shortNumber(r.value) }, "s") { r -> r.weight?.takeIf { w -> w > 0 }?.let { w -> "at $sign${showWeight(w, unit)} $unit" } } },
-                    // 2026-12-10 (audit D-16): the hero above shows this figure too; the tile is kept for now, dropping it moves the page under Round23Test and is Rohan's choice.
-                    records.estimated1Rm?.let { Cell("Est. 1RM", it, sided.left.estimated1Rm, sided.right.estimated1Rm, { r -> one(r.value) }, unit) { r -> setOf(r) } },
+                    // 2026-12-17 (B3 UX-25, Rohan): the hero above shows this figure, so the tile is only for a lift with sides, where it carries the left and right 1RM.
+                    records.estimated1Rm?.takeIf { hasSides }?.let { Cell("Est. 1RM", it, sided.left.estimated1Rm, sided.right.estimated1Rm, { r -> one(r.value) }, unit) { r -> setOf(r) } },
                     records.setVolume?.let { Cell("Best set volume", it, sided.left.setVolume, sided.right.setVolume, { r -> thousands(roundHalfUp(shown(r.value))) }, unit) { r -> setOf(r) } },
                     records.sessionVolume?.let { Cell("Best session volume", it, sided.left.sessionVolume, sided.right.sessionVolume, { r -> thousands(roundHalfUp(shown(r.value))) }, unit) { null } },
                 )
