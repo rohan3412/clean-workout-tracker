@@ -3177,22 +3177,25 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         }
     }
 
+    /** Room does not start two writes in the order they were asked, and a move reads the order the one before it left: every program change takes this lock in turn (a Mutex is first come, first served). */
+    private val programLock = Mutex()
+
     /** Moves the program's template [id] to place [to] of the order. */
     fun moveInProgram(programId: Long, id: Long, to: Int) = viewModelScope.launch {
         val profile = activeId.value ?: return@launch
-        repo.reorderProgram(profile, programId, id, to)
+        programLock.withLock { repo.reorderProgram(profile, programId, id, to) }
     }
 
     /** Takes the copy [id] out of its program, and closes the gap in the order. */
     fun removeFromProgram(id: Long) = viewModelScope.launch {
         val profile = activeId.value ?: return@launch
-        repo.removeFromProgram(profile, id)
+        programLock.withLock { repo.removeFromProgram(profile, id) }
     }
 
     /** Deletes a program and its copies; the plain templates stay. */
     fun deleteProgram(id: Long) = viewModelScope.launch {
         val profile = activeId.value ?: return@launch
-        repo.deleteProgram(profile, id)
+        programLock.withLock { repo.deleteProgram(profile, id) }
     }
 
     /** The program [id] as a file to share: its fields and templates with exercises, sets and reps, no weights. Null when it is gone. */
@@ -3210,7 +3213,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val profile = activeId.value ?: return null
         val made = newProgram(profile, file.name, file.author, file.source, file.description, file.notes, file.colour)
         val templates = file.templates.mapIndexed { i, t -> TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), position = i, programNote = t.note) }
-        return repo.importProgram(profile, made, templates)
+        return programLock.withLock { repo.importProgram(profile, made, templates) }
     }
 
     /**
@@ -3234,7 +3237,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         var name = "${program.name} copy"
         var n = 2
         while (programs.value.any { it.name == name }) name = "${program.name} copy ${n++}"
-        return repo.copyProgram(profile, id, newProgram(profile, name, program.author, program.source, program.description, program.notes, ""))
+        return programLock.withLock { repo.copyProgram(profile, id, newProgram(profile, name, program.author, program.source, program.description, program.notes, "")) }
     }
 
     fun saveAsTemplate(workout: Workout) {

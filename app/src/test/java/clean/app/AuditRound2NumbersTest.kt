@@ -160,10 +160,11 @@ class AuditRound2NumbersTest {
         workout(k + 1, day, "Push", bench to listOf(NewSet(SetType.NORMAL, 100.0 + k * 20, 10)))
     }
 
+    // The routine page has two charts: Volume (titled "Volume" since B3 UX-40) and Time (in min). This asserts the volume one.
     @Test fun aPoundProfilesRoutineChartIsInPoundsAndSaysSo() {
         launch(unit = "lb", rows = threeWeeksOfPush())
         open(Screen.Routine("Push"))
-        val description = chartDescription("Chart")
+        val description = chartDescription("Volume")
         val biggest = model.workouts.value.maxOf { model.keptVolume(it) }
         assertTrue(description, description.contains("to ${shortNumber(volumeIn(biggest, "lb"))} lb"))
         assertFalse(description, description.contains("kg"))

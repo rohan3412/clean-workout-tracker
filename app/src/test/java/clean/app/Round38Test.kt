@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -255,7 +256,8 @@ class Round38Test {
             go { model.setOption(AutoBackupKeys.FOLDER, "content://fake/tree") }
             repeat(100) { if (model.options.value[AutoBackupKeys.FOLDER] != null) return@repeat; Thread.sleep(40); compose.waitForIdle() }
             open(PAGE_BACKUP)
-            assertTrue("no separate Back up now row any more", compose.onAllNodes(hasText("Back up now")).fetchSemanticsNodes().isEmpty())
+            // B3 UX-56 labelled the button itself "Back up now": the only such text is inside the small button, no separate row.
+            assertTrue("no separate Back up now row any more", compose.onAllNodes(hasText("Back up now") and !hasAnyAncestor(hasTestTag("back up now")) and !hasTestTag("back up now"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             val folder = compose.onNodeWithText("Folder").fetchSemanticsNode().boundsInRoot
             val button = compose.onNode(hasTestTag("back up now")).fetchSemanticsNode().boundsInRoot
             assertTrue("the button is in the Folder row, at its right end ($folder / $button)", button.center.y in folder.top - 20f..folder.bottom + 40f && button.right > 300f)
@@ -263,7 +265,8 @@ class Round38Test {
             compose.onNode(hasTestTag("back up now")).assertIsEnabled().performClick()
             repeat(200) { if (dir.list()!!.isNotEmpty() && model.options.value[AutoBackupKeys.LAST] != null) return@repeat; Thread.sleep(50); compose.waitForIdle() }
             pause(4)
-            assertEquals("one backup was written", 1, dir.list()!!.size)
+            // B10 stage 3: the whole app goes into "All profiles", and each profile into its own folder (as Round36Test says).
+            assertEquals("one whole-app backup was written", 1, File(dir, "All profiles").list()!!.size)
             assertNotNull(model.options.value[AutoBackupKeys.LAST])
             assertTrue("the toast says so: ${model.message}", model.message?.startsWith("Backed up to") == true)
             compose.onNode(hasTestTag("back up now")).assertIsEnabled()
