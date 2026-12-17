@@ -3178,15 +3178,18 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
 
     /** Moves the program's template [id] to place [to] of the order. */
+    /** Room does not start two writes in the order they were asked, and a move reads the order the one before it left: the program's changes take this lock in turn (a Mutex is first come, first served). */
+    private val programLock = Mutex()
+
     fun moveInProgram(programId: Long, id: Long, to: Int) = viewModelScope.launch {
         val profile = activeId.value ?: return@launch
-        repo.reorderProgram(profile, programId, id, to)
+        programLock.withLock { repo.reorderProgram(profile, programId, id, to) }
     }
 
     /** Takes the copy [id] out of its program, and closes the gap in the order. */
     fun removeFromProgram(id: Long) = viewModelScope.launch {
         val profile = activeId.value ?: return@launch
-        repo.removeFromProgram(profile, id)
+        programLock.withLock { repo.removeFromProgram(profile, id) }
     }
 
     /** Deletes a program and its copies; the plain templates stay. */

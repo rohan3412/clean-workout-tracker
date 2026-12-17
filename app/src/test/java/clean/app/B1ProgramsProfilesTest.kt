@@ -45,10 +45,10 @@ class B1ProgramsProfilesTest {
 
     private fun template(profile: Long, name: String, position: Int = 0, id: Long = 0) = TemplateEntity(id, profile, name, "[]", position = position)
 
-    private fun awaitTrue(condition: () -> Boolean) {
+    private fun awaitTrue(seen: () -> Any? = { null }, condition: () -> Boolean) {
         val until = System.currentTimeMillis() + 30_000
         while (!condition()) {
-            check(System.currentTimeMillis() < until) { "Condition still not satisfied after 30 s" }
+            check(System.currentTimeMillis() < until) { "Condition still not satisfied after 30 s; saw ${seen()}" }
             Thread.sleep(50)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         }
@@ -109,7 +109,7 @@ class B1ProgramsProfilesTest {
             model.moveInProgram(program, ids[2], 0)
             model.moveInProgram(program, ids[1], 0)
         }
-        awaitTrue { model.templates.value.sortedBy { it.position }.map { it.name } == listOf("B", "C", "A") }
+        awaitTrue({ model.templates.value.sortedBy { it.position }.map { it.name to it.position } }) { model.templates.value.sortedBy { it.position }.map { it.name } == listOf("B", "C", "A") }
         assertEquals(listOf(0, 1, 2), model.templates.value.map { it.position }.sorted())
         scenario.close()
     }
