@@ -472,9 +472,10 @@ class Round26Test {
         val s = launchRich(seenVersion = "1.1.0")
         assertNull(model.whatsNew)
         go { model.stack.clear(); model.settingsPage = PAGE_ABOUT; model.open(Screen.Settings) }; settle()
-        see("Open the What's new page")
+        // B3 UX-58 (Rohan, 2026-12-17): no "Open the What's new page" row; About has a "What's new" line, which opens the page.
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToKey("s-changes"); settle(400)
-        tap("Open the What's new page"); settle(600)
+        assertTrue("the old row is gone", compose.onAllNodes(hasText("Open the What's new page"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithTag("whats new line").performClick(); settle(600)
         assertNotNull(model.whatsNew)
         see("Clean 1.1.0")
         tap("Skip"); settle(600)
@@ -493,7 +494,7 @@ class Round26Test {
         s("03-settings-performance-light") { options(Performance.KEY to "light") }
         s("04-whats-new", dialogs = true) { go { model.showWhatsNew() }; settle(800); see("Next") }
         s("05-whats-new-last", dialogs = true) { repeat(5) { tap("Next"); settle(400) }; see("Continue") }
-        s("06-settings-about") { tap("Continue"); settle(600); go { model.stack.clear() }; settle(); go { model.settingsPage = PAGE_ABOUT; model.open(Screen.Settings) }; settle(); see("Open the What's new page"); compose.onAllNodes(hasScrollAction()).onFirst().performScrollToKey("s-changes"); settle(400) }
+        s("06-settings-about") { tap("Continue"); settle(600); go { model.stack.clear() }; settle(); go { model.settingsPage = PAGE_ABOUT; model.open(Screen.Settings) }; settle(); compose.onAllNodes(hasScrollAction()).onFirst().performScrollToKey("s-changes"); settle(400) }
         go { model.setOption(Performance.KEY, null) }
     }
 

@@ -810,8 +810,9 @@ fun SettingsScreen(model: AppModel) {
                 // Every version; the pop-up after an update shows only the newest.
                 val releases = remember { readChanges(platform) }
                 // Only the running version is shown, never the earlier ones (Rohan, 2026-11-30).
-                if (releases.isNotEmpty()) SettingsGroup("What's new") {
-                    ActionRow("Open the What's new page", { model.showWhatsNew() })
+                // 2026-12-17 (B3 UX-58, Rohan): no "Open the What's new page" row; the group's own line says "What's new" and opens the page.
+                if (releases.isNotEmpty()) SettingsGroup(null) {
+                    ActionRow("What's new", { model.showWhatsNew() }, Modifier.testTag("whats new line"), summary = platform.appVersionName?.let { "Clean $it" })
                     for (r in releases.take(1)) ChoiceRow(null) { ChangeList(listOf(r)) }
                 }
             }
