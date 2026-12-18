@@ -2023,7 +2023,7 @@ class MotionFramesTest {
         fun walk(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
         return compose.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap(::walk)
             .flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { t -> t.text } }
-            .filter { Regex("""^[0-9.,]+ (kg|lb)$""").matches(it) }.toSet()
+            .filter { Regex("""^[0-9.,]+ (kg|lb)( est\.)?$""").matches(it) }.toSet()
     }
 
     /**
