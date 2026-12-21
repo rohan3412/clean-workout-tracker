@@ -25,7 +25,7 @@ fun DeloadHint(model: AppModel, modifier: Modifier = Modifier) {
     val suggestion by model.deloadSuggestion.collectAsState()
     var open by remember { mutableStateOf(false) }
     val found = suggestion ?: return
-    Text("A lighter week might help ›", modifier.clickable { open = true }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("A lighter week might help ›", modifier.linkTarget { open = true }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (open) Sheet({ open = false }, "A lighter week might help") {
         Text(
             "What in your log points to it. None of these is a rule; “Not now” hides this for a week.",

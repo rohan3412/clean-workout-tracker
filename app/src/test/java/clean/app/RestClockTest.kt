@@ -27,7 +27,7 @@ class RestClockTest {
         override fun buzz(kind: Haptic) { log += "buzz:$kind" }
         override fun pulse(millis: Long) { log += "pulse:$millis" }
         override fun bell(tone: RestTone) { log += "bell" }
-        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) { log += "schedule:$end" }
+        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) { log += "schedule:$end" }
         override fun cancelRestAlert() { log += "cancelAlert" }
         override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest?, afterRest: Boolean) { log += "post" }
         override fun cancelWorkoutNotice() { log += "cancelNotice" }

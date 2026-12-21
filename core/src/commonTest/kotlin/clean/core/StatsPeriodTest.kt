@@ -17,10 +17,17 @@ class StatsPeriodTest {
     private fun w(day: String, exercise: String = "Squat", sets: Int = 2): Workout =
         buildWorkouts((1..sets).map { row(day, exercise, it.toString()) }).single()
 
-    @Test fun weekRunsFromMondayAndComparesTheSameDays() {
+    @Test fun weekIsTheLastSevenDaysAndComparesTheSevenBefore() {
         val wed = d("2026-10-14")
-        assertEquals(DayRange(d("2026-10-12"), wed), periodRange(StatsPeriod.WEEK, wed, null))
-        assertEquals(DayRange(d("2026-10-05"), d("2026-10-07")), previousRange(StatsPeriod.WEEK, wed))
+        assertEquals(DayRange(d("2026-10-08"), wed), periodRange(StatsPeriod.WEEK, wed, null))
+        assertEquals(DayRange(d("2026-10-01"), d("2026-10-07")), previousRange(StatsPeriod.WEEK, wed))
+        // On a Monday the old running week held one day and no figures; the last seven days still hold last week's training (B9, UX-16).
+        val mon = d("2026-10-12")
+        assertEquals(DayRange(d("2026-10-06"), mon), periodRange(StatsPeriod.WEEK, mon, null))
+        val trained = listOf(w("2026-10-07"), w("2026-10-09"))
+        assertEquals(2, totalsIn(trained, periodRange(StatsPeriod.WEEK, mon, null)) { 0.0 }.workouts)
+        assertEquals("the 7 days before", previousName(StatsPeriod.WEEK, mon))
+        assertEquals("1 fewer workout than the 7 days before", comparisonSentence(PeriodTotals(1, 0.0, 0, 0.0), PeriodTotals(2, 0.0, 0, 0.0), "the 7 days before"))
     }
 
     @Test fun comparisonSentenceNamesTheCountAndTheVolume() {
@@ -83,9 +90,9 @@ class StatsPeriodTest {
         val wed = d("2026-10-14")
         val b = volumeBuckets(StatsPeriod.WEEK, wed, null, mapOf(d("2026-10-12") to 10.0, d("2026-10-14") to 5.0))
         assertEquals(7, b.size)
-        assertEquals(listOf(10.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0), b.map { it.volume })
-        assertEquals(listOf(false, false, false, true, true, true, true), b.map { it.future })
-        assertEquals(2, b.indexOfFirst { it.current })
+        assertEquals(listOf(0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 5.0), b.map { it.volume })
+        assertEquals(List(7) { false }, b.map { it.future })
+        assertEquals(6, b.indexOfFirst { it.current })
     }
 
     @Test fun monthBucketsAreTheDaysOfTheMonth() {
@@ -128,7 +135,7 @@ class StatsPeriodTest {
         val today = day("2026-11-20")
         val perDay = mapOf(day("2026-11-16") to 4000.0, day("2026-11-18") to 9000.0, day("2026-03-02") to 8000.0)
         val buckets = volumeBuckets(StatsPeriod.WEEK, today, day("2026-03-02"), perDay)
-        assertEquals(BarHigh(2, BarSize.DAY, 9000.0), allTimeHigh(buckets, perDay))
+        assertEquals(BarHigh(4, BarSize.DAY, 9000.0), allTimeHigh(buckets, perDay))
     }
 
     @Test

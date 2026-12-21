@@ -117,7 +117,7 @@ private val MeaningDark = CleanColors(
     done = Color(0xFF2FD3A6), warmup = Color(0xFFDE8F2B), failure = Color(0xFFE5534B), drop = Color(0xFF9B7BE8), danger = Color(0xFFE5484D),
     ready = Color(0xFF34B454), recovering = Color(0xFFF0B429), fatigued = Color(0xFFE5534B), full = Color(0xFFF0C419), underweight = Color(0xFF4A90D9),
 )
-// The light counterparts keep at least 4.5:1 against the light background, so they serve as text as well as graphics.
+// The light counterparts serve as text as well as graphics; Look.meaning() moves each to 4.5:1 on the page, card and set box (audit AI-5).
 private val MeaningLight = CleanColors(
     done = Color(0xFF0E8F6C), warmup = Color(0xFFA86A00), failure = Color(0xFFC0352D), drop = Color(0xFF6A45C8), danger = Color(0xFFC62F33),
     ready = Color(0xFF1B7F37), recovering = Color(0xFF9A5F00), fatigued = Color(0xFFC0352D), full = Color(0xFF3C4650), underweight = Color(0xFF2A6AB5),
@@ -177,7 +177,7 @@ private val GRAPHITE_LIGHT_HAIRLINE = Color(0xFFC8C8C8)
  */
 fun Look.tertiary(): Color {
     val amber = if (dark) Dark.tertiary else Light.tertiary
-    return amber.apartFrom(orange.toOklch(), card, dark, cool = false)
+    return amber.apartFrom(orange.toOklch(), card, dark, cool = false).readableOn(listOf(page, card, setBoxFill()), dark)
 }
 
 /** The meaning colours this look draws: the green-to-red set or, with [Look.colourBlindSafe], the blue-to-orange one, the dark or the light shades by the look, each kept [MEANING_HUE_GAP] degrees of hue from the accent. */
@@ -193,7 +193,33 @@ fun Look.meaning(): CleanColors {
     // the blue-to-orange set keeps its own. The other colours still go through the rule above.
     val own = if (colourBlindSafe) shifted else shifted.copy(done = good, ready = good, failure = bad, fatigued = bad, danger = bad)
     // In Crimson red is the accent, so what deletes is drawn in the text colour (with a bin icon, see DangerButton) and red keeps one meaning.
-    return if (themeName == "Crimson") own.copy(danger = text) else own
+    val named = if (themeName == "Crimson") own.copy(danger = text) else own
+    // Audit AI-5 (B11): these are drawn as text on the page, the card and the set box; each is moved in lightness only (hue and chroma kept: Light's warm-up
+    // becomes a darker brown, Dark's red a lighter one) until it reaches 4.5 : 1 on the weakest of them. A colour that already does is left alone.
+    val surfaces = listOf(page, card, setBoxFill())
+    fun Color.legible() = readableOn(surfaces, dark)
+    return named.copy(
+        done = named.done.legible(), warmup = named.warmup.legible(), failure = named.failure.legible(), drop = named.drop.legible(), danger = named.danger.legible(),
+        ready = named.ready.legible(), recovering = named.recovering.legible(), fatigued = named.fatigued.legible(), underweight = named.underweight.legible(),
+    )
+}
+
+/** The least contrast text needs (WCAG AA, normal size). */
+const val TEXT_CONTRAST = 4.5f
+
+/** [this] with its lightness moved (darker in Light, lighter in Dark; hue and chroma kept) until it has [TEXT_CONTRAST] against every one of [surfaces]. */
+fun Color.readableOn(surfaces: List<Color>, dark: Boolean): Color {
+    fun worst(c: Color) = surfaces.minOf { contrastRatio(c, it) }
+    if (worst(this) >= TEXT_CONTRAST) return this
+    val me = toOklch()
+    var l = me.l
+    var out = this
+    var guard = 0
+    while (worst(out) < TEXT_CONTRAST && guard++ < 100) {
+        l += if (dark) 0.005f else -0.005f
+        out = oklch(l.coerceIn(0f, 1f), me.c, me.h)
+    }
+    return out
 }
 
 val LocalCleanColors = staticCompositionLocalOf { MeaningDark }

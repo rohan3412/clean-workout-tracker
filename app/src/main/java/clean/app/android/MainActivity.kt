@@ -126,14 +126,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             LaunchedEffect(sharedFile) {
                 sharedFile?.let {
                     sharedFile = null
-                    if (isTemplates(it)) {
-                        model.stack.clear()
-                        model.openWorkoutSheet()
-                        model.sharedFile = it.toString()
-                    } else {
-                        model.sharedImport = it.toString()
-                        if (!model.welcoming) { model.settingsPage = PAGE_TRANSFER; model.stack.clear(); model.open(Screen.Settings) }
-                    }
+                    model.receiveSharedFile(it.toString(), isTemplates(it))
                 }
             }
             LaunchedEffect(widgetAction) {

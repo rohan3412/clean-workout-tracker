@@ -155,6 +155,18 @@ object IosPictures {
 
     fun deleteAside(path: String) { Fs.delete(path) }
 
+    fun machinePhotoPath(profile: Long, exercise: String): String? = photoPath(profile, clean.core.machinePhotoName(exercise)).takeIf { Fs.read(it) != null }
+
+    fun setMachinePhoto(profile: Long, exercise: String, source: String): Boolean {
+        val bytes = IosHandles.read(source) ?: return false
+        val data = upright(bytes, LONGEST)?.let { jpeg(it, QUALITY) } ?: return false
+        val dir = photos(profile).also { Fs.mkdirs(it) }
+        Fs.delete(photoPath(profile, clean.core.machinePhotoName(exercise)))
+        return place(dir, clean.core.machinePhotoName(exercise), data)
+    }
+
+    fun removeMachinePhoto(profile: Long, exercise: String) { Fs.delete(photoPath(profile, clean.core.machinePhotoName(exercise))) }
+
     // ---- Moments
 
     private fun moments(profile: Long) = Fs.join(Fs.root, "moments", profile.toString())

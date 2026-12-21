@@ -314,7 +314,8 @@ private fun ReadyOptions(model: AppModel) {
     val folder = options[AutoBackupKeys.FOLDER].orEmpty()
     val backingUp = folder.isNotEmpty() && AutoBackupFrequency.of(options[AutoBackupKeys.FREQ]) != null
     val askAlerts = platform.rememberNotificationPermissionRequest { granted ->
-        if (granted) model.setOption("rest.background", "on") else model.message = "Notifications are not allowed, so nothing will alert you in the background"
+        if (granted) model.setOption("rest.background", "on")
+        model.notificationsAnswered(granted, "Notifications are not allowed, so nothing will alert you in the background")
     }
     val askSteps = platform.rememberHealthPermissionRequest(true) { granted ->
         if (granted) model.setOption("health.steps", "on") else model.message = "Health Connect did not allow it, so Home shows no steps"

@@ -222,7 +222,7 @@ class Stage2FixesTest {
         launch()
         personalBests()
         val leg = lines("Leg Press").first { it.text.contains("Leg Press") }.text
-        val legBest = lines("×").filter { it.text.contains(" · ") }
+        val legBest = lines("×").filter { it.text.contains(", ") }
         assertTrue("no pounds anywhere in Personal bests: ${annotated().filter { Regex("\\blb\\b").containsMatchIn(it.text) }.map { it.text }}", annotated().none { Regex("\\blb\\b").containsMatchIn(it.text) })
         // The leg press line is in kg and its unit is slanted; the bench line's is not.
         val legLine = legBest.first { it.text.startsWith("100") }

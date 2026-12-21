@@ -30,6 +30,19 @@ import clean.core.standardKit
 /** The bar and plates kept for [unit] (kv `plates.kg` / `plates.lb`), else the standard ones. */
 fun AppModel.plateKit(unit: String): PlateKit = parsePlateKit(options.value["plates.$unit"], unit)
 
+/** B2 WO-11: whether an exercise is loaded on a barbell: its own flag in its settings (1 yes, 0 no), else its name (the library writes the equipment in brackets). */
+fun usesBarbell(flag: Int, exercise: String): Boolean = when (flag) { 1 -> true; 0 -> false; else -> "barbell" in exercise.lowercase() }
+
+fun AppModel.usesBarbell(exercise: String): Boolean = usesBarbell(settings.value[exercise]?.barbell ?: -1, exercise)
+
+/** The plates line over the number pad: "Barbell: 60 kg = bar 20 + 20 per side". */
+fun plateLine(total: Double, unit: String, kit: PlateKit): String {
+    val load = loadPlates(total, kit) ?: return "Barbell: less than the ${shortNumber(kit.bar)} $unit bar"
+    val side = load.perSide.joinToString(", ") { (plate, n) -> if (n == 1) shortNumber(plate) else "$n × ${shortNumber(plate)}" }
+    return "Barbell: ${shortNumber(total)} $unit = bar ${shortNumber(kit.bar)}" + (if (side.isEmpty()) "" else " + $side per side") +
+        if (load.leftOver > 0) ", ${shortNumber(load.leftOver)} $unit over" else ""
+}
+
 /** What goes on each side of the bar to make [total], in words, with the kit's own bar and plates. */
 fun plateText(total: Double, unit: String, kit: PlateKit): String {
     val load = loadPlates(total, kit) ?: return "That is less than the ${shortNumber(kit.bar)} $unit bar."
@@ -96,4 +109,21 @@ fun PlateKitDialog(model: AppModel, unit: String, onDismiss: () -> Unit) {
             }
         },
     )
+}
+
+/** The weights this gym has in [unit] (settings "Weights at your gym"); nothing set when the lifter has set none, which changes no weight. */
+fun AppModel.gymWeights(unit: String): clean.core.GymWeights {
+    val o = options.value
+    return clean.core.parseGymWeights(o["gym.db.$unit"], o["gym.stack.$unit"], o["gym.bar.$unit"] == "on", plateKit(unit))
+}
+
+/** A suggested weight as an entry box shows it ([entryWeight]), moved to what the gym has for this exercise; unchanged when nothing is set. Stored numbers are never touched. */
+fun AppModel.suggestedEntry(exercise: String, kg: Double, unit: String): String {
+    val text = entryWeight(kg, unit)
+    val gym = gymWeights(unit)
+    if (gym.isNone) return text
+    val gear = clean.core.gearOf(exercise, settings.value[exercise]?.barbell ?: -1) ?: return text
+    val shown = parseNumber(text) ?: return text
+    val rounded = gym.round(shown, gear)
+    return if (rounded == shown) text else shortNumber(rounded)
 }

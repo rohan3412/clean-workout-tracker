@@ -58,11 +58,11 @@ fun CompareLastSection(model: AppModel, workout: Workout, workouts: List<Workout
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 Column(Modifier.weight(1f).padding(vertical = Space.xs)) {
-                    Text(row.exercise, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(row.exercise, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                     Text(if (then == null) now else "$now  vs  $then", style = MaterialTheme.typography.bodySmall, color = quiet)
                 }
                 Text(mark, Modifier.width(18.dp), color = colour)
-                Text(words, fontWeight = FontWeight.SemiBold, color = colour)
+                Text(words, color = colour)
             }
         }
     }

@@ -18,15 +18,13 @@ class OneLookTest {
     @Test
     fun `section titles go through SectionTitle`() {
         // A title-medium bold line is a section title unless it is one of these names or numbers, which have their own place.
+        // The tidy pass (sheet 17) set row and card names in Medium: the Workout sheet's and the program cards' names are no longer bold.
         val allowed = mapOf(
             "Common.kt" to 1,     // SectionTitle itself
             "Active.kt" to 2,     // an exercise's name in a workout, in the accent and draggable, and in the practice workout (a number box's value is set through FitScale, audit round 2)
             "Workouts.kt" to 2,   // a workout card's name, as the card's title and as the row the History card's row travels from
             "Share.kt" to 1,      // a figure on the share picture
-            "Photos.kt" to 2,     // captions over a full-screen photo and a comparison
-            "Templates.kt" to 1,  // the name of a start tile on the Workout sheet (Empty workout, Pick exercises), a card title and no section
-            "ProgramPages.kt" to 2, // a program card's and a recent template card's name on the Workout sheet, card titles
-            "ProgramStats.kt" to 1, // the program's name on the Home check-in card, the card's title
+            "Photos.kt" to 1,     // the caption over a full-screen photo (the comparison's is Medium since the tidy pass)
         )
         val found = sources.mapValues { count(it.value, "typography.titleMedium, fontWeight = FontWeight.Bold") }.filterValues { it > 0 }
         assertEquals(allowed, found)

@@ -74,6 +74,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -116,6 +117,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.wrapContentHeight
 import clean.app.ui.theme.orange
 import clean.app.ui.theme.prColour
 import clean.app.ui.theme.PR_GLOW
@@ -250,6 +252,16 @@ fun Color.readableOn(): Color = if (luminance() > 0.4f) Color.Black else Color(0
 
 /** At least 48 dp each way, the least a finger can be expected to hit. */
 fun Modifier.minTouch(): Modifier = defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+
+/** A text link: a 48 dp hit area with the words centred in it, and the button role a screen reader announces (audit AI-8, B11). */
+fun Modifier.linkTarget(onClick: () -> Unit): Modifier =
+    clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).minTouch().wrapContentHeight(Alignment.CenterVertically)
+
+/**
+ * Takes the taps that land on a sheet or panel so they do not reach the scrim under it, and says nothing to a screen reader. A no-op `clickable` did the
+ * same but made the whole sheet one button that swallowed its children's semantics (audit AI-10, B11).
+ */
+fun Modifier.consumeTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
 
 /** A hit area of 48 dp centred on a smaller thing, which keeps its own size in the layout (the area overlaps its neighbours' air). */
 fun Modifier.reach(): Modifier = requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -740,8 +752,9 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, origin: androidx.compose
     }
     androidx.compose.ui.window.Dialog(close, fullScreenDialogProperties()) {
         if (grow) CutWindow() else BlinkWindow()
+        // The scrim is not `clickable` (that merges everything under it, the sheet included, into one node: a screen reader lost the rows and two panes under it could not be read, B11 AI-10): a tap and a Close action, nothing merged.
         Box(
-            Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.32f * open.value)) }.clickable(remember { MutableInteractionSource() }, null, onClick = close).statusBarsPadding()
+            Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.32f * open.value)) }.pointerInput(Unit) { detectTapGestures { close() } }.semantics { contentDescription = "Close"; onClick("Close") { close(); true } }.statusBarsPadding()
                 // Above the keyboard: a sheet with a text field (a gym, a tag, the main gym) was covered by it on a phone (2026-12-05).
                 .imePadding(),
             contentAlignment = Alignment.BottomCenter,
@@ -757,7 +770,7 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, origin: androidx.compose
                         }
                     }
                     .glass(clean.app.ui.theme.SheetTopShape, haze = null, lift = 16.dp)
-                    .clickable(remember { MutableInteractionSource() }, null) { },
+                    .consumeTaps().semantics { if (title != null) paneTitle = title },
                 shape = clean.app.ui.theme.SheetTopShape, color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = Space.m).graphicsLayer { alpha = ((open.value - 0.3f) / 0.7f).coerceIn(0f, 1f) }) {
@@ -955,8 +968,8 @@ fun UndoBar(model: AppModel, modifier: Modifier = Modifier, haze: dev.chrisbanes
         if (undos != null) shown.value = undos
         val left = remember { Animatable(1f) }
         LaunchedEffect(model.undoUntil) {
-            val remaining = (model.undoUntil - currentMillis()).coerceIn(0, UNDO_MILLIS)
-            left.snapTo(remaining / UNDO_MILLIS.toFloat())
+            val remaining = (model.undoUntil - currentMillis()).coerceIn(0, model.undoSpan)
+            left.snapTo(remaining / model.undoSpan.toFloat())
             if (motion) left.animateTo(0f, tween(remaining.toInt(), easing = LinearEasing))
         }
         val dragX = remember { Animatable(0f) }

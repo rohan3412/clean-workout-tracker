@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -232,16 +233,17 @@ fun SettingsScreen(model: AppModel) {
     }
     // Asked once, when the background alert for a rest is switched on; if it is refused the switch stays off.
     val askNotifications = platform.rememberNotificationPermissionRequest { granted ->
-        if (granted) model.setOption("rest.background", "on") else model.message = "Notifications are not allowed, so nothing will alert you in the background"
+        if (granted) model.setOption("rest.background", "on")
+        model.notificationsAnswered(granted, "Notifications are not allowed, so nothing will alert you in the background")
     }
     // The same, when the workout notification is switched on; refused, it stays off.
     val askWorkoutNotice = platform.rememberNotificationPermissionRequest { granted ->
         model.setOption("workout.notif", if (granted) "on" else "off")
-        if (!granted) model.message = "Notifications are not allowed, so the workout will not show on the lock screen"
+        model.notificationsAnswered(granted, "Notifications are not allowed, so the workout will not show on the lock screen")
     }
     // And when the first day of a workout reminder is chosen; refused, the days are kept but nothing can be shown.
     val askReminder = platform.rememberNotificationPermissionRequest { granted ->
-        if (!granted) model.message = "Notifications are not allowed, so the reminders cannot be shown"
+        model.notificationsAnswered(granted, "Notifications are not allowed, so the reminders cannot be shown")
     }
 
     // Round 37: a main page of nine rows, each with what it is set to now; each opens one short page, with jump chips when it has three groups or more.
@@ -385,8 +387,9 @@ fun SettingsScreen(model: AppModel) {
             "s-autobackup" -> section("s-autobackup") { Column(Modifier.settleNext()) { AutoBackupSection(model) } }
             "s-backup" -> section("s-backup") {
                 SettingsGroup("Backup file", Modifier.settleNext(), footer = "One zip with everything in Clean. Restoring it replaces what is on the phone. Keep it somewhere off the phone.") {
-                    ActionRow(if (backingUp) "Backing up ${plural(model.allWorkouts.collectAsState().value.size, "workout")}…" else "Back up everything", { startBackup() }, enabled = !backingUp)
+                    ActionRow(if (backingUp) "Backing up ${plural(model.allWorkouts.collectAsState().value.size, "workout")}…" else SAVE_BACKUP_FILE, { startBackup() }, enabled = !backingUp)
                     ActionRow("Restore a backup", { history.pickRestore() })
+                    ActionRow("Recently deleted", { model.open(Screen.RecentlyDeleted) }, summary = "Workouts and templates you delete wait here for 30 days, then they are gone.")
                 }
             }
             "s-import" -> section("s-import") {
@@ -411,7 +414,7 @@ fun SettingsScreen(model: AppModel) {
             "s-health" -> section("s-health") {
                 if (platform.hasHealth) SettingsGroup(
                     "Health Connect", Modifier.settleNext(),
-                    footer = "Health Connect is the store on this phone that health apps share. With the first switch on, Clean keeps it in line with the app: each finished workout (as strength training, with its name, times and a short summary of its sets), each weigh-in and each body fat figure is written, and one you edit or delete is changed or removed there too. Only records Clean wrote are ever touched. With the second switch on, Clean reads today's steps from it, for one quiet line on Home, and nothing else. None of it goes online.",
+                    footer = "Health Connect is the store on this phone that health apps share. With the first switch on, Clean keeps it in line with the app: each finished workout (as strength training, with its name, times and a short summary of its sets), each weigh-in and each body fat figure is written, and one you edit or delete is changed or removed there too. Only records Clean wrote are ever touched. With the second switch on, Clean reads today's steps from it, for one quiet line on Home, and nothing else. It sends the active profile's data, and the switches are shared by all profiles on this phone. None of it goes online.",
                 ) {
                     if (!platform.healthAvailable()) NoteRow("Health Connect is not available on this phone.", quiet = true)
                     else {
@@ -489,8 +492,9 @@ fun SettingsScreen(model: AppModel) {
                 }
             }
             "ap-dock" -> section("ap-dock") {
-                SettingsGroup("Dock", Modifier.settleNext(), footer = "Puts the plus button on the left of the bar, for the left hand.") {
+                SettingsGroup("Dock", Modifier.settleNext(), footer = "Puts the plus button on the left of the bar, for the left hand. The bar slides away while you scroll down a page and comes back when you scroll up.") {
                     Toggle(model, "dock.left", "Plus on the left", default = false)
+                    Toggle(model, "dock.hide", "Hide while scrolling down", default = true)
                 }
             }
             "ap-black" -> section("ap-black") {
@@ -607,6 +611,8 @@ fun SettingsScreen(model: AppModel) {
                             else if (!platform.notificationsPermitted) askNotifications()
                             else model.setOption("rest.background", "on")
                         }
+                        NotificationsOffRow(model, model.flag("rest.background", false))
+                        ExactAlarmRow(model, model.flag("rest.background", false))
                         Toggle(model, "rest.return", "Go back to the workout when the rest ends")
                     }
                 }
@@ -715,6 +721,14 @@ fun SettingsScreen(model: AppModel) {
                     }
                     ChoiceRow("Working sets") { Choice((1..5).toList(), auto.first, { it.toString() }) { model.setOption("auto.sets", it.toString()) } }
                     ChoiceRow("Drop sets") { Choice((0..3).toList(), auto.second, { it.toString() }) { model.setOption("auto.drops", it.toString()) } }
+                    // B12 (MF-5, MF-2): the warm-up ladder is editable, and suggestions go to the weights the gym has.
+                    var ladderOpen by remember { mutableStateOf(false) }
+                    var gymWeightsOpen by remember { mutableStateOf(false) }
+                    val ladderSaved = model.options.collectAsState().value["warmup.ladder"] != null
+                    SettingsRow("Warm-up ladder", summary = "The percent of the working weight and the reps of each warm-up step", value = if (ladderSaved) "Mine" else "Default", onClick = { ladderOpen = true }, chevron = true)
+                    if (ladderOpen) WarmupLadderSheet(model, profile?.unit ?: "kg") { ladderOpen = false }
+                    SettingsRow("Weights at your gym", summary = "Dumbbells, pin stack and bar: suggestions go to weights you can load", onClick = { gymWeightsOpen = true }, chevron = true)
+                    if (gymWeightsOpen) GymWeightsSheet(model, profile?.unit ?: "kg") { gymWeightsOpen = false }
                 }
             }
             "s-during" -> section("s-during") {
@@ -759,6 +773,7 @@ fun SettingsScreen(model: AppModel) {
                         else if (!platform.notificationsPermitted) askWorkoutNotice()
                         else model.setOption("workout.notif", "on")
                     }
+                    NotificationsOffRow(model, clean.core.workoutNotifOn(stored["workout.notif"]))
                     // Workout-day reminders: off until a day is chosen.
                     val remindDays = clean.core.parseRemindDays(stored["remind.days"])
                     val remindAt = clean.core.parseClock(stored["remind.time"]) ?: clean.core.REMIND_DEFAULT_TIME
@@ -774,6 +789,7 @@ fun SettingsScreen(model: AppModel) {
                     if (remindDays.isNotEmpty()) SettingsRow("Reminder time", summary = "Not on a day you have already trained", value = clean.core.clockText(remindAt), onClick = {
                         platform.pickTime(remindAt / 60, remindAt % 60) { hour, minute -> model.setOption("remind.time", clean.core.clockText(hour * 60 + minute)) }
                     }, chevron = true)
+                    NotificationsOffRow(model, remindDays.isNotEmpty())
                     var plateUnit by remember { mutableStateOf<String?>(null) }
                     val unit = profile?.unit ?: "kg"
                     SettingsRow("Bar and plates", summary = "Your own bar and plates, for the plate calculator in a barbell set's menu", onClick = { plateUnit = unit }, chevron = true)
@@ -803,8 +819,17 @@ fun SettingsScreen(model: AppModel) {
                 // Every version; the pop-up after an update shows only the newest.
                 val releases = remember { readChanges(platform) }
                 // Only the running version is shown, never the earlier ones (Rohan, 2026-11-30).
-                if (releases.isNotEmpty()) SettingsGroup("What's new") {
-                    ActionRow("Open the What's new page", { model.showWhatsNew() })
+                // 2026-12-17 (B3 UX-58, Rohan): no "Open the What's new page" row; the group's own line says "What's new" and opens the page.
+                if (releases.isNotEmpty()) SettingsGroup(null) {
+                    ActionRow("What's new", { model.showWhatsNew() }, Modifier.testTag("whats new line"), summary = platform.appVersionName?.let { "Clean $it" })
+                    // Audit AI-19, 20, 21 (B11): what an iPhone build cannot do, and when a free-Apple-ID signature runs out.
+                    if (platform.apple) {
+                        platform.signedUntilMillis?.let { until ->
+                            val days = ((until - currentMillis()) / 86_400_000L).toInt()
+                            NoteRow("Signed until ${prettyDay(localDateTimeOf(until).date)}" + if (days < 0) " (expired: open it again from your computer)" else " (${plural(days, "day")} left)", quiet = days >= 3)
+                        }
+                        NoteRow("Widgets, Health and the live rest clock are Android only. The ring switch silences the rest sound, and the buzz needs the app open. A scheduled backup runs when iOS allows it.", quiet = true)
+                    }
                     for (r in releases.take(1)) ChoiceRow(null) { ChangeList(listOf(r)) }
                 }
             }
@@ -881,7 +906,7 @@ fun SettingsScreen(model: AppModel) {
                         RestChoice(
                             label, own, if (key == "rest.warmup") listOf(-1, 15, 30, 60, 90, 120, 180, 300) else listOf(-1, 0, 30, 60, 90, 120, 180, 300),
                             { model.setOption(key, if (it < 0) null else it.toString()) },
-                            value = if (own >= 0) restLabel(own) else if (key == "rest.warmup") "None" else "Same · ${restLabel(restDefault)}",
+                            value = if (own >= 0) restLabel(own) else if (key == "rest.warmup") "None" else "Same, ${restLabel(restDefault)}",
                             unset = if (key == "rest.warmup") "None" else "Same",
                         )
                     }
@@ -989,6 +1014,29 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             }
         }
     }
+    // B10 gap (2026-12-21): with a backup folder chosen, "Restore a backup" lists what is in it (BackupPicker.kt); the file picker is one tap further.
+    var backupList by remember { mutableStateOf<List<clean.core.BackupGroup>?>(null) }
+    val restoreFromList: () -> Unit = {
+        val folder = model.options.value[AutoBackupKeys.FOLDER].orEmpty()
+        if (folder.isEmpty()) pickRestore()
+        else scope.launch {
+            val groups = withContext(ioDispatcher) { clean.core.groupBackups(runCatching { platform.listBackups(folder) }.getOrDefault(emptyList())) }
+            if (groups.isEmpty()) pickRestore() else backupList = groups
+        }
+    }
+    backupList?.let { groups ->
+        BackupPickerDialog(
+            groups,
+            onPick = { b ->
+                backupList = null
+                scope.launch {
+                    try { offerRestore(platform.stageFile(b.handle)) } catch (e: Exception) { model.message = e.message ?: "That backup could not be read" }
+                }
+            },
+            onFile = { backupList = null; pickRestore() },
+            onDismiss = { backupList = null },
+        )
+    }
     var pickImportAgain: () -> Unit = {}
     // A file picked here, or one another app handed over (Strong's export shared to Clean, a CSV opened with it): the same steps. A sheet shows
     // the reading and the checking (B5 stage 3); one that fails says so in plain words, with what happened step by step under Details.
@@ -1046,6 +1094,7 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
         )
     }
     restore?.let { r ->
+        if (r.found.manifest.isProfile) { ProfileRestoreDialog(model, r, { platform.discardStaged(r.file); restore = null }); return@let }
         val found = r.found.contents
         CleanDialog(
             onDismissRequest = { platform.discardStaged(r.file); restore = null },
@@ -1056,12 +1105,24 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
                     Text("Profiles: ${found.profiles.joinToString(", ").ifEmpty { "none" }}")
                     Text("Workouts: ${found.workouts}" + if (found.first != null) ", ${prettyDay(found.first)} to ${prettyDay(found.last!!)}" else "")
                     Text("Weigh-ins: ${found.weighIns}, templates: ${found.templates}")
-                    Text("This replaces everything on this phone now (profiles: ${r.now.profiles.size}, workouts: ${r.now.workouts}, with their templates, options and imported files). It cannot be undone.")
+                    Text("This replaces everything on this phone now (profiles: ${r.now.profiles.size}, workouts: ${r.now.workouts}, with their templates, options and imported files).")
+                    // IP-18: what differs, said plainly, in red when the backup holds less.
+                    val fewer = r.now.workouts - found.workouts
+                    if (fewer > 0) Text("This backup has ${plural(fewer, "workout")} fewer than the phone has now.", color = LocalCleanColors.current.danger)
+                    else if (fewer < 0) Text("This backup has ${plural(-fewer, "workout")} more than the phone has now.")
+                    Text("Clean will restart. A copy of what is on the phone now is kept inside the app until the next restore; it is not in your backup folder, so use Back up everything first if you want one there.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SlideToConfirm("Slide to replace everything", "Restore this backup and replace everything", {
                         restore = null
                         scope.launch {
                             try {
                                 withContext(ioDispatcher + NonCancellable) { platform.applyBackup(r.file) }
+                            } catch (e: BackupFormat.Interrupted) {
+                                // The database is closed: there is no going on here, so say why and start again (KB-4).
+                                platform.discardStaged(r.file)
+                                model.message = e.message
+                                delay(3000)
+                                platform.restartApp()
+                                return@launch
                             } catch (e: Exception) {
                                 model.message = e.message ?: "That did not work"
                                 return@launch
@@ -1078,7 +1139,68 @@ fun rememberHistoryIn(model: AppModel, onImported: () -> Unit = {}): HistoryIn {
             confirmButton = {},
         )
     }
-    return HistoryIn({ pickImport() }, { pickRestore() }, { importUri(it) })
+    return HistoryIn({ pickImport() }, { restoreFromList() }, { importUri(it) })
+}
+
+/**
+ * One profile's backup (B10, Rohan's Q15): add it as a new profile (the default: nothing on the phone changes) or replace the profile it came from (found by the
+ * identity in the backup, else by its name), which says how many more workouts the phone has than the backup, and is confirmed by sliding.
+ */
+@Composable
+private fun ProfileRestoreDialog(model: AppModel, r: PendingRestore, close: () -> Unit) {
+    val platform = LocalPlatform.current
+    val scope = rememberCoroutineScope()
+    val profiles by model.profiles.collectAsState()
+    val options by model.options.collectAsState()
+    val m = r.found.manifest
+    val name = m.profileName.ifEmpty { r.found.contents.profiles.firstOrNull().orEmpty() }
+    val target = profiles.firstOrNull { m.profileUuid.isNotEmpty() && options["profile.uuid:${it.id}"] == m.profileUuid } ?: profiles.firstOrNull { it.name == name }
+    val onPhone by produceState<Int?>(null, target?.id) { value = target?.let { model.repo.dao.datesNow(it.id).size } }
+    var replace by remember { mutableStateOf(false) }
+    val found = r.found.contents
+    fun run() {
+        val over = if (replace) target?.id else null
+        close()
+        scope.launch {
+            try {
+                val made = withContext(ioDispatcher + NonCancellable) { platform.applyProfileBackup(r.file, over) }
+                model.message = if (over == null) "Added $made as a new profile" else "$made was replaced by the backup"
+            } catch (e: Exception) {
+                model.message = e.message ?: "That did not work"
+            } finally {
+                platform.discardStaged(r.file)
+            }
+        }
+    }
+    CleanDialog(
+        onDismissRequest = close,
+        title = { Text("Restore $name?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                if (m.created.isNotEmpty()) Text("Made ${prettyDay(m.created.take(10))}, one profile's backup")
+                Text("Workouts: ${found.workouts}" + (if (found.first != null) ", ${prettyDay(found.first)} to ${prettyDay(found.last!!)}" else "") + ", weigh-ins: ${found.weighIns}, templates: ${found.templates}")
+                Row(Modifier.fillMaxWidth().selectable(!replace, onClick = { replace = false }).testTag("restore as new"), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(selected = !replace, onClick = { replace = false })
+                    Column { Text("Add as a new profile", fontWeight = FontWeight.Medium); Text("Nothing on the phone changes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                if (target != null) {
+                    val more = (onPhone ?: 0) - found.workouts
+                    Row(Modifier.fillMaxWidth().selectable(replace, onClick = { replace = true }).testTag("restore replace"), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(selected = replace, onClick = { replace = true })
+                        Column {
+                            Text("Replace ${target.name}", fontWeight = FontWeight.Medium)
+                            if (more > 0) Text("${target.name} has ${plural(more, "workout")} more on the phone than this backup", style = MaterialTheme.typography.bodySmall, color = LocalCleanColors.current.danger)
+                            else Text("${target.name} becomes what is in this backup", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (replace) SlideToConfirm("Slide to replace ${target?.name.orEmpty()}", "Replace ${target?.name.orEmpty()} with this backup", { run() }, Modifier.fillMaxWidth())
+                else MainButton("Add as a new profile", { run() }, Modifier.fillMaxWidth().testTag("restore go"))
+                TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+            }
+        },
+        confirmButton = {},
+    )
 }
 
 /** A backup that has been looked at, with what is on the phone now, waiting for the user to confirm the replacement. */
@@ -1102,6 +1224,22 @@ private suspend fun exportBytes(model: AppModel, profileId: Long, kind: ExportKi
             else -> exportPlainCsv(buildWorkouts(rows), model.oneRm.value)
         }.encodeToByteArray()
     }
+}
+
+/** Under a switch that needs notifications, while it is [on] and the phone has the app's notifications off: says so, and a tap opens the phone's settings. */
+@Composable
+private fun NotificationsOffRow(model: AppModel, on: Boolean) {
+    val platform = LocalPlatform.current
+    val permitted = remember(model.permissionChecks, on) { platform.notificationsPermitted }
+    if (on && !permitted) SettingsRow("Open notification settings", summary = "Notifications are off for Clean in the phone's settings", onClick = { platform.openNotificationSettings() }, chevron = true)
+}
+
+/** On Android 12 and 12L, while the background rest alert is [on] and exact alarms are not allowed: says the alert may come late, and a tap opens the phone's page to allow them. */
+@Composable
+private fun ExactAlarmRow(model: AppModel, on: Boolean) {
+    val platform = LocalPlatform.current
+    val blocked = remember(model.permissionChecks, on) { platform.exactAlarmsBlocked }
+    if (on && blocked) SettingsRow("Allow exact rest alarms", summary = "Without it the rest alert can come minutes late", onClick = { platform.openExactAlarmSettings() }, chevron = true)
 }
 
 /** A switch row for an on/off option stored under [key]; [about] is a short line under the title, [enabled] false greys it and takes no tap. */
@@ -1283,7 +1421,7 @@ private fun LastImportRow(model: AppModel, profileId: Long?) {
     if (profileId == null || record == null || !importRemovable(record.whenText, now)) return
     val ago = parseStrongDate(record.whenText)?.date?.let { agoText(it, now.date) }.orEmpty().replaceFirstChar { it.lowercase() }
     SettingsRow(
-        "Last import", Modifier.testTag("last import"), summary = listOf(record.label, plural(record.workouts.size, "workout"), ago).filter { it.isNotEmpty() }.joinToString(" · "),
+        "Last import", Modifier.testTag("last import"), summary = listOf(record.label, plural(record.workouts.size, "workout"), ago).filter { it.isNotEmpty() }.joinToString(", "),
         trailing = { Text("Remove", color = LocalCleanColors.current.danger, fontWeight = FontWeight.SemiBold) },
         onClick = { scope.launch { asking = model.repo.previewRemoval(profileId) } },
     )

@@ -131,7 +131,7 @@ internal fun ScoreRings(report: ProgramReport) {
             ScoreRing("Balance", report.balance, open == "Balance", Modifier.weight(1f)) { open = if (open == "Balance") null else "Balance" }
         }
         val shown = when (open) { "Consistency" -> report.consistency; "Balance" -> report.balance; else -> null }
-        if (shown == null) Text("Tap a ring for the reasons.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (shown == null) Text(scoreHint(report.consistency != null && report.balance != null), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else Column(Modifier.testTag("reasons $open"), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Caption("Why ${open!!.lowercase()} is ${scoreText(shown)}")
             for (r in shown.reasons) Text(r)
@@ -153,7 +153,7 @@ internal fun CheckInLines(model: AppModel, check: CheckIn) {
 @Composable
 internal fun LiftLine(model: AppModel, lift: LiftProgress) {
     val unit = model.shownUnitOf(lift.exercise)
-    val words = listOfNotNull(lift.bestWeight?.let { "best ${showWeight(it, unit)} $unit" }, lift.bestE1Rm?.let { "1RM ${showEstimate(it, unit)} $unit" }).joinToString(" · ")
+    val words = listOfNotNull(lift.bestWeight?.let { "best ${showWeight(it, unit)} $unit" }, lift.bestE1Rm?.let { "1RM ${showEstimate(it, unit)} $unit" }).joinToString(", ")
     Row(
         Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(lift.exercise)) }.padding(vertical = Space.xs)
             .semantics(mergeDescendants = true) { contentDescription = "${lift.exercise}, $words, ${lift.gainPercent?.let { percentText(it) + ", " }.orEmpty()}${trendSpoken(lift.trend)}" },
@@ -164,7 +164,7 @@ internal fun LiftLine(model: AppModel, lift: LiftProgress) {
             Text(words.ifEmpty { plural(lift.sessions, "session") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         lift.gainPercent?.let { Text(percentText(it), Modifier.padding(start = Space.s), style = MaterialTheme.typography.bodySmall, color = trendColor(lift.trend)) }
-        Text(trendArrow(lift.trend), Modifier.padding(start = Space.s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = trendColor(lift.trend))
+        Text(trendArrow(lift.trend), Modifier.padding(start = Space.s), style = MaterialTheme.typography.titleLarge, color = trendColor(lift.trend))
     }
 }
 
@@ -213,7 +213,7 @@ fun CheckInCard(model: AppModel, due: AppModel.CheckInDue) {
     val report = remember(due.program, templates, workouts, eras, programs, rule, bodyweights) { programReport(model, due.program, templates, workouts, eras, programs, rule, bodyweights, model.today) }
     Section("", Modifier.testTag("check-in card"), card = true) {
         Caption("4-week check-in")
-        Text("${due.program.name}, ${plural(due.number * 4, "week")} in", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("${due.program.name}, ${plural(due.number * 4, "week")} in", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
         report.checkIn?.let { CheckInLines(model, it) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             QuietButton("Keep going", { model.dismissCheckIn(due) }, Modifier.weight(1f))

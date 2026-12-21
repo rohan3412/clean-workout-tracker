@@ -54,7 +54,13 @@ private fun distance(a: String, b: String, limit: Int): Int {
 
 private class NameCandidate(val name: String, val words: Set<String>, val flat: String)
 
-private fun nameCandidate(name: String) = NameCandidate(name, nameWords(name), flat(name))
+/** How many [NameCandidate]s have been made in all: read by the tests (SP-23: the library's are made once, not for each preview). */
+internal var nameCandidatesMade = 0
+
+private fun nameCandidate(name: String): NameCandidate { nameCandidatesMade++; return NameCandidate(name, nameWords(name), flat(name)) }
+
+/** The library's names, made once (about 3 000 of them). */
+private val LIBRARY_CANDIDATES by lazy { LIBRARY.map { nameCandidate(it.name) } }
 
 /** How close [incoming] is to [other] (lower is closer), or null when it is not close. */
 private fun closeness(incoming: NameCandidate, other: NameCandidate): Pair<NameLikeness, Int>? {
@@ -76,7 +82,7 @@ private fun closeness(incoming: NameCandidate, other: NameCandidate): Pair<NameL
 fun similarNames(incoming: Map<String, Int>, stored: Collection<String>): List<NamePair> {
     val storedSet = stored.toHashSet()
     val mine = storedSet.map(::nameCandidate)
-    val library = LIBRARY.map { nameCandidate(it.name) }
+    val library = LIBRARY_CANDIDATES
     fun best(from: NameCandidate, among: List<NameCandidate>): Pair<NameCandidate, Pair<NameLikeness, Int>>? =
         among.mapNotNull { other -> if (other.name == from.name) null else closeness(from, other)?.let { other to it } }
             .minWithOrNull(compareBy<Pair<NameCandidate, Pair<NameLikeness, Int>>> { it.second.second }.thenBy { it.first.name })

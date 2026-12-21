@@ -33,6 +33,39 @@ fun restoreRows(rows: List<IdRow>, ids: Collection<Long>, from: String, to: Stri
     return rows.map { if (it.id in wanted && it.row.exerciseName == to) IdRow(it.id, it.row.copy(exerciseName = from)) else it }
 }
 
+/** A row that is a left and right marker (see [withSidesMarker]); it is not one of a workout's sets or notes, so places are counted without it. */
+private fun IdRow.isMarker() = row.setOrder == "Note" && isSidesMarker(row.notes)
+
+/**
+ * How many rows a rename changed in each workout (by its start), markers not counted: what [rewrittenRows] needs to find them again
+ * once a later rewrite (a correction, marking left and right, the Iso-lateral fix) has deleted and inserted them with new ids (KB-13).
+ */
+fun renamedPlaces(rows: List<IdRow>, ids: Collection<Long>): Map<String, Int> {
+    val wanted = ids.toHashSet()
+    val out = LinkedHashMap<String, Int>()
+    for (r in rows) if (r.id in wanted && !r.isMarker()) out[r.row.date] = (out[r.row.date] ?: 0) + 1
+    return out
+}
+
+/**
+ * The ids of rows named [to] that an undo should put back although their ids are not in the rename's own: in a workout where none of the
+ * renamed rows is still there by id (it was written again), the first [places] rows named [to] in order, and any left and right marker row
+ * named [to]. Rows added under [to] after the rename, past that count, stay. [rows] are in stored order.
+ */
+fun rewrittenRows(rows: List<IdRow>, ids: Collection<Long>, places: Map<String, Int>, to: String): List<Long> {
+    val kept = ids.toHashSet()
+    val alive = rows.filter { it.id in kept }.mapTo(HashSet()) { it.row.date }
+    val out = ArrayList<Long>()
+    for ((date, count) in places) {
+        if (date in alive) continue
+        var n = 0
+        for (r in rows) if (r.row.date == date && r.row.exerciseName == to) {
+            if (r.isMarker() || n++ < count) out += r.id
+        }
+    }
+    return out
+}
+
 /**
  * The stored weekly program with [from] named [to] in the exercises each training day was planned with,
  * or null when no day names [from] (nothing to write). A day that then names [to] twice names it once.

@@ -161,4 +161,80 @@ class PrRuleTest {
         val log = listOf(w("2025-01-01", NewSet(SetType.NORMAL, 30.0, 8)), w("2025-01-02", NewSet(SetType.NORMAL, 25.0, 3)), w("2025-01-03", NewSet(SetType.NORMAL, 35.0, 3)))
         assertEquals(listOf(emptySet(), setOf(PrKind.WEIGHT), emptySet()), weightKinds(log, LoadType.ASSISTED))
     }
+
+    // Rohan's choice, 2026-12-21: more reps at a lighter weight that a better weight already matches is no weight PR (the ladder dims the same bars).
+    // The three tests below that say "old rule" fail on the code before that change (it gave WEIGHT for any gain at a weight lifted before).
+    private fun lift(w: Double, r: Int) = NewSet(SetType.NORMAL, w, r)
+
+    @Test
+    fun `reps at a lighter weight that a heavier weight already has are no weight PR (fails on the old rule)`() {
+        val log = listOf(
+            // 30 kg for 25 and 25 kg for only 15.
+            w("2025-01-01", lift(30.0, 25), lift(25.0, 15)),
+            // 25 x 16 raises the 25 kg best but stays under 30 kg's 25: no badge (the old rule gave WEIGHT).
+            w("2025-01-08", lift(25.0, 16)),
+            // 25 x 26 passes the heavier weight's 25: a weight PR.
+            w("2025-01-15", lift(25.0, 26)),
+            // The same again: matched.
+            w("2025-01-22", lift(25.0, 26)),
+            // 25 x 25 would only equal the heavier weight's reps (and is below its own best): nothing.
+            w("2025-01-29", lift(25.0, 25)),
+            // The heavier weight equalling its own best: matched.
+            w("2025-02-05", lift(30.0, 25)),
+        )
+        assertEquals(listOf(emptySet(), emptySet(), setOf(PrKind.WEIGHT), setOf(PrKind.WEIGHT_MATCHED), emptySet(), setOf(PrKind.WEIGHT_MATCHED)), weightKinds(log))
+    }
+
+    @Test
+    fun `a heavier weight done earlier in the same workout counts, one done later does not (fails on the old rule)`() {
+        val log = listOf(
+            w("2025-01-01", lift(40.0, 10), lift(60.0, 3)),
+            // 50 kg is new (no reps to beat, not the heaviest); 40 x 11 is under its 12: no badge. The old rule gave WEIGHT to the 40 x 11.
+            w("2025-01-08", lift(50.0, 12), lift(40.0, 11)),
+            // Lighter first, heavier after: at the time of the 40 x 12 nothing heavier had 12, but 50 kg has 12 from before.
+            w("2025-01-15", lift(40.0, 12)),
+            // 40 x 13 passes the 12 of 50 kg.
+            w("2025-01-22", lift(40.0, 13)),
+        )
+        val sets = prsOf(log, EPLEY_RULE, { LoadType.NORMAL }).toSortedMap().values.toList()
+        assertEquals(listOf(emptySet(), emptySet(), emptySet(), setOf(PrKind.WEIGHT)), weightKinds(log))
+        assertEquals(false, PrKind.WEIGHT in sets[1][1])
+        assertEquals(false, PrKind.WEIGHT in sets[2][0])
+    }
+
+    @Test
+    fun `for an assisted lift the better weight is the lighter one (fails on the old rule)`() {
+        val log = listOf(
+            w("2025-01-01", lift(20.0, 8), lift(30.0, 5)),
+            // 30 kg of help for 7 stays under the 8 reps with 20 kg of help: nothing.
+            w("2025-01-08", lift(30.0, 7)),
+            w("2025-01-15", lift(30.0, 9)),
+        )
+        assertEquals(listOf(emptySet(), emptySet(), setOf(PrKind.WEIGHT)), weightKinds(log, LoadType.ASSISTED))
+    }
+
+    @Test
+    fun `no weight badge ever sits on reps a heavier weight already had, on several realistic histories`() {
+        // Weights in 2.5 kg steps with fewer reps the heavier, plus noise, drop-offs and gaps: eight seeds.
+        for (seed in 1..8) {
+            val r = kotlin.random.Random(seed)
+            val log = (0 until 14).map { i ->
+                val sets = List(r.nextInt(1, 5)) {
+                    val kg = 20.0 + 2.5 * r.nextInt(0, 17)
+                    lift(kg, (28 - (kg / 2.5).toInt() + r.nextInt(-4, 5)).coerceIn(1, 30))
+                }
+                w("2025-03-${(i + 1).toString().padStart(2, '0')}", *sets.toTypedArray()) to sets
+            }
+            val saved = prsOf(log.map { it.first }, EPLEY_RULE, { LoadType.NORMAL }).toSortedMap().values.toList()
+            val seen = HashMap<Double, Int>()
+            for ((i, pair) in log.withIndex()) {
+                for ((k, set) in pair.second.withIndex()) {
+                    if (PrKind.WEIGHT in saved[i][k]) {
+                        assertEquals(false, repsBeatenByBetterWeight(set.weightKg!!, set.reps!!, false, seen), "seed $seed workout $i set $k")
+                    }
+                }
+                for (set in pair.second) if (set.reps!! > (seen[set.weightKg!!] ?: 0)) seen[set.weightKg!!] = set.reps!!
+            }
+        }
+    }
 }

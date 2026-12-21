@@ -63,7 +63,7 @@ fun ProgramErasScreen(model: AppModel) {
             if (!on || shown.eras.isEmpty()) {
                 item(key = "none") {
                     Text(
-                        if (on) "No workout has been done from a template of your split or Program yet." else "Program PRs are off (Settings, Workout, Training).",
+                        programPrsEmptyLine(on),
                         Modifier.padding(Space.l), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -80,7 +80,7 @@ private fun EraSection(model: AppModel, e: EraSummary) {
     PageSection(eraLine(era.label, era.start, era.end, era.current)) {
         val off = e.offProgram
         Text(
-            "${shortNumber(e.prCount)} program PR${if (e.prCount == 1.0) "" else "s"}" + if (off > 0) " · ${plural(off, "off-program workout")}" else "",
+            "${shortNumber(e.prCount)} program PR${if (e.prCount == 1.0) "" else "s"}" + if (off > 0) ", ${plural(off, "off-program workout")}" else "",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         LabelValue("Program PRs", shortNumber(e.prCount))
@@ -88,7 +88,7 @@ private fun EraSection(model: AppModel, e: EraSummary) {
         LabelValue("Followed", "${e.following} of ${e.workouts}", spoken = "Followed the template in ${e.following} of ${e.workouts} workouts")
         for ((template, slots) in e.slots.groupBy { it.template }) {
             Column(Modifier.padding(top = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-                Text(template, Modifier.semantics { contentDescription = "$template, best set of each exercise" }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(template, Modifier.semantics { contentDescription = "$template, best set of each exercise" }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
                 for (s in slots) LabelValue(
                     "${s.slot + 1}. ${s.exercise}", setValues(s.best, model.unitOf(s.exercise), model.effortRir),
                     spoken = "$template, slot ${s.slot + 1}, ${s.exercise}, best ${setValues(s.best, model.unitOf(s.exercise), model.effortRir)}",

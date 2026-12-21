@@ -151,15 +151,15 @@ internal fun ProgramCards(model: AppModel, lastDone: Map<String, String>) {
             val outline = if (isCurrent) Modifier.border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), cardShape()) else Modifier
             Tile("", Modifier.width(212.dp).fillMaxHeight().then(outline).testTag("program card ${p.name}"), minHeight = 0.dp, onClick = { model.openFromSheet(Screen.ProgramPage(p.id)) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Text(p.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(p.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     if (isCurrent) Badge("Current", color = MaterialTheme.colorScheme.primary, compact = true)
                 }
                 Text(if (order.size == 1) "1 template" else "${order.size} templates", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    if (isCurrent && next != null) "Next: ${next.first.name} · ${next.second + 1} of ${order.size}" else "Last: ${last?.let { ago(it, model.today) } ?: "not done yet"}",
+                    if (isCurrent && next != null) "Next: ${next.first.name}, ${next.second + 1} of ${order.size}" else "Last: ${last?.let { ago(it, model.today) } ?: "not done yet"}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                if (order.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                if (order.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = Space.xs).testTag("rotation bars ${p.name}").semantics { contentDescription = if (isCurrent && next != null) "Rotation: next is ${next.second + 1} of ${order.size}" else "Rotation: ${order.size} templates" }, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                     for (i in order.indices) Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(if (isCurrent && i == next?.second) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)))
                 }
             }
@@ -195,11 +195,12 @@ internal fun RecentCards(model: AppModel, lastDone: Map<String, String>) {
         for (pair in all.take(if (more) 30 else 6).chunked(2)) Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             for (t in pair) Tile("", Modifier.weight(1f).fillMaxHeight().testTag("recent ${t.name}"), minHeight = 0.dp, onClick = { model.openFromSheet(Screen.TemplateStats(t.id)) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    Text(t.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(t.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     ProgramTag(programs.firstOrNull { it.id == t.programId })
+                    PlayButton(t.name) { model.start(t) }
                 }
                 Text(ago(lastDone[t.name], model.today), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(listOfNotNull(usual[t.name]?.let { estimateText(it).removePrefix("~") }, "${workingSets(t)} sets").joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(listOfNotNull(usual[t.name]?.let { estimateText(it).removePrefix("~") }, "${workingSets(t)} sets").joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
@@ -272,9 +273,9 @@ fun ProgramPageScreen(model: AppModel, id: Long) {
                     val ring = if (isNext) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier.background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f), CircleShape)
                     Box(Modifier.size(32.dp).then(ring), contentAlignment = Alignment.Center) { Text("${i + 1}", style = MaterialTheme.typography.labelLarge) }
                     Column(Modifier.weight(1f).padding(vertical = Space.s)) {
-                        Text(t.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(t.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                         Text(
-                            (if (isNext) "Up next · " else "") + ago(lastDone[t.name], model.today), style = MaterialTheme.typography.bodySmall,
+                            rotationLine(isNext, lastDone[t.name], model.today), style = MaterialTheme.typography.bodySmall,
                             color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

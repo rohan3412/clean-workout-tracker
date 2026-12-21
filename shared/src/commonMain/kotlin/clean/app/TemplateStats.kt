@@ -46,6 +46,7 @@ import clean.core.SetType
 import clean.core.progressOf
 import clean.core.shortNumber
 import clean.core.volumeOf
+import clean.app.platform.LocalPlatform
 import kotlinx.datetime.LocalDate
 
 /** One exercise of a template with how it has been going: the best set of its last session, and which way its estimated 1RM moved. */
@@ -65,14 +66,21 @@ fun TemplateScreen(model: AppModel, id: Long) {
     val allPrs by model.prs.collectAsState()
     val scaleColours = LocalLook.current.scale
     val template = templates.firstOrNull { it.id == id }
+    val platform = LocalPlatform.current
+    var sharedTick by remember { mutableStateOf(0) }
     Scaffold(containerColor = pageContainer(), topBar = {
-        BackBar(template?.name ?: "Template", model::back) { if (template != null) TextButton(onClick = { model.requestEdit(id) }) { Text("Edit") } }
+        BackBar(template?.name ?: "Template", model::back)
     }, bottomBar = {
-        // Start is the page's one main button, at the bottom.
-        if (template != null) MainButton(
-            if (model.draft == null) "Start this workout" else "Resume the workout in progress", { if (model.draft == null) model.start(template) else model.resumeWorkout() },
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(Space.l).heightIn(min = 52.dp),
-        )
+        // Round 62 (sheet 15b, B): Start is the labelled action, Edit, Share and Delete are icons; the same bar as a past workout's.
+        if (template != null) androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface) {
+            ActionBar(
+                if (model.draft == null) "Start" else "Resume", { if (model.draft == null) model.start(template) else model.resumeWorkout() },
+                { model.requestEdit(id) },
+                { platform.shareFile("${template.name}.clean.json", model.templatesFile(listOf(template)).encodeToByteArray(), "application/json"); sharedTick++ },
+                sharedTick, { model.back(); model.deleteTemplate(id) }, "Delete template?",
+                Modifier.navigationBarsPadding().padding(horizontal = Space.m, vertical = Space.xs),
+            )
+        }
     }) { padding ->
         if (template == null) return@Scaffold
         val list = remember(workouts, template.name) { workouts.filter { it.name == template.name } }
@@ -115,10 +123,10 @@ fun TemplateScreen(model: AppModel, id: Long) {
                     ProgramTag(program)
                     Text(
                         listOfNotNull(
-                            list.lastOrNull()?.let { "Last done ${ago(it.date, model.today).lowercase()}" } ?: "Not done yet",
+                            list.lastOrNull()?.let { lastDoneLine(it.date, model.today) } ?: "Not done yet",
                             clean.core.templateDurations(list)[template.name]?.let { clean.core.estimateText(it) },
-                            "$working sets",
-                        ).joinToString(" · "),
+                            workingSetsText(working),
+                        ).joinToString(", "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -154,14 +162,14 @@ fun TemplateScreen(model: AppModel, id: Long) {
                             Text("${line.sets} × ${line.exercise}")
                             Text(line.last, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(line.trend, Modifier.padding(start = Space.s), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tone(line.trend) ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(line.trend, Modifier.padding(start = Space.s), style = MaterialTheme.typography.titleLarge, color = tone(line.trend) ?: MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (lines.any { it.trend.isNotEmpty() }) Column(verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
                         Text("The arrow compares the estimated 1RM of the exercise's last session with the one before.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                             for ((arrow, word) in listOf("↑" to "up", "↓" to "down", "→" to "level")) Text(
                                 buildAnnotatedString {
-                                    withStyle(SpanStyle(color = tone(arrow) ?: MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)) { append(arrow) }
+                                    withStyle(SpanStyle(color = tone(arrow) ?: MaterialTheme.colorScheme.onSurfaceVariant)) { append(arrow) }
                                     append(" $word")
                                 },
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -38,7 +38,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.border
@@ -159,7 +166,7 @@ import androidx.compose.ui.unit.em
 import clean.core.secondsByDay
 import clean.core.spanText
 import clean.core.shortNumber
-import clean.core.volumeByDay
+import clean.core.volumeByDayOf
 import dev.chrisbanes.haze.hazeSource
 import clean.core.weekStart
 import kotlinx.datetime.LocalDate
@@ -175,9 +182,7 @@ private val SINCE = LocalePattern("MMM yyyy")
 @Composable
 fun weighIns(model: AppModel): List<Pair<LocalDate, Double>> {
     val measurements by model.measurements.collectAsState()
-    return remember(measurements) {
-        measurements.filter { it.file == "weight.csv" }.mapNotNull { m -> parseDate(m.date)?.let { d -> m.value.toDoubleOrNull()?.let { d.toLocalDate() to it } } }.reversed()
-    }
+    return remember(measurements) { model.weighInsOf(measurements) }
 }
 
 
@@ -239,11 +244,11 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Text("Activity", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            if (first != null) Text("since ${first.format(SINCE)}", Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.bodySmall, color = quiet)
+            if (first != null) Text(activityScrollHint(first.format(SINCE)), Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.bodySmall, color = quiet)
         }
         Segmented(listOf(false, true), byVolume, { if (it) "Volume" else "Time" }, Modifier.width(184.dp)) { model.activityByVolume = it }
         val values: Map<LocalDate, Double> = remember(workouts, byVolume) {
-            if (byVolume) volumeByDay(workouts, model::loadOf) else secondsByDay(workouts).mapValues { it.value.toDouble() }
+            if (byVolume) volumeByDayOf(workouts, model::keptVolume) else secondsByDay(workouts).mapValues { it.value.toDouble() }
         }
         val byDay = remember(workouts) { workouts.groupBy { it.day } }
         // The calendar is there whole from the first frame: no wave of squares coming in from the left (the user, round 9: "it should be fully loaded").
@@ -337,7 +342,7 @@ fun DayWorkoutLines(model: AppModel, w: Workout, modifier: Modifier = Modifier) 
     val prs by model.prs.collectAsState()
     val count = recordCount(w, prs[w.date].orEmpty())
     Column(modifier) {
-        Text(shownName(w.name), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(shownName(w.name), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // 2026-12-09 (audit R-6): the line is pieces, each whole with the dot before it, so a long volume or the PR count moves to a second line
         // at a large text size instead of being cut off by an ellipsis.
         androidx.compose.foundation.layout.FlowRow {
@@ -596,6 +601,16 @@ fun rememberNewPoint(model: AppModel, card: String, count: Int): () -> Float {
     return { grow.value }
 }
 
+/** How many of the latest weeks the Activity calendar offers a screen reader as separate stops. */
+const val CALENDAR_SPOKEN_WEEKS = 12
+
+/** What a screen reader says for the week that starts [monday]: "Week of 8 Dec, 2 workouts, 3 hours 10 min" (this week says "so far", a week with none says so). */
+fun weekSpoken(monday: LocalDate, today: LocalDate, byDay: Map<String, List<Workout>>): String {
+    val done = (0 until 7).flatMap { byDay[monday.plusDays(it.toLong()).toString()].orEmpty() }
+    val head = "Week of ${prettyDay(monday)}" + if (monday == weekStart(today)) ", this week" else ""
+    return if (done.isEmpty()) "$head, no workouts" else "$head, ${plural(done.size, "workout")}, ${hoursMinutes(done.sumOf { it.durationSeconds })}"
+}
+
 /**
  * One column per week, Monday at the top; each day shaded in four steps relative to the busiest day of the last [WEEKS] weeks (so
  * an old big day does not pale the recent weeks; older days above it take the top colour). It runs back to the week of the [first]
@@ -636,7 +651,7 @@ private fun Calendar(
     // [down] is read inside the effect, so a touch on the chart does not recompose it.
     if (live) LaunchedEffect(motion) {
         snapshotFlow { down }.collectLatest { touching ->
-            if (touching || !motion) return@collectLatest
+            if (touching || !motion || platform.screenReaderOn) return@collectLatest
             snapshotFlow { scroll.isScrollInProgress }.first { !it }
             if (scroll.value >= scroll.maxValue) return@collectLatest
             delay(5000)
@@ -673,7 +688,14 @@ private fun Calendar(
             } else Modifier).horizontalScroll(scroll, flingBehavior = GentleFling),
         ) {
             Canvas(
-                Modifier.width(cell * weeks).height(cell * 8.2f).semantics { contentDescription = "Activity chart: ${plural(activeDays, "day")} with a workout since ${prettyDay(start)}" }
+                Modifier.width(cell * weeks).height(cell * 8.2f).semantics {
+                    contentDescription = "Activity chart: ${plural(activeDays, "day")} with a workout since ${prettyDay(start)}"
+                    // Audit AI-1 (B11): the weeks below are the way in; these two reach the month and the year at once.
+                    if (live) customActions = listOf(
+                        androidx.compose.ui.semantics.CustomAccessibilityAction("Open this month") { model.open(Screen.Calendar(today.toString())); true },
+                        androidx.compose.ui.semantics.CustomAccessibilityAction("Open this year") { model.open(Screen.YearReview(today.year)); true },
+                    )
+                }
                     .then(
                         if (!live) Modifier else Modifier.pointerInput(start, weeks) {
                             // Positions are the canvas's own, so they are right wherever it has been scrolled to.
@@ -730,6 +752,25 @@ private fun Calendar(
                     }
                 }
             }
+            // Audit AI-1 (B11): the latest weeks as nodes for a screen reader or Switch Control, one per week (a day each would be 180 stops), newest first;
+            // each opens that week's page. Nothing is drawn; a sighted person's touches go to the Canvas under it (these take none).
+            if (live) {
+                val recent = minOf(weeks, CALENDAR_SPOKEN_WEEKS)
+                Row(Modifier.matchParentSize().semantics { isTraversalGroup = true }) {
+                    Spacer(Modifier.width(cell * (weeks - recent)))
+                    for (i in 0 until recent) {
+                        val monday = start.plusWeeks((weeks - recent + i).toLong())
+                        Box(
+                            Modifier.width(cell).fillMaxHeight().semantics(mergeDescendants = true) {
+                                traversalIndex = (recent - 1 - i).toFloat()
+                                contentDescription = weekSpoken(monday, today, byDay)
+                                role = androidx.compose.ui.semantics.Role.Button
+                                onClick(label = "Open this week") { model.open(Screen.Week(monday.toString())); true }
+                            },
+                        )
+                    }
+                }
+            }
         }
         // The months in view, above the chart.
         // Composed only while the pill shows at all: its fade runs in the layer, not in composition.
@@ -765,6 +806,16 @@ fun Path.curveThrough(xs: FloatArray, ys: FloatArray) {
     curveThrough(xs, ys, monotoneSlopes(DoubleArray(xs.size) { xs[it].toDouble() }, DoubleArray(ys.size) { ys[it].toDouble() }))
 }
 
+/** B9 (UX-42): the line through the points as steps: each value is held until the next point's x, then the line goes straight up or down to the next value. */
+fun Path.stepThrough(xs: FloatArray, ys: FloatArray) {
+    if (xs.isEmpty()) return
+    moveTo(xs[0], ys[0])
+    for (k in 1 until xs.size) {
+        lineTo(xs[k], ys[k - 1])
+        lineTo(xs[k], ys[k])
+    }
+}
+
 /** The same curve with the slope at each point given ([m], dy/dx): the travelling chart line passes the slopes of the charts' own curves. */
 fun Path.curveThrough(xs: FloatArray, ys: FloatArray, m: DoubleArray) {
     if (xs.isEmpty()) return
@@ -794,10 +845,13 @@ fun LineChart(
     partialLast: Boolean = false,
     /** What the trend's figure counts, in words, when [unit] does not say ("workouts a week"); the trend reads "per month" after it. */
     trendUnit: String? = null,
+    trendLead: String? = null,
+    /** B9 (UX-42): a count (workouts or sets a week) is drawn as steps, never as a curve that implies 1 between 2 and 0. */
+    steps: Boolean = false,
     onTap: ((LocalDate) -> Unit)? = null,
 ) {
     val plain = remember(points) { points.map { ChartPoint(it.first, it.second) } }
-    SplitLineChart(plain, unit, range, bands, title, height, trend, goal, onTap = onTap, morph = morph, selector = selector, partialLast = partialLast, trendUnit = trendUnit)
+    SplitLineChart(plain, unit, range, bands, title, height, trend, goal, onTap = onTap, morph = morph, selector = selector, partialLast = partialLast, trendUnit = trendUnit, trendLead = trendLead, steps = steps)
 }
 
 /**
@@ -834,8 +888,11 @@ fun SplitLineChart(
     /** Round 23: see [LineChart]. */
     partialLast: Boolean = false,
     trendUnit: String? = null,
+    trendLead: String? = null,
     /** Program PRs, stage B: the day the running program era began, drawn as a thin line in the theme's outline colour where it falls inside the chart; none when null. */
     eraStart: LocalDate? = null,
+    /** B9 (UX-42): see [LineChart]; a chart with left and right marks keeps its own drawing. */
+    steps: Boolean = false,
 ) {
     // Round 15 (7): all the points, or only the last three months of them.
     val recentFrom = allPoints.last().date.minusMonths(3)
@@ -908,6 +965,8 @@ fun SplitLineChart(
     var chartWidth by remember { mutableFloatStateOf(0f) }
     val scrubTick = rememberTick()
     val namesOf by rememberUpdatedState(names)
+    // Audit AI-2 (B11): the point a screen reader has stepped to (the latest at first); the scrub by finger moves it too.
+    var reader by remember(points) { mutableStateOf(points.lastIndex) }
     val cardAt = { index: Int, size: Size, density: Density ->
         val span = (high - low).takeIf { it > 0 } ?: 1.0
         val left = with(density) { 46.dp.toPx() }
@@ -944,7 +1003,7 @@ fun SplitLineChart(
     val density = LocalDensity.current
     // The plain line (no bars, sides or imbalance) is the one that can travel from a card: its points as drawn below.
     val travel = rememberChartMorph(
-        if (hasSplit || imbalance || partial) null else morph, line, with(density) { 2.5f.dp.toPx() },
+        if (hasSplit || imbalance || partial || steps) null else morph, line, with(density) { 2.5f.dp.toPx() },
         null, with(density) { 4.5.dp.toPx() },
         wash = { size -> ChartWash(size.height - with(density) { 10.dp.toPx() }, with(density) { 10.dp.toPx() }, 0f, 0f, 0f, false) },
     ) { size ->
@@ -972,11 +1031,24 @@ fun SplitLineChart(
     }
     fun scrubTo(x: Float) {
         val index = nearest(x)
-        if (index != scrub) { scrub = index; scrubTick() }
+        if (index != scrub) { scrub = index; reader = index; scrubTick() }
     }
     Spacer(Modifier.fillMaxWidth().height(height).then(travel.modifier).onSizeChanged { chartWidth = it.width.toFloat() }.semantics {
         contentDescription = summary; role = Role.Image
-        if (canSwitch) customActions = listOf(CustomAccessibilityAction(if (isRecent) "Show the whole range" else "Show the last 3 months") { switchRange(); true })
+        // Point by point: adjust (TalkBack's volume keys, VoiceOver's swipe up and down) or the two actions step the session; its words are the state.
+        if (points.size >= 2) {
+            val last = points.lastIndex
+            progressBarRangeInfo = ProgressBarRangeInfo(reader.toFloat(), 0f..last.toFloat(), last - 1)
+            setProgress { v -> reader = v.roundToInt().coerceIn(0, last); true }
+        }
+        stateDescription = pointSpoken(points[reader.coerceIn(0, points.lastIndex)], unit, imbalance, namesOf?.invoke(points[reader.coerceIn(0, points.lastIndex)].date), volume)
+        val stepActions = if (points.size >= 2) listOf(
+            CustomAccessibilityAction("Previous session") { reader = (reader - 1).coerceAtLeast(0); true },
+            CustomAccessibilityAction("Next session") { reader = (reader + 1).coerceAtMost(points.lastIndex); true },
+        ) else emptyList()
+        val openAction = if (onTap != null) listOf(CustomAccessibilityAction("Open this workout") { tap?.invoke(points[reader.coerceIn(0, points.lastIndex)].date); true }) else emptyList()
+        val rangeAction = if (canSwitch) listOf(CustomAccessibilityAction(if (isRecent) "Show the whole range" else "Show the last 3 months") { switchRange(); true }) else emptyList()
+        customActions = stepActions + openAction + rangeAction
     }.pointerInput(points, canSwitch) {
         // A double tap would delay every single tap, so it is listened for only on a chart that has a range to switch to.
         detectTapGestures(onDoubleTap = if (canSwitch) { _ -> switchNow(); scrubTick() } else null) { at ->
@@ -1007,7 +1079,8 @@ fun SplitLineChart(
         fun x(p: ChartPoint) = left + ((p.date.toEpochDay() - frame.x0) / frame.xSpan).toFloat() * (size.width - left)
         // A period still running is not part of the solid line: it is a dashed last segment ending in a hollow dot (not while the range moves).
         val solid = if (partial && !moving && drawPoints.size >= 3) drawPoints.dropLast(1) else drawPoints
-        path.curveThrough(FloatArray(solid.size) { x(solid[it]) }, FloatArray(solid.size) { y(solid[it].value) })
+        if (steps && !hasSplit) path.stepThrough(FloatArray(solid.size) { x(solid[it]) }, FloatArray(solid.size) { y(solid[it].value) })
+        else path.curveThrough(FloatArray(solid.size) { x(solid[it]) }, FloatArray(solid.size) { y(solid[it].value) })
         val soFar = solid.size < drawPoints.size
         val marks = if (hasSplit) SplitMarks(drawPoints, this, ::x, ::y) else null
         val zeroY = y(0.0)
@@ -1018,7 +1091,7 @@ fun SplitLineChart(
                 val to = y(maxOf(band.start, frame.ys[0]))
                 if (to > from) drawRect(color.copy(alpha = fillAlpha), Offset(left, from), Size(size.width - left, to - from))
             }
-            fun label(value: Double, paint: LabelPaint) = paint.draw(drawContext.canvas, chartNumber(value, volume), 0f, y(value) + text.textSize / 3)
+            fun label(value: Double, paint: LabelPaint) = paint.draw(drawContext.canvas, axisNumber(value, volume), 0f, y(value) + text.textSize / 3)
             drawLine(grid, Offset(left, top), Offset(size.width, top))
             drawLine(grid, Offset(left, bottom), Offset(size.width, bottom))
             // Program PRs, stage B: where the running era began.
@@ -1093,8 +1166,8 @@ fun SplitLineChart(
         Row(Modifier.fillMaxWidth().padding(start = 46.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(prettyDay(shownFirst), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (showRecent) Text("Last 3 months", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            val now = if (lastPoint.split) "L ${shortNumber(lastPoint.left!!)} · R ${shortNumber(lastPoint.right!!)}" else chartNumber(if (partial) lastPoint.value else latest, volume)
-            Text(if (partial) "${withUnit(now, unit)} so far, week of ${prettyDay(lastPoint.date)}".replace("  ", " ") else "${withUnit(now, unit)} · ${prettyDay(lastPoint.date)}".trim(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val now = if (lastPoint.split) "L ${shortNumber(lastPoint.left!!)} · R ${shortNumber(lastPoint.right!!)}" else axisNumber(if (partial) lastPoint.value else latest, volume)
+            Text(if (partial) "${withUnit(now, unit)} so far, week of ${prettyDay(lastPoint.date)}".replace("  ", " ") else "${withUnit(now, unit)}, ${prettyDay(lastPoint.date)}".trim(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (hasSplit) SidesKey(line, Modifier.padding(start = 46.dp))
@@ -1102,7 +1175,7 @@ fun SplitLineChart(
     // The goal is named by its teal level on the axis (and by the page that set it); the trend and the way to the full screen share one quiet line.
     FullScreenLink(FullChart(title, listOf(ChartSeries(title, unit, null, allPoints, imbalance, names)))) {
         Column {
-            fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            fit?.let { (slope, _) -> Text(trendLine(slope, unit, trendUnit, allPoints.map { it.value }.average().takeIf { !it.isNaN() }, trendLead), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // 2026-12-10 (audit D-13): the "Dashed: this week so far" line is gone from here; Trends says it once at the top, and the chart's own "so far" label above names the week.
         }
     }
@@ -1165,7 +1238,7 @@ fun OnePoint(value: String, unit: String, day: LocalDate, noun: String, showAll:
             Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             if (unit.isNotEmpty()) Text(unit, Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("One $noun in this period · ${prettyDay(day)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("One $noun in this period, ${prettyDay(day)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (showAll != null) CleanChip(selected = false, onClick = showAll, label = { Text(rangeLabel(0L)) })
     }
 }
@@ -1197,19 +1270,22 @@ fun trendOf(points: List<ChartPoint>, partialLast: Boolean = false): Pair<Double
 }
 
 /**
- * What the trend says under a chart: "Trend: +1.5 kg a month", "Trend: −0.03 workouts a week, per month" with a [unitWords] that names what is counted, "Trend: level".
- * [slope] is the rise per day. The minus is the app's own (U+2212) and nothing is left double-spaced when the unit is empty.
+ * What the trend says under a chart (B3, UX-3): "Trend: +1.5 kg a month"; with a [unitWords] that names what is counted, one rate in words, "Up about 3 sets a week
+ * each month"; "Trend: level" when it moves less than about 2 % of [typical] (the chart's average) a month. [slope] is the rise per day. The minus is the app's
+ * own (U+2212) and nothing is left double-spaced when the unit is empty. A large figure is rounded to the figure's own precision (1196, not 1195.74).
  */
-fun trendLine(slope: Double, unit: String, unitWords: String? = null): String {
+fun trendLine(slope: Double, unit: String, unitWords: String? = null, typical: Double? = null, lead: String? = null): String {
     val month = roundHalfUp(slope * 30 * 100) / 100.0
-    if (month == 0.0) return "Trend: level"
-    val amount = (if (month > 0) "+" else "−") + shortNumber(kotlin.math.abs(month))
-    val per = when {
-        unitWords != null -> "$amount $unitWords, per month"
-        unit.isEmpty() -> "$amount a month"
-        else -> "$amount $unit a month"
+    if (month == 0.0 || (typical != null && typical > 0.0 && kotlin.math.abs(month) < typical * 0.02)) return if (lead == null) "Trend: level" else "$lead: level"
+    val size = kotlin.math.abs(month)
+    if (unitWords != null) {
+        val about = if (size >= 2.0) roundHalfUp(size).toDouble() else roundHalfUp(size * 10) / 10.0
+        if (about == 0.0) return if (lead == null) "Trend: level" else "$lead: level"
+        return "${if (month > 0) "Up" else "Down"} about ${shortNumber(about)} $unitWords each month"
     }
-    return "Trend: $per"
+    val shown = if (size >= 100.0) roundHalfUp(size).toDouble() else size
+    val amount = (if (month > 0) "+" else "−") + shortNumber(shown)
+    return (if (lead == null) "Trend: " else "$lead ") + if (unit.isEmpty()) "$amount a month" else "$amount $unit a month"
 }
 
 /** What a chart's small card says about one point: its figure, the workout's name when it has one, the day, and "Open" when a tap opens the day. */
@@ -1230,6 +1306,16 @@ private fun PointTip(point: ChartPoint, unit: String, imbalance: Boolean, name: 
     }
 }
 
+/** What a screen reader says for one point of a chart, the words of its tip: "12 Mar, 102.5 kg" (a point with both sides says left and right). Audit AI-2. */
+fun pointSpoken(point: ChartPoint, unit: String, imbalance: Boolean, name: String?, volume: Boolean): String {
+    val value = when {
+        imbalance -> leadWords(point.value)
+        point.split -> "left ${roundedNumber(point.left!!)}, right ${roundedNumber(point.right!!)} $unit".trim()
+        else -> withUnit(if (volume) chartNumber(point.value, true) else roundedNumber(point.value), unit)
+    }
+    return listOfNotNull(prettyDay(point.date), name, value).joinToString(", ")
+}
+
 /** One line of a chart. A null [color] is the app's accent; [imbalance] marks right-minus-left percentages. */
 class ChartSeries(val label: String, val unit: String, val color: Color?, val points: List<ChartPoint>, val imbalance: Boolean = false, val names: ((LocalDate) -> String?)? = null) {
     /** 2026-12-10 (audit D-9): a series of volume, written whole and grouped ([chartNumber]). */
@@ -1243,6 +1329,13 @@ fun isVolumeSeries(label: String, unit: String): Boolean =
 
 /** A chart's number: a volume whole with its thousands grouped, anything else as [shortNumber] writes it. */
 fun chartNumber(value: Double, volume: Boolean): String = if (volume) thousands(roundHalfUp(value)) else shortNumber(value)
+
+/**
+ * Audit UX-7 and UX-30: a number on a chart's axis or its end label. A figure of ten or more is written to one decimal, as the cards under the chart
+ * write it (the axis said 73.25 where the lowest card said 73.3); a volume is whole and grouped as [chartNumber] has it.
+ */
+fun axisNumber(value: Double, volume: Boolean): String =
+    if (volume || kotlin.math.abs(value) < 10.0) chartNumber(value, volume) else shortNumber(roundHalfUp(value * 10) / 10.0)
 
 /** `right leads by 8 %`, `left leads by 3 %`, `even`, for an imbalance chart's value. */
 private fun leadWords(percent: Double): String {
@@ -1365,10 +1458,9 @@ private fun FullScreenLink(chart: FullChart, lead: @Composable () -> Unit = {}) 
     // [lead] (a chart's trend, say) at the left, the way to the full screen at the right, both quiet grey.
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { lead() }
-        if (open != null) Text(
-            "Full screen", Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { open(chart) }.minTouch().wrapContentHeight(Alignment.CenterVertically).padding(start = Space.s),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (open != null) Box(Modifier.size(48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open the chart on the whole screen") { open(chart) }, contentAlignment = Alignment.Center) {
+            Icon(CleanIcons.Expand, "Full screen", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -1378,6 +1470,32 @@ fun seriesColorsOf(look: Look): List<Color> = look.series
 /** [seriesColorsOf] the current look. */
 @Composable
 fun seriesColors(): List<Color> = seriesColorsOf(LocalLook.current)
+
+/** The marks that tell a chart's lines apart without colour (audit AI-9): one at each line's last point and the same one in the key under the chart. */
+enum class SeriesMark { Circle, Square, Triangle, Diamond }
+
+/** The mark of the line at [index]: the four shapes in turn. */
+fun seriesMarkOf(index: Int): SeriesMark = SeriesMark.values()[index.mod(SeriesMark.values().size)]
+
+/** Draws [mark] in [color], about [radius] across from the centre. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSeriesMark(mark: SeriesMark, color: Color, center: Offset, radius: Float) {
+    when (mark) {
+        SeriesMark.Circle -> drawCircle(color, radius, center)
+        SeriesMark.Square -> drawRect(color, Offset(center.x - radius * 0.85f, center.y - radius * 0.85f), Size(radius * 1.7f, radius * 1.7f))
+        SeriesMark.Triangle -> drawPath(Path().apply {
+            moveTo(center.x, center.y - radius * 1.1f); lineTo(center.x + radius * 1.05f, center.y + radius * 0.8f); lineTo(center.x - radius * 1.05f, center.y + radius * 0.8f); close()
+        }, color)
+        SeriesMark.Diamond -> drawPath(Path().apply {
+            moveTo(center.x, center.y - radius * 1.2f); lineTo(center.x + radius * 1.2f, center.y); lineTo(center.x, center.y + radius * 1.2f); lineTo(center.x - radius * 1.2f, center.y); close()
+        }, color)
+    }
+}
+
+/** The key's swatch for the line at [index]: its mark in its colour. */
+@Composable
+private fun SeriesSwatch(index: Int, color: Color) {
+    Canvas(Modifier.size(12.dp).clearAndSetSemantics { }) { drawSeriesMark(seriesMarkOf(index), color, center, size.minDimension / 2f) }
+}
 
 /** The point of [points] nearest in days to [day]. */
 private fun nearestPoint(points: List<ChartPoint>, day: LocalDate): ChartPoint = points.minBy { kotlin.math.abs(ChronoUnit.DAYS.between(it.date, day)) }
@@ -1430,11 +1548,19 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
     var scrub by remember(series) { mutableStateOf<Pair<LocalDate, Offset>?>(null) }
     var chartWidth by remember { mutableFloatStateOf(0f) }
     val scrubTick = rememberTick()
+    // Audit AI-2 (B11): the dates of every line in order, and the one a screen reader has stepped to (the latest at first).
+    val dates = remember(series) { series.flatMap { s -> s.points.map { it.date } }.distinct().sorted() }
+    var reader by remember(series) { mutableStateOf(dates.lastIndex) }
+    fun spokenOn(day: LocalDate) = prettyDay(day) + ": " + series.joinToString(", ") { line ->
+        val p = nearestPoint(line.points, day)
+        "${line.label} " + withUnit(if (line.volume) line.say(p.value) else latestSpoken(p), line.unit)
+    }
     fun scrubTo(at: Offset) {
         val day = first.plusDays(roundHalfUp(at.x / chartWidth.coerceAtLeast(1f) * days).toLong().coerceIn(0L, days))
         val near = series.flatMap { it.points }.minByOrNull { kotlin.math.abs(ChronoUnit.DAYS.between(it.date, day)) }?.date ?: day
         if (near != scrub?.first) scrubTick()
         scrub = near to at
+        dates.indexOf(near).takeIf { it >= 0 }?.let { reader = it }
     }
     Box {
         scrub?.let { (day, at) ->
@@ -1451,7 +1577,17 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
             }
         }
     }
-    Spacer(Modifier.fillMaxWidth().height(height).then(travel.modifier).onSizeChanged { chartWidth = it.width.toFloat() }.semantics { contentDescription = (if (era != null) "${title.ifEmpty { "Chart" }}, the program began ${prettyDay(era)}:" else "${title.ifEmpty { "Chart" }}:") + "${series.joinToString(", ") { "${it.label}, latest ${latestSpoken(it.points.last())} ${it.unit}".trim() + (if (it.points.any { p -> p.split }) ", ${it.points.count { p -> p.split }} sessions left and right, left solid line, right dashed line" else "") }}"; role = Role.Image }.holdAndSlide(
+    Spacer(Modifier.fillMaxWidth().height(height).then(travel.modifier).onSizeChanged { chartWidth = it.width.toFloat() }.semantics { contentDescription = (if (era != null) "${title.ifEmpty { "Chart" }}, the program began ${prettyDay(era)}:" else "${title.ifEmpty { "Chart" }}:") + "${series.joinToString(", ") { "${it.label}, latest ${latestSpoken(it.points.last())} ${it.unit}".trim() + (if (it.points.any { p -> p.split }) ", ${it.points.count { p -> p.split }} sessions left and right, left solid line, right dashed line" else "") }}"; role = Role.Image
+        if (dates.size >= 2) {
+            progressBarRangeInfo = ProgressBarRangeInfo(reader.toFloat(), 0f..dates.lastIndex.toFloat(), dates.size - 2)
+            setProgress { v -> reader = v.roundToInt().coerceIn(0, dates.lastIndex); true }
+            customActions = listOf(
+                CustomAccessibilityAction("Previous date") { reader = (reader - 1).coerceAtLeast(0); true },
+                CustomAccessibilityAction("Next date") { reader = (reader + 1).coerceAtMost(dates.lastIndex); true },
+            )
+        }
+        stateDescription = spokenOn(dates[reader.coerceIn(0, dates.lastIndex)])
+    }.holdAndSlide(
         key = series, onHold = { scrubTo(it) }, onMove = { scrubTo(it) }, onEnd = { scrub = null },
     ).drawWithCache {
         // Each line is worked out once for this size, not on each frame of its drawing-in.
@@ -1491,6 +1627,14 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
                     }
                 }
             }
+            // Audit AI-9 (B11): each line ends in its own mark (circle, square, triangle, diamond), the key's mark, so the lines differ by more than colour.
+            for ((i, line) in series.withIndex()) {
+                val p = line.points.last()
+                val low = frame.ys[2 * i]
+                val span = (frame.ys[2 * i + 1] - low).takeIf { it > 0 } ?: 1.0
+                val x = ((p.date.toEpochDay() - frame.x0) / frame.xSpan).toFloat() * size.width
+                drawSeriesMark(seriesMarkOf(i), (line.color ?: accent).let { it.copy(alpha = it.alpha * drawn.coerceIn(0f, 1f)) }, Offset(x.coerceIn(0f, size.width), bottom - ((p.value - low) / span).toFloat() * (bottom - top)), 4.dp.toPx())
+            }
             // The date held: a line across the chart and a dot on each line at its nearest session.
             scrub?.let { (day, _) ->
                 val at = ((day.toEpochDay() - frame.x0) / frame.xSpan).toFloat() * size.width
@@ -1517,7 +1661,7 @@ fun MultiLineChart(series: List<ChartSeries>, title: String = "", height: Dp = 1
     if (series.any { s -> s.points.any { it.split } }) SidesKey(MaterialTheme.colorScheme.onSurfaceVariant)
     for (line in series) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Box(Modifier.size(12.dp).background(line.color ?: accent, clean.app.ui.theme.LegendShape))
+            SeriesSwatch(series.indexOf(line), line.color ?: accent)
             Text(line.label, Modifier.weight(1f))
             Text("${line.say(line.points.minOf { it.low })} to ${line.say(line.points.maxOf { it.high })}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("now " + withUnit(if (line.volume) line.say(line.points.last().value) else latestShown(line.points.last()), line.unit), fontWeight = FontWeight.Bold)
@@ -1607,3 +1751,6 @@ fun Modifier.placeAbove(at: Offset, parentX: Float = 0f): Modifier {
  * ([recentDays]) and how to choose an option. A double tap on the chart sets it to the 3 months and, again, back to the option it had.
  */
 class RangeSelector(val days: Long, val set: (Long) -> Unit, val recentDays: Long = 90L)
+
+/** B3 (UX-11): the Activity calendar opens at the present and scrolls back; the hint says so instead of reading like the window ("since Nov 2025"). */
+fun activityScrollHint(firstMonth: String) = "Scroll back to $firstMonth"

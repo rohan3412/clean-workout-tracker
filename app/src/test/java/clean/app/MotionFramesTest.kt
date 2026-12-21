@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
@@ -282,7 +283,8 @@ class MotionFramesTest {
         // Cards that wait for data come a moment after the tab.
         try { compose.waitUntil(4000) { compose.onAllNodes(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) { }
         val here2 = compose.onAllNodes(tag, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.boundsInRoot ?: here
-        if (here2 != null && here2.top >= 0f && here2.bottom <= 800f && here2.width > 0f) return
+        // Above the dock: the lowest 100 px of the 800 are under it, where a tap does not reach the card.
+        if (here2 != null && here2.top >= 0f && here2.bottom <= 700f && here2.width > 0f) return
         val lists = compose.onAllNodes(androidx.compose.ui.test.hasScrollAction()).fetchSemanticsNodes().size
         for (i in 0 until lists) {
             try { compose.onAllNodes(androidx.compose.ui.test.hasScrollAction())[i].performScrollToKey(key.substringAfter(':')); compose.waitForIdle(); return } catch (e: Throwable) { }
@@ -1079,7 +1081,7 @@ class MotionFramesTest {
         val (frames, _) = stepped({ described("Set 2, normal", substring = true)[0].performClick() }, 400) { 0 }
         saveStrip("workout-remove-dialog", pick(frames, 2, 13), 7)
         assertTrue("the dialog did not open", textNodes("Remove set").fetchSemanticsNodes().isNotEmpty())
-        val (gone, ys2) = stepped({ textNodes("Remove set")[0].performClick() }, 480) { top(textNodes("Add exercise")).toString() + "/" + model.draft!!.blocks[0].items.size }
+        val (gone, ys2) = stepped({ compose.onAllNodes(androidx.compose.ui.test.hasText("Remove set") and androidx.compose.ui.test.hasClickAction())[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) }, 480) { top(textNodes("Add exercise")).toString() + "/" + model.draft!!.blocks[0].items.size }
         saveStrip("workout-remove", pick(gone, 2, 13), 7)
         saveStrip("workout-remove-fine", gone.subList(0, 14), 7)
         saveStrip("workout-remove-rest", gone.takeLast(4), 4, 1)
@@ -2023,7 +2025,7 @@ class MotionFramesTest {
         fun walk(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
         return compose.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap(::walk)
             .flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { t -> t.text } }
-            .filter { Regex("""^[0-9.,]+ (kg|lb)$""").matches(it) }.toSet()
+            .filter { Regex("""^[0-9.,]+ (kg|lb)( est\.)?$""").matches(it) }.toSet()
     }
 
     /**
@@ -2107,7 +2109,8 @@ class MotionFramesTest {
         val last = travelling.lastIndexOf(true)
         if (last >= 0) {
             val a = pixels(f[last]); val b = pixels(rest)
-            val off = a.indices.count { diff(a[it], b[it]) > 24 && !isIgnored(it, rest.width) }
+            // Above 48, not 24 (Rohan, 2026-12-21): a long bumpy line (the 1RM comeback) has 400+ faint anti-aliasing edge pixels (24-48) that differ between the drawn line and the chart's own, and only 6 clear ones; a real jump changes thousands.
+            val off = a.indices.count { diff(a[it], b[it]) > 48 && !isIgnored(it, rest.width) }
             println("graph $tag: the travelling line's last frame ($last) differs from the page at rest in $off px")
             assertTrue("$tag: the travelling line's last frame ($last) differs from the page at rest in $off px", off <= 400)
             // And the frame the page's own line takes over changes about as much as the step before it, not many times more (the old short

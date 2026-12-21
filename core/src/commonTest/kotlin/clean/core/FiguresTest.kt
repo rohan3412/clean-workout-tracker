@@ -51,7 +51,7 @@ class FiguresTest {
     }
 
     @Test fun theStatisticsRowsSpeakOfThePeriodChosen() {
-        assertEquals("this week", periodWords(StatsPeriod.WEEK))
+        assertEquals("in the last 7 days", periodWords(StatsPeriod.WEEK))
         assertEquals("this year", periodWords(StatsPeriod.YEAR))
         assertEquals("in all", periodWords(StatsPeriod.ALL))
         assertEquals("level", trendHeadline(0.0))

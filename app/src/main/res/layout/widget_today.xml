@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Today widget: today's template and a Start button, the seven days of the week and the week streak. Its colours are set from the look in Widgets.kt. -->
+<!-- The Today widget at 4 by 2 cells: today's template and a Start button, the seven days, the week line and the week streak. Its colours are set from the look in Widgets.kt; the inner frame is the launcher's background view (its corner follows the launcher from Android 12). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/today_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+  <FrameLayout
+    android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
@@ -30,14 +35,14 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Today"
                 android:textSize="12sp" />
-
             <TextView
                 android:id="@+id/today_streak"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -62,7 +67,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textSize="18sp"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -264,6 +269,17 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/widget_dot" />
             </LinearLayout>
+
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/today_week_line"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textSize="12sp" />
     </LinearLayout>
+  </FrameLayout>
 </FrameLayout>

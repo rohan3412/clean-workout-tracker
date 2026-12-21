@@ -76,13 +76,13 @@ fun TrophiesScreen(model: AppModel) {
             item {
                 PageSection("Streak", Modifier.settleIn(0)) {
                     MorphText(
-                        androidx.compose.ui.text.AnnotatedString(plural(lead.length, "week") + if (lead.length >= 4) " · about ${plural(approxMonths(lead.length), "month")}" else ""),
+                        androidx.compose.ui.text.AnnotatedString(plural(lead.length, "week") + if (lead.length >= 4) ", about ${plural(approxMonths(lead.length), "month")}" else ""),
                         "number", onPage = true, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                         Icon(CleanIcons.ShieldLine, null, Modifier.size(18.dp), tint = if (lead.shield) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            if (lead.shield) "Shield ready: one missed week will be forgiven" else "Next shield in ${plural(lead.weeksToShield, "week")}",
+                            if (lead.shield) "Shield ready: one missed week will be forgiven" else "Next shield in ${plural(lead.weeksToShield, "week")}, to forgive one missed week",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -90,7 +90,7 @@ fun TrophiesScreen(model: AppModel) {
                     if (end != null) {
                         LabelValue(
                             "Best streak",
-                            plural(lead.best, "week") + if (lead.length == lead.best) " · now" else " · ended ${prettyDay(minOf(end.plusDays(6), today))}",
+                            plural(lead.best, "week") + if (lead.length == lead.best) ", now" else ", ended ${prettyDay(minOf(end.plusDays(6), today))}",
                         ) { model.open(Screen.Week(end.toString())) }
                     }
                     LabelValue("Weekly target", "${thisWeek.target} a week") { model.open(Screen.Settings) }

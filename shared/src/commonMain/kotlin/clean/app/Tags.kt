@@ -49,7 +49,7 @@ fun TagLine(model: AppModel, tag: String, modifier: Modifier = Modifier, onChang
     val out by model.leftOutTags.collectAsState()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
-        if (tag.isEmpty()) "Add tag" else if (tag in out) "$tag  ·  left out of stats" else tag,
+        if (tag.isEmpty()) "Add tag" else if (tag in out) "$tag, left out of stats" else tag,
         modifier.clickable(onClickLabel = if (tag.isEmpty()) "Add a workout tag" else "Change the workout tag") { open = true }.minTouch().wrapContentHeight(Alignment.CenterVertically),
         style = MaterialTheme.typography.bodyMedium, color = quiet, fontStyle = if (tag.isEmpty()) FontStyle.Italic else FontStyle.Normal,
         maxLines = 1, overflow = TextOverflow.Ellipsis,

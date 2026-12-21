@@ -149,11 +149,11 @@ class AutoBackupNamesTest {
         assertTrue(!isAutoBackupName("holiday.zip"))
     }
 
-    @Test fun onlyTheNewestFiveAreKeptAndOtherFilesAreNeverNamed() {
-        val mine = (1..7).map { autoBackupName(LocalDateTime.of(2026, 11, it, 8, 0)) }
+    @Test fun onlyTheNewestTenAreKeptAndOtherFilesAreNeverNamed() {
+        val mine = (1..12).map { autoBackupName(LocalDateTime.of(2026, 11, it, 8, 0)) }
         val names = mine + listOf("holiday.zip", "Clean backup 2026-01-01.zip")
         assertEquals(mine.take(2).reversed(), autoBackupsToDelete(names))
-        assertEquals(emptyList(), autoBackupsToDelete(mine.take(5)))
+        assertEquals(emptyList(), autoBackupsToDelete(mine.take(10)))
         assertEquals(mine.take(4).reversed(), autoBackupsToDelete(mine.take(6), keep = 2))
     }
 

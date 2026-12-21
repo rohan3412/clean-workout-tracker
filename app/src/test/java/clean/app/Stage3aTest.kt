@@ -2,6 +2,7 @@ package clean.app
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -137,7 +138,7 @@ class Stage3aTest {
         assertTrue("start $start above the programs $card", start < card)
         assertTrue("programs $card above recent $recent", card < recent)
         assertTrue("PPL is the first program card", top("program card PPL") <= top("program card Upper/Lower") && compose.onNode(hasTestTag("program card PPL"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left < compose.onNode(hasTestTag("program card Upper/Lower"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left)
-        compose.onNode(hasText("Next: Pull A · 2 of 3"), useUnmergedTree = true).assertExists()
+        compose.onNode(hasText("Next: Pull A, 2 of 3"), useUnmergedTree = true).assertExists()
         save("sheet-top-$mode")
         scrollSheetTo("chip all")
         assertTrue("recent above the chip", top("chip not in a program") > 0f)
@@ -177,11 +178,11 @@ class Stage3aTest {
         val mode = if (light) "light" else "dark"
         launch(light)
         go { model.open(Screen.TemplateStats(longTemplate)) }; settle()
-        assertTrue("Start is on screen", compose.onNodeWithText("Start this workout").isDisplayed())
+        assertTrue("Start is on screen", compose.onNodeWithTag("action main").isDisplayed())
         save("template-page-$mode")
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Workouts"))
         settle()
-        assertTrue("Start stays while the page scrolls", compose.onNodeWithText("Start this workout").isDisplayed())
+        assertTrue("Start stays while the page scrolls", compose.onNodeWithTag("action main").isDisplayed())
         save("template-page-scrolled-$mode")
     }
 

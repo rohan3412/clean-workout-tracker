@@ -84,7 +84,7 @@ fun TrendsScreen(model: AppModel) {
                         val average = whole.map { it.second }.average()
                         val recent = whole.takeLast(4).map { it.second }.average()
                         TrendHeadline(shortNumber(roundHalfUp(recent * 10) / 10.0), unit, shortNumber(roundHalfUp(average * 10) / 10.0))
-                        LineChart(points, unit, trend = true, title = title, onTap = openWeek, morph = "chart:$title", selector = RangeSelector(days, { range = it.toString() }), partialLast = running, trendUnit = if (title == "Volume a week") "$unitOfVolume a week" else TREND_WORDS[title])
+                        LineChart(points, unit, trend = true, title = title, onTap = openWeek, morph = "chart:$title", selector = RangeSelector(days, { range = it.toString() }), partialLast = running, trendUnit = if (title == "Volume a week") "$unitOfVolume a week" else TREND_WORDS[title], steps = title in TREND_COUNTS)
                     }
                 }
             }
@@ -101,12 +101,15 @@ private fun TrendHeadline(recent: String, unit: String, average: String) {
             Text(recent, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             if (unit.isNotEmpty()) Text(unit, Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("Last 4 weeks · average ${withUnit(average, unit)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Last 4 weeks, average ${withUnit(average, unit)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 /** The four charts of Trends, in order (each one's item comes after the range choice). */
 private val TREND_TITLES = listOf("Workouts a week", "Hours a week", "Volume a week", "Working sets a week")
+
+/** The charts that count whole things, drawn as steps (B9, UX-42). */
+private val TREND_COUNTS = setOf("Workouts a week", "Working sets a week")
 
 /** What each chart counts, in words, for the trend line under it ("−0.03 workouts a week, per month"). */
 private val TREND_WORDS = mapOf("Workouts a week" to "workouts a week", "Hours a week" to "h a week", "Working sets a week" to "sets a week")

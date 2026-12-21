@@ -103,6 +103,8 @@ object CleanIcons {
     val TimerLine = line("TimerLine", "M12 7 a7 7 0 1 0 0 14 a7 7 0 1 0 0 -14", "M12 10 V14.2 L14.4 15.6", "M9.6 3.5 H14.4")
     val DumbbellLine = line("DumbbellLine", "M2.8 10 V14", "M5.5 7.5 H8 V16.5 H5.5 Z", "M8 12 H16", "M16 7.5 H18.5 V16.5 H16 Z", "M21.2 10 V14")
     // Round 37: the Settings main page's icons, drawn after the mockup (artifacts/round6/settings-studio.html).
+    // Audit UX-61: the corner arrows on a chart that opens it on the whole screen.
+    val Expand = line("Expand", "M14 4.5 H19.5 V10", "M10 19.5 H4.5 V14", "M19.5 4.5 L13.5 10.5", "M4.5 19.5 L10.5 13.5")
     val ChartLine = line("ChartLine", "M4 4 V20 H20", "M8 15 L11.5 11 L14.5 13.5 L20 7")
     val LookLine = line("LookLine", "M4 12 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0", "M12 4 V20", "M12 4 a8 8 0 0 1 0 16 z")
     val SoundLine = line("SoundLine", "M9 18 V6 L19 4 V16", "M4 18 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0", "M14 16 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0")

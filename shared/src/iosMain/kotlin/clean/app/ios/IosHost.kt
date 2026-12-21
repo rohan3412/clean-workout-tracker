@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.SavedStateHandle
 import clean.app.AppModel
+import clean.app.isTemplatesFile
 import clean.app.STACK_KEY
 import clean.app.data.CleanDb
 import clean.app.data.DB_FILE
@@ -165,9 +166,8 @@ object IosHost {
     }
 
     private fun openSharedFile(model: AppModel, path: String) {
-        model.stack.clear()
-        model.openWorkoutSheet()
-        model.sharedFile = path
+        // A templates file (JSON) goes to the Workout sheet, a Strong CSV or a backup zip to Settings' import, as on Android (AI-3).
+        model.receiveSharedFile(path, isTemplatesFile(path))
     }
 
     // ---- What the Swift host passes in

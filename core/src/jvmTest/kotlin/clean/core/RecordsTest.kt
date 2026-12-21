@@ -200,4 +200,59 @@ class RecordsTest {
         // Too little history to say.
         assertFalse(stalled(line(60.0, 60.0, 60.0, 60.0, 60.0)))
     }
+
+    @Test
+    fun `the line a dominated weight must pass is the most reps any better weight has, shown on Rohan's own ladder`() {
+        // Rohan's screenshot (2026-12-21): the red line sits at 15 reps (40 kg), the bar of 35 and 32 kg stops short of it, 50 kg's line is 10.
+        val ladder = listOf(60.0 to 7, 55.0 to 10, 50.0 to 9, 45.0 to 12, 40.0 to 15, 35.0 to 12, 32.0 to 13, 30.0 to 16, 25.0 to 20)
+        val table = ladder.map { (w, r) -> Record(r.toDouble(), w, r, "2026-01-01 10:00:00") }
+        assertEquals(mapOf(50.0 to 10, 35.0 to 15, 32.0 to 15), repsToBeat(table))
+        // An assisted lift: less help is better, so the lines come from the lighter side.
+        assertEquals(mapOf(30.0 to 12, 40.0 to 12), repsToBeat(listOf(Record(10.0, 20.0, 12, "d"), Record(10.0, 30.0, 12, "d"), Record(10.0, 40.0, 12, "d")), assisted = true))
+        assertEquals(emptyMap(), repsToBeat(emptyList()))
+    }
+
+    private fun dominated(loadType: LoadType, vararg sessions: Session) =
+        dominatedWeights(recordsOf(sessions.toList(), EPLEY_RULE, loadType) { 80.0 }.repsAtWeight, loadType == LoadType.ASSISTED)
+
+    @Test
+    fun `a weight whose reps a heavier weight already matches cannot bring a weight PR`() {
+        // The user's case: 30 kg for 25, 25 kg for 15 only. More reps at 25 up to 25 would not pass 30 kg's.
+        assertEquals(setOf(25.0), dominated(LoadType.NORMAL, session("2025-01-01 10:00:00", NewSet(SetType.NORMAL, 30.0, 25), NewSet(SetType.NORMAL, 25.0, 15))))
+        // A ladder that falls as it should: nothing is dominated.
+        assertEquals(emptySet(), dominated(LoadType.NORMAL, session("2025-01-01 10:00:00", NewSet(SetType.NORMAL, 60.0, 5), NewSet(SetType.NORMAL, 50.0, 8), NewSet(SetType.NORMAL, 40.0, 12))))
+        // Equal reps at a lighter weight are dominated too; a lighter weight with more reps than the heavier ones is not, and it lifts the bar for those below it.
+        assertEquals(
+            setOf(70.0, 50.0, 30.0),
+            dominated(
+                LoadType.NORMAL,
+                session("2025-01-01 10:00:00", NewSet(SetType.NORMAL, 80.0, 6), NewSet(SetType.NORMAL, 70.0, 6), NewSet(SetType.NORMAL, 60.0, 9), NewSet(SetType.NORMAL, 50.0, 8), NewSet(SetType.NORMAL, 40.0, 12)),
+                session("2025-02-01 10:00:00", NewSet(SetType.NORMAL, 30.0, 12), NewSet(SetType.WARMUP, 20.0, 30)),
+            ),
+        )
+        // Several sessions: a best at a weight is the best of all of them, and warm-ups count for nothing.
+        assertEquals(
+            setOf(100.0),
+            dominated(
+                LoadType.NORMAL,
+                session("2025-01-01 10:00:00", NewSet(SetType.NORMAL, 105.0, 4), NewSet(SetType.NORMAL, 100.0, 2)),
+                session("2025-01-08 10:00:00", NewSet(SetType.NORMAL, 100.0, 4), NewSet(SetType.NORMAL, 90.0, 6), NewSet(SetType.WARMUP, 60.0, 15)),
+            ),
+        )
+        // A single weight, or none, has nothing above it.
+        assertEquals(emptySet(), dominated(LoadType.NORMAL, session("2025-01-01 10:00:00", NewSet(SetType.NORMAL, 40.0, 10))))
+        assertEquals(emptySet(), dominatedWeights(emptyList()))
+    }
+
+    @Test
+    fun `for an assisted lift the better weight is the lighter one`() {
+        // 10 kg of help for 6 reps is better than 30 kg for 6, so 30 is dominated; 20 kg for 9 reps beats both and 40 kg for 8 is dominated by it.
+        assertEquals(
+            setOf(30.0, 40.0),
+            dominated(
+                LoadType.ASSISTED,
+                session("2025-01-01 10:00:00", NewSet(SetType.NORMAL, 10.0, 6), NewSet(SetType.NORMAL, 20.0, 9), NewSet(SetType.NORMAL, 30.0, 6), NewSet(SetType.NORMAL, 40.0, 8)),
+            ),
+        )
+    }
 }

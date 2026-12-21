@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
@@ -154,7 +156,7 @@ fun WeightSheet(model: AppModel, title: String = "Log body weight", onPick: ((Do
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (whenOpen) " ‹" else " ›", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(if (whenOpen) CleanIcons.ChevronUp else CleanIcons.ChevronDown, null, Modifier.padding(start = Space.xs).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AnimatedVisibility(whenOpen, enter = Motion.foldIn(fold), exit = Motion.foldOut(fold)) {
                         WhenCard(

@@ -128,7 +128,7 @@ fun LinkRow(title: String, subtitle: String, value: String, spoken: String? = nu
             if (subtitle.isNotEmpty()) {
                 val small = MaterialTheme.typography.bodySmall
                 val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-                val cut = subtitle.indexOf(" · ")
+                val cut = listOf(subtitle.indexOf(" · "), subtitle.indexOf(", ")).filter { it > 0 }.minOrNull() ?: -1
                 if (dateMorph != null && cut > 0) Row {
                     MorphText(androidx.compose.ui.text.AnnotatedString(subtitle.substring(0, cut)), dateMorph.role, style = small, color = quiet, id = dateMorph.id)
                     Text(subtitle.substring(cut), style = small, color = quiet)
@@ -180,7 +180,7 @@ fun prRollId(row: PrRow): String = "prroll:${row.date}:${row.exercise.replace(',
 /** [rollFrom] (kg): the previous best, when this PR's weight counts up from it once (round 17, 11), after the summary's own numbers have. */
 @Composable
 fun PrLine(model: AppModel, row: PrRow, rollFrom: Double? = null, onClick: () -> Unit) {
-    val kinds = PrKind.entries.filter { it in row.kinds }.joinToString(" · ") { it.label }
+    val kinds = PrKind.entries.filter { it in row.kinds }.joinToString(", ") { it.label }
     val unit = model.shownUnitOf(row.exercise)
     val rir = model.effortRir
     val set = setValues(row.set, unit, rir)
@@ -193,10 +193,10 @@ fun PrLine(model: AppModel, row: PrRow, rollFrom: Double? = null, onClick: () ->
         roll.animateTo(1f, Motion.prRoll())
     }
     val shown = if (rollFrom != null && weight != null && roll.value < 1f) {
-        "${showWeight(rolledWeight(rollFrom, weight, roll.value, unit), unit)} $unit × ${row.set.reps}" + if (row.set.row.rpe.isBlank()) "" else if (rir) " · " + effortText(row.set.row.rpe, true) else " " + effortText(row.set.row.rpe, false)
+        "${showWeight(rolledWeight(rollFrom, weight, roll.value, unit), unit)} $unit × ${row.set.reps}" + if (row.set.row.rpe.isBlank()) "" else if (rir) ", " + effortText(row.set.row.rpe, true) else " " + effortText(row.set.row.rpe, false)
     } else set
     LinkRow(
-        row.exercise, "${prettyDay(row.date)} · ${row.sidePrefix}$shown", kinds,
+        row.exercise, "${prettyDay(row.date)}, ${row.sidePrefix}$shown", kinds,
         spoken = if (row.side == null) null else "${row.exercise}, ${prettyDay(row.date)}, ${row.sideWord}set $set, $kinds",
         onClick = onClick,
     )
@@ -232,7 +232,7 @@ fun RoutineScreen(model: AppModel, name: String) {
                         val volumeUnit = model.profile.value?.unit ?: "kg"
                         val points = days.zip(volumes).mapNotNull { (d, v) -> d?.let { it to volumeIn(v, volumeUnit) } }
                         if (points.size < 2) Text("Not enough workouts to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else LineChart(points, volumeUnit, onTap = openOn)
+                        else LineChart(points, volumeUnit, title = "Volume", onTap = openOn)
                     }
                 }
                 item {
@@ -309,14 +309,15 @@ fun MonthScreen(model: AppModel, month: String) {
                 val timeBefore = earlier.sumOf { it.durationSeconds }
                 val time = list.sumOf { it.durationSeconds }
                 val prNow = prCount(prs)
-                val versus = runCatching { shownMonth.minusMonths(1).format(MONTH_SHORT) }.getOrDefault("last month")
+                val versus = clean.core.monthVersusWord(shownMonth, today)
+                val statVersus = runCatching { shownMonth.minusMonths(1).format(MONTH_SHORT) }.getOrDefault("last month")
                 PeriodHero(
                     countUpOnce(seen, "volume", 0, volume) { model.volume(it) }, percentDelta(volume, volumeBefore), volume >= volumeBefore, versus,
                     listOf(
-                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (earlier.isEmpty()) null else signed((list.size - earlier.size).toDouble()), list.size > earlier.size, "${signed((list.size - earlier.size).toDouble())} against $versus"),
+                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (earlier.isEmpty()) null else workoutsDelta((list.size - earlier.size).toDouble()), list.size > earlier.size, "${signed((list.size - earlier.size).toDouble())} against $versus"),
                         HeroStat("Time", countUpOnce(seen, "time", 2, time.toDouble()) { duration(roundHalfUp(it)) }, percentDelta(time.toDouble(), timeBefore.toDouble()), time > timeBefore, "against $versus"),
-                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { shortNumber(roundHalfUp(it * 2) / 2.0) }, if (prsBefore > 0) signed(prNow - prsBefore, 1) else null, prNow > prsBefore, "${signed(prNow - prsBefore, 1)} against $versus"),
-                    ),
+                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { prsFigure(it) }, if (prsBefore > 0) prsDelta(prNow - prsBefore) else null, prNow > prsBefore, "${signed(prNow - prsBefore, 1)} against $versus", note = prsSideNote(prNow)),
+                    ), statVersus = statVersus, caption = heroCaption(versus),
                 )
             }
             item {
@@ -359,8 +360,9 @@ fun PrTimelineScreen(model: AppModel, exercise: String) {
     val settings by model.settings.collectAsState()
     val loadType = remember(settings, exercise) { model.loadTypeOf(exercise) }
     val oldest = remember(workouts, allPrs, exercise) { prRows(workouts, allPrs).filter { it.exercise == exercise } }
-    val gains = remember(oldest, loadType, bodyweights, rule) {
-        prImprovements(oldest) { row, kind ->
+    val unit = model.shownUnitOf(exercise)
+    val lines = remember(oldest, loadType, bodyweights, rule, unit) {
+        prLines(oldest, unit) { row, kind ->
             val w = row.set.weight
             val r = row.set.reps
             when (kind) {
@@ -373,7 +375,6 @@ fun PrTimelineScreen(model: AppModel, exercise: String) {
             }
         }
     }
-    val unit = model.shownUnitOf(exercise)
     val rir = model.effortRir
     val byDate = remember(workouts) { workouts.associateBy { it.date } }
     val months = remember(oldest) { oldest.indices.reversed().groupBy { oldest[it].date.take(7) }.entries.toList() }
@@ -400,9 +401,7 @@ fun PrTimelineScreen(model: AppModel, exercise: String) {
                         val row = oldest[i]
                         val kinds = PrKind.entries.filter { it in row.kinds }
                         val set = setValues(row.set, unit, rir)
-                        val gain = gains[i]
-                        val said = kinds.mapNotNull { k -> gain[k]?.let { gainText(k, it, unit) } }
-                        val line = if (said.isEmpty()) "First record" else said.joinToString(" · ")
+                        val line = lines[i]
                         TimelineRow(
                             row.sidePrefix + set, prettyDay(row.date), kinds.map { it.label }, line,
                             spoken = "${prettyDay(row.date)}, ${row.sideWord}set $set, ${kinds.joinToString(", ") { it.label }}, $line",
@@ -532,7 +531,7 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                     }
                     Row {
                         for (d in "MTWTFSS") Text(d.toString(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (weekTotals) Spacer(Modifier.width(54.dp))
+                        if (weekTotals) Spacer(Modifier.width(72.dp))
                     }
                     // Monday first; blanks before the 1st fill the first week out, and the last cell is today: no day after it is drawn.
                     val cells: List<LocalDate?> = List(month.atDay(1).dayOfWeek.isoDayNumber - 1) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }.filter { it <= today }
@@ -554,15 +553,19 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                                         .clickable(enabled = day <= today) { tick(); open = if (open == day) null else day },
                                     contentAlignment = Alignment.Center,
                                 ) {
+                                    // v57 (B11, text at twice the size): the square keeps its size, so its number grows with the text only as far as the square allows (a quarter more); past that the system's larger text is kept elsewhere.
+                                    val density = androidx.compose.ui.platform.LocalDensity.current
+                                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, density.fontScale.coerceAtMost(1.25f))) {
                                     // Today sits on a solid disc, which shows on an empty day and on any shade.
                                     if (day == today) Box(
-                                        Modifier.size(28.dp).background(MaterialTheme.colorScheme.onSurface, clean.app.ui.theme.PillShape).testTag("today"),
+                                        Modifier.size((28f * density.fontScale.coerceIn(1f, 1.25f)).dp).background(MaterialTheme.colorScheme.onSurface, clean.app.ui.theme.PillShape).testTag("today"),
                                         contentAlignment = Alignment.Center,
-                                    ) { Text(day.dayOfMonth.toString(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.surface) }
+                                    ) { Text(day.dayOfMonth.toString(), Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.surface) }
                                     else Text(
-                                        day.dayOfMonth.toString(),
+                                        day.dayOfMonth.toString(), Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
                                         color = if (value <= 0) MaterialTheme.colorScheme.onSurfaceVariant else color.readableOn(),
                                     )
+                                    }
                                     if (day.toString() in awayDays) Box(
                                         Modifier.align(Alignment.BottomCenter).padding(bottom = Space.xs).size(5.dp)
                                             .background(MaterialTheme.colorScheme.tertiary, clean.app.ui.theme.PillShape).testTag("away gym"),
@@ -575,9 +578,9 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                                 // shows the same total on both of its rows.
                                 val monday = clean.core.weekStart(week.firstNotNullOf { it })
                                 val done = (0L..6L).flatMap { byDay[monday.plusDays(it).toString()].orEmpty() }
-                                Column(Modifier.width(54.dp), horizontalAlignment = Alignment.End) {
+                                Column(Modifier.width(72.dp), horizontalAlignment = Alignment.End) {
                                     if (done.isNotEmpty()) {
-                                        Text("${done.size}×", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        Text(plural(done.size, "workout"), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                         // 2026-12-10 (audit D-19): the second line is the measure the squares are shaded by (time, volume or sets).
                                         Text(weekColumnText(mode, done, model::keptVolume, model.profile.value?.unit ?: "kg"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                                     }
@@ -595,7 +598,7 @@ fun CalendarScreen(model: AppModel, selected: String?) {
                     Column(
                         Modifier.placeBy(r.translate(-pageTop), pageTop.x).width(DAY_CARD_WIDTH).glass(GlassWindowShape, cardHaze, lift = 12.dp).padding(vertical = Space.xs),
                     ) {
-                        Text(prettyDay(day), Modifier.padding(horizontal = Space.m, vertical = Space.xs), fontWeight = FontWeight.Bold)
+                        Text(prettyDay(day), Modifier.padding(horizontal = Space.m, vertical = Space.xs), fontWeight = FontWeight.Medium)
                         if (done.isEmpty()) Text("No workout", Modifier.padding(horizontal = Space.m, vertical = Space.s), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         for (w in done) DayWorkoutLines(model, w, Modifier.fillMaxWidth().onPressStart { model.warm(Screen.WorkoutDetail(w.date)) }.clickable { open = null; model.open(Screen.WorkoutDetail(w.date)) }.padding(horizontal = Space.m, vertical = Space.s))
                         // Holding a day does not peek on this page: this card, from a tap, has all of it.
@@ -669,16 +672,22 @@ private fun RollUp(model: AppModel, title: String, overall: String, members: Lis
             item {
                 Section("All variations together") {
                     Choice(listOf(0, 1), chart, { if (it == 0) "Best est. 1RM" else "Volume" }) { chart = it }
+                    // B9 (UX-5): 1RMs of different variations share no scale, so that line opens on the variation done most recently and has no "All" chip;
+                    // volume adds up, and keeps it.
+                    val recent = remember(per, done) { clean.core.mostRecentVariation(done.associateWith { per.getValue(it).first.last().date }) }
+                    val oneRm = chart == 0
+                    val picked = if (oneRm) (only ?: recent) else only
                     // One variation's line on the same chart, a chip away.
                     if (done.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        CleanChip(selected = only == null, onClick = { only = null }, label = { Text("All") })
-                        for (m in done) CleanChip(selected = only == m, onClick = { only = m }, label = { Text(shortVariation(m, overall)) })
+                        if (!oneRm) CleanChip(selected = only == null, onClick = { only = null }, label = { Text("All") })
+                        for (m in done) CleanChip(selected = picked == m, onClick = { only = m }, label = { Text(shortVariation(m, overall)) })
                     }
-                    val points = byDate.entries.mapNotNull { (date, all) ->
+                    val points = if (oneRm) clean.core.variationOneRmPoints(byDate.mapValues { (_, all) -> all.map { it.first to it.second.estimated1Rm } }, picked ?: "").mapNotNull { (date, value) ->
+                        parseDate(date)?.toLocalDate()?.let { it to shown(value) }
+                    } else byDate.entries.mapNotNull { (date, all) ->
                         val lines = all.filter { only == null || it.first == only }
                         val day = parseDate(date)?.toLocalDate() ?: return@mapNotNull null
-                        val value = if (chart == 0) lines.mapNotNull { it.second.estimated1Rm }.maxOrNull() else lines.mapNotNull { it.second.volume }.takeIf { it.isNotEmpty() }?.sum()
-                        value?.let { day to shown(it) }
+                        lines.mapNotNull { it.second.volume }.takeIf { it.isNotEmpty() }?.sum()?.let { day to shown(it) }
                     }
                     if (points.size < 2) Text("Not enough workouts to draw a line.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else LineChart(points, unit) { day -> byDate.keys.lastOrNull { it.startsWith(day.toString()) }?.let { model.open(Screen.WorkoutDetail(it)) } }
@@ -689,7 +698,7 @@ private fun RollUp(model: AppModel, title: String, overall: String, members: Lis
                     for (m in done.sortedByDescending { per.getValue(it).first.size }) {
                         val (sessions, records, _) = per.getValue(m)
                         val u = model.unitOf(m)
-                        LinkRow(m, "${thousands(sessions.size.toLong())} sessions · last ${prettyDay(sessions.last().date)}", records.estimated1Rm?.let { "1RM ${showEstimate(it.value, u)} $u" } ?: NONE) { model.open(Screen.ExerciseDetail(m)) }
+                        LinkRow(m, "${thousands(sessions.size.toLong())} sessions, last ${prettyDay(sessions.last().date)}", records.estimated1Rm?.let { "1RM ${showEstimate(it.value, u)} $u" } ?: NONE) { model.open(Screen.ExerciseDetail(m)) }
                     }
                     val rest = members - done.toSet()
                     if (rest.isNotEmpty()) Text("${rest.size} more not done yet: ${rest.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -781,7 +790,7 @@ fun NoteReviewScreen(model: AppModel, exercise: String?) {
                         "Each line is a note that opens sets of an exercise, with how often it was written. Tap one that is really a variation, such as a grip, to give those sets their own exercise with its own history and PRs. Leave the others alone.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    for (g in sorted) LinkRow("“${g.text}”", "${isolated(g.exercise)} · " + (existing[g]?.let { "is already $it · " } ?: "") + "last ${prettyDay(g.last)}", "${g.blocks}×") { moving = g }
+                    for (g in sorted) LinkRow("“${g.text}”", "${isolated(g.exercise)}, " + (existing[g]?.let { "is already $it, " } ?: "") + "last ${prettyDay(g.last)}", "${g.blocks}×") { moving = g }
                 }
             }
         }
@@ -922,7 +931,7 @@ fun SummaryScreen(model: AppModel, date: String) {
             if (goalLines.isNotEmpty()) item {
                 Section("") {
                     for ((exercise, line) in goalLines) {
-                        Text("Goal reached: $line", Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(exercise, tab = 0)) }, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text("Goal reached: $line", Modifier.fillMaxWidth().clickable { model.open(Screen.ExerciseDetail(exercise, tab = 0)) }, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -930,8 +939,8 @@ fun SummaryScreen(model: AppModel, date: String) {
                 item {
                     androidx.compose.runtime.CompositionLocalProvider(LocalCardKey provides "page:summary:program") { Section("", onClick = { model.open(Screen.Trophies) }) {
                         Text(if (o.different == 0) "${o.label}, on program" else "${o.label}, ${plural(o.different, "exercise")} different", fontWeight = FontWeight.Bold)
-                        if (programFresh.second) Text("Week on program", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        for (award in programFresh.first) Text("New badge: ${award.title}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        if (programFresh.second) Text("Week on program", color = MaterialTheme.colorScheme.primary)
+                        for (award in programFresh.first) Text("New badge: ${award.title}", color = MaterialTheme.colorScheme.primary)
                     } }
                 }
             }
@@ -951,10 +960,13 @@ fun SummaryScreen(model: AppModel, date: String) {
                     roundWorkoutLine(workouts.indexOfFirst { it.date == workout.date } + 1)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     var note by remember(workout.date, workout.notes) { mutableStateOf(workout.notes) }
                     NoteLine(note, { note = it }, onDone = { model.setWorkoutNote(workout.date, note) })
-                    LabelValue("Time", countUp(play, 0, workout.durationSeconds.toDouble()) { duration(roundHalfUp(it)) } + change(workout.durationSeconds / 60.0, before?.durationSeconds?.div(60.0), "min"))
-                    LabelValue("Volume", countUp(play, 1, volume) { model.volume(it) } + volumeChange(volume, volumeBefore)) { model.open(Screen.WorkoutDetail(workout.date)) }
-                    LabelValue("Working sets", countUp(play, 2, sets) { shortNumber(roundHalfUp(it * 2) / 2.0) } + change(sets, before?.workingCount, "sets", 0.5))
-                    LabelValue("PRs", countUp(play, 3, prCount(prs)) { shortNumber(roundHalfUp(it * 2) / 2.0) })
+                    // Round 63 (WO-20): the three figures are the page's content, in display size, each with its change against last time under it.
+                    fun bare(s: String) = s.trim().removeSurrounding("(", ")")
+                    Row(Modifier.fillMaxWidth().padding(vertical = Space.s).testTag("summary figures"), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                        BigFigure("Time", countUp(play, 0, workout.durationSeconds.toDouble()) { duration(roundHalfUp(it)) }, bare(change(workout.durationSeconds / 60.0, before?.durationSeconds?.div(60.0), "min")), "time", Modifier.weight(1f))
+                        BigFigure("Volume", countUp(play, 1, volume) { model.volume(it) }, bare(volumeChange(volume, volumeBefore)), "volume", Modifier.weight(1.3f)) { model.open(Screen.WorkoutDetail(workout.date)) }
+                        BigFigure("Sets", countUp(play, 2, sets) { setsText(prsFigure(it)) }, bare(change(sets, before?.workingCount, "sets", 0.5)), "sets", Modifier.weight(1f))
+                    }
                     // Round 56 (the user's pick): first-time PRs are grey and not counted once the lifter is seasoned, so new exercises get a line of
                     // their own here; the PR count stays as it is. A tap opens the first of them.
                     val firsts = clean.core.firstTimes(workout, allPrs[workout.date].orEmpty())
@@ -964,6 +976,8 @@ fun SummaryScreen(model: AppModel, date: String) {
                     Text(if (before == null) "The first workout under this name." else "In brackets: against ${prettyDay(before.date)}, the last time you did ${workout.name}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            // The records come first, straight under the figures: they are what the lifter finished the session for.
+            if (prs.isNotEmpty()) item { Section("PRs", Modifier.testTag("summary prs")) { for (row in prs) PrLine(model, row, rolls[prRollId(row)]) { model.open(Screen.ExerciseDetail(row.exercise)) } } }
             if (unweighed > 0) item {
                 Text(
                     "No recent weigh-in, so ${setsText(shortNumber(unweighed))} ${if (unweighed == 1.0) "has" else "have"} no volume or 1RM. Log your weight ›",
@@ -975,10 +989,10 @@ fun SummaryScreen(model: AppModel, date: String) {
             item {
                 Section("Exercises") {
                     val sets = allPrs[workout.date].orEmpty()
+                    Text("Right column: estimated 1RM", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     for (card in workoutCards(model, workout)) WorkoutCardSets(model, workout, card, sets, bodyweights, rule, Modifier.padding(vertical = Space.xs), program = programKinds)
                 }
             }
-            if (prs.isNotEmpty()) item { Section("PRs") { for (row in prs) PrLine(model, row, rolls[prRollId(row)]) { model.open(Screen.ExerciseDetail(row.exercise)) } } }
             item { CompareLastSection(model, workout, workouts) }
             // Exercises done one side at a time: their rounds, and how far one side lagged.
             val paired = workout.blocks.withIndex().filter { it.value.paired && it.value.sets.isNotEmpty() }
@@ -987,7 +1001,7 @@ fun SummaryScreen(model: AppModel, date: String) {
                 Section("Left and right") {
                     for ((at, block) in paired) {
                         val open = { model.open(Screen.ExerciseDetail(block.exercise, tab = 0)) }
-                        Text(block.exercise, Modifier.fillMaxWidth().clickable(onClick = open), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text(block.exercise, Modifier.fillMaxWidth().clickable(onClick = open), fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
                         RoundRows(model, block, allPrs[workout.date].orEmpty().drop(firstSet[at]).take(block.sets.size), program = programKinds.drop(firstSet[at]).take(block.sets.size), onOpen = open)
                         val lag = imbalanceOf(block, workout.date, rule, model.loadTypeOf(block.exercise), bodyweights::at)
                         if (lag != null) Text(lag.sentence(block.exercise), Modifier.fillMaxWidth().clickable(onClick = open), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1053,6 +1067,23 @@ fun SummaryScreen(model: AppModel, date: String) {
     }
 }
 
+/** One of the summary's three figures: its small caption, the figure large and tabular (stepping down rather than wrapping), and the change against last time in small grey. */
+@Composable
+private fun BigFigure(label: String, value: String, delta: String, tag: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val fit = rememberFitScale(value)
+    Column(
+        modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).testTag("summary figure $tag")
+            .semantics(mergeDescendants = true) { contentDescription = "$label, $value" + if (delta.isNotEmpty()) ", $delta" else "" },
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            value, style = fit.fitted(MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum")), fontWeight = FontWeight.Bold,
+            maxLines = 1, softWrap = false, onTextLayout = fit::onLayout,
+        )
+        if (delta.isNotEmpty()) Text(delta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
 /**
  * What a finished workout earned: the ring completing for a week's target, a badge flipping in like a coin, a shield, one line
  * each. It opens the trophies. Still, and silent, when animations are off.
@@ -1074,8 +1105,8 @@ private fun CelebrationBlock(model: AppModel, earned: Earned) {
             }
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 if (earned.targetHit) Text("Target hit: ${earned.count} of ${earned.target} this week", fontWeight = FontWeight.Bold)
-                for (award in earned.awards) Text("New badge: ${award.title}", fontWeight = FontWeight.Bold)
-                if (earned.shield) Text("Shield earned", fontWeight = FontWeight.Bold)
+                for (award in earned.awards) Text("New badge: ${award.title}")
+                if (earned.shield) Text("Shield earned")
             }
         }
     } }
@@ -1127,14 +1158,15 @@ fun WeekScreen(model: AppModel, monday: String) {
                 val usualCount = earlier.size / 8.0
                 val prNow = prCount(prs)
                 val has = earlier.isNotEmpty()
-                val versus = "8-week avg"
+                val weekCut = clean.core.weekCut(start, LocalDate.now())
+                val versus = "8-week average" + (if (weekCut != null) " by ${start.plusDays(weekCut - 1L).dayOfWeek.englishName()}" else "")
                 PeriodHero(
                     countUpOnce(seen, "volume", 0, volume) { model.volume(it) }, if (has) percentDelta(volume, usualVolume) else null, volume >= usualVolume, versus,
                     listOf(
-                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (has) signed(list.size - usualCount, 1) else null, list.size > usualCount, "${signed(list.size - usualCount, 1)} against the $versus"),
+                        HeroStat("Workouts", countUpOnce(seen, "workouts", 1, list.size.toDouble()) { roundHalfUp(it).toString() }, if (has) workoutsDelta(list.size - usualCount) else null, list.size > usualCount, "${signed(list.size - usualCount, 1)} against the $versus"),
                         HeroStat("Time", countUpOnce(seen, "time", 2, time.toDouble()) { duration(roundHalfUp(it)) }, if (has) percentDelta(time.toDouble(), usualTime) else null, time > usualTime, "against the $versus"),
-                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { shortNumber(roundHalfUp(it * 2) / 2.0) }, if (has && usualPrs > 0) signed(prNow - usualPrs, 1) else null, prNow > usualPrs, "${signed(prNow - usualPrs, 1)} against the $versus"),
-                    ),
+                        HeroStat("PRs", countUpOnce(seen, "prs", 3, prNow) { prsFigure(it) }, if (has && usualPrs > 0) prsDelta(prNow - usualPrs) else null, prNow > usualPrs, "${signed(prNow - usualPrs, 1)} against the $versus", note = prsSideNote(prNow)),
+                    ), caption = heroCaption("the $versus"),
                 )
             }
             item {

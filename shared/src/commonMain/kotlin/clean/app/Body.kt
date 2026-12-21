@@ -149,14 +149,6 @@ fun BodyScreen(model: AppModel) {
     val unset = remember(workouts, settings) { exerciseSummaries(workouts).count { model.musclesOf(it.name).isEmpty && model.loadTypeOf(it.name) != LoadType.CARDIO && !creditsNoMuscles(it.name) } }
     Scaffold(containerColor = pageContainer(), topBar = { BackBar("Body", model::back) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            if (unset > 0) {
-                item {
-                    PageSection("Muscles to set") {
-                        Text("$unset of your exercises are not in the library and their names gave no clue, so they are missing from the figure.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        MainButton("Set them", { model.open(Screen.ExerciseSetup) })
-                    }
-                }
-            }
             // The muscle with most sets in the time frame (it moved here from Progress, 1.1.0).
             item {
                 val sets by model.muscleSetCounts.collectAsState()
@@ -165,6 +157,15 @@ fun BodyScreen(model: AppModel) {
                 }
             }
             item { MuscleCard(model) }
+            // Audit UX-28: below the figure, which is the page.
+            if (unset > 0) {
+                item {
+                    PageSection("Muscles to set") {
+                        Text(unsetExercisesLine(unset), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MainButton("Set them", { model.open(Screen.ExerciseSetup) })
+                    }
+                }
+            }
             item { Spacer(Modifier.height(Space.xxl)) }
         }
     }
@@ -258,7 +259,7 @@ fun MeasurementsScreen(model: AppModel) {
                         measurementChange(values, isWeight && unit == "lb", shownUnit)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                if (values.size >= 2) Sparkline(values.takeLast(24).map { it.second }, Modifier.padding(top = Space.xs), height = 32.dp)
+                if (showsMeasurementSparkline(values.size)) Sparkline(values.takeLast(24).map { it.second }, Modifier.padding(top = Space.xs), height = 32.dp)
             }
         }
         if (body.isNotEmpty()) {
@@ -282,12 +283,12 @@ fun MeasurementsScreen(model: AppModel) {
 }
 
 /** How far the newest entry of [values] (oldest first, as stored) moved from the one before: "+0.4 kg since 3 Nov", "−1 cm since 3 Nov", "no change"; null with one entry. */
-internal fun measurementChange(values: List<Pair<LocalDate, Double>>, poundsShown: Boolean, unit: String): String? {
+fun measurementChange(values: List<Pair<LocalDate, Double>>, poundsShown: Boolean, unit: String): String? {
     if (values.size < 2) return null
     val (day, before) = values[values.size - 2]
     val delta = (values.last().second - before).let { if (poundsShown) it / KG_PER_LB else it }
     val moved = signed(delta, 2)
-    return if (moved == "0") "no change" else "$moved ${unit} since ${prettyDay(day)}".replace("  ", " ")
+    return weightChangeLine(if (moved == "0") null else "$moved $unit".trim(), day, LocalDate.now(), true, "reading")
 }
 
 /** The names of up to three muscles at [min] or more, the highest first, for the figure's spoken summary. */
@@ -592,7 +593,10 @@ fun MuscleCard(model: AppModel, limit: Int? = null, onAll: (() -> Unit)? = null)
                 }
                 toggle()
                 Segmented(listOf(7L, 30L, 90L, 0L), days, ::rangeLabel) { model.muscleDays = it }
-                Legend("Less", palette, "More", blended = true)
+                Legend("", palette, "", blended = true)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    for (word in SIDES_LEGEND) Text(word, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text("Gap: how far the lagging side is below the larger one, in % of the larger side.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 biggest?.let { (m, c) ->
                     val short = c.shortfall()!!
@@ -1164,7 +1168,7 @@ fun BodyFigure(
                 ) {
                     Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
                         val name = if (target is Head) target.label else (target as Muscle).label
-                        Text(if (limb != null) sideWord(limb.side).replaceFirstChar { it.uppercase() } + " " + name.lowercase() else name, fontWeight = FontWeight.Bold)
+                        Text(if (limb != null) sideWord(limb.side).replaceFirstChar { it.uppercase() } + " " + name.lowercase() else name, fontWeight = FontWeight.Medium)
                         Text(
                             when {
                                 limb != null && target is Head -> describeHeadSide?.invoke(target, limb.side)
@@ -1188,7 +1192,7 @@ fun BodyFigure(
             Popup(popupPositionProvider = place, properties = PopupProperties(focusable = false)) {
                 Column(Modifier.width(DAY_CARD_WIDTH).testTag("muscle peek").glass(GlassWindowShape, haze = null, lift = 8.dp).padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     val name = if (target is Head) target.label else (target as Muscle).label
-                    Text(if (limb != null) sideWord(limb.side).replaceFirstChar { it.uppercase() } + " " + name.lowercase() else name, fontWeight = FontWeight.Bold)
+                    Text(if (limb != null) sideWord(limb.side).replaceFirstChar { it.uppercase() } + " " + name.lowercase() else name, fontWeight = FontWeight.Medium)
                     val line = when {
                         limb != null && target is Head -> describeHeadSide?.invoke(target, limb.side)
                         limb != null -> describeSide?.invoke(target as Muscle, limb.side)
@@ -1232,7 +1236,6 @@ fun ExerciseSetupScreen(model: AppModel) {
     }
 }
 
-private val SINCE_DAY = LocalePattern("d MMM")
 
 @Composable
 fun MeasurementDetailScreen(model: AppModel, fileName: String) {
@@ -1294,14 +1297,14 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                         // 2026-12-10 (audit D-17): the change is written by `signed` (U+2212, "+", the unit), as the Profile card's is.
                         val moved = signed(since.second, unit)
                         Text(
-                            if (moved == "same") "no change since ${since.first.format(SINCE_DAY)}" else "$moved since ${since.first.format(SINCE_DAY)}",
+                            weightChangeLine(if (moved == "same") null else moved, since.first, LocalDate.now(), points.count { it.first >= LocalDate.now().minusDays(30) } < 2, if (isWeight) "weigh-in" else "reading"),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     // Round 42: the weight read through the day-to-day water noise (a smoothed average over about a week), one quiet line; the chart's own line is unchanged.
                     if (isWeight && points.size >= 3) {
                         val smoothed = remember(points) { smoothedSeries(DoubleArray(points.size) { points[it].first.toEpochDay().toDouble() }, DoubleArray(points.size) { points[it].second }).last() }
-                        Text("Trend weight ${shortNumber(roundHalfUp(smoothed * 10) / 10.0)} $unit".trim(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(smoothedWeightLine(shortNumber(roundHalfUp(smoothed * 10) / 10.0), unit), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (isWeight) WeightGoalSection(model, unit)
                 }
@@ -1319,10 +1322,11 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                         val goalShown = if (isWeight) weightGoal?.let { if (unit == "lb") it.targetKg / KG_PER_LB else it.targetKg } else null
                         // The axis is padded, and never narrower than a few percent of the value, so a change of 0.4 kg does not read as a cliff (round 23).
                         LineChart(
-                            shown, unit, range = paddedRange(shown.map { it.second } + listOfNotNull(goalShown)), goal = goalShown, trend = isWeight,
+                            shown, unit, range = paddedRange(shown.map { it.second } + listOfNotNull(goalShown)), goal = goalShown, trend = isWeight, trendLead = if (isWeight) "Moving" else null,
                             // Each file has its own key: the weight keeps the one Home and Profile give it.
                             morph = measurementMorphKey(fileName), selector = selector,
                         )
+                        if (isWeight) Text(WEIGHT_LEGEND, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     // 2026-12-10 (audit D-6): the lowest, highest and average of the entries in the range chosen above (the chart's own), each with its day; the date is
                     // "20 May" (with the year when it is not this one), which fits the tile on one line.
@@ -1342,6 +1346,16 @@ fun MeasurementDetailScreen(model: AppModel, fileName: String) {
                     "Log ${2 - points.size} more ${if (points.isEmpty()) "weigh-ins" else "weigh-in"} to see your trend.", "Log weight", { model.logWeight() },
                     Modifier.padding(horizontal = Space.l),
                 ) { PreviewSamples.Line() }
+            }
+            // 2026-12-20: one quiet line under the chart, the BMI of the latest weigh-in with its band; it opens the BMI page.
+            if (isWeight && latest != null) item {
+                val kg = latest.value.toDoubleOrNull()
+                val height = profile?.heightCm?.takeIf { it > 0 }
+                val line = if (kg != null && height != null) bmiLine(bmi(kg, height), bmiBands(LocalCleanColors.current)) else BMI_NEEDS_HEIGHT
+                Text(
+                    line, Modifier.fillMaxWidth().clickable { model.open(Screen.Bmi) }.padding(horizontal = Space.l, vertical = Space.m).testTag("weight:bmi"),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             items(entries, key = { it.id }) { entry ->
                 // Round 19: holding the row shows the change since the entry before it and, for body weight with a goal, the distance to the goal.

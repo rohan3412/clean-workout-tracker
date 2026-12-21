@@ -83,7 +83,7 @@ fun RenamedExercises(model: AppModel) {
     SettingsGroup("Renamed exercises", footer = "Undo puts the old name back on the sets it was changed on.") {
         for (entry in log) SettingsRow(
             "${entry.from} → ${entry.to}",
-            summary = "${if (entry.merged) "merged · " else ""}${plural(entry.workouts, "session")} · ${prettyDay(entry.at)}",
+            summary = "${if (entry.merged) "merged, " else ""}${plural(entry.workouts, "session")}, ${prettyDay(entry.at)}",
             trailing = { TextButton(onClick = { undoing = entry }) { Text("Undo") } },
         )
     }

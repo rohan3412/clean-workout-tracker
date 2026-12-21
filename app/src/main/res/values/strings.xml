@@ -1,5 +1,12 @@
 <resources>
     <string name="app_name">Clean</string>
+    <string name="widget_today_label">Today</string>
+    <string name="widget_week_label">Week</string>
+    <string name="widget_start_label">Workout live</string>
+    <string name="widget_last_label">Last workout</string>
+    <string name="widget_next_label">Up next (old)</string>
+    <string name="widget_days_label">Last 7 days (old)</string>
+    <string name="widget_restdays_label">Since last workout (old)</string>
     <string name="widget_today_description">Today\'s template with a Start button, the days of this week and the week streak.</string>
     <string name="widget_week_description">This week\'s workouts against your weekly target, and the weeks in a row you met it.</string>
     <string name="widget_start_description">Starts an empty workout, or goes back to the one in progress.</string>

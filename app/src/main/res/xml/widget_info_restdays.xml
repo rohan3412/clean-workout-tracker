@@ -4,8 +4,15 @@
     android:description="@string/widget_restdays_description"
     android:initialLayout="@layout/widget"
     android:minWidth="110dp"
-    android:minHeight="40dp"
+    android:minHeight="73dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:maxResizeWidth="380dp"
+    android:maxResizeHeight="160dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
     android:previewLayout="@layout/widget_preview_restdays"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="hide_from_picker" />

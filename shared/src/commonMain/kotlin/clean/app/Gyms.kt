@@ -119,7 +119,7 @@ fun GymSheet(model: AppModel, current: String, live: Boolean, onDismiss: () -> U
         if (used.isNotEmpty()) FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            for (gym in used) CleanChip(selected = gym == current, onClick = { pick(gym) }, label = { Text(if (gym == main) "$gym · main" else gym) })
+            for (gym in used) CleanChip(selected = gym == current, onClick = { pick(gym) }, label = { Text(if (gym == main) "$gym, main" else gym) })
         }
         if (current.isNotEmpty()) {
             if (current != main) SheetRow("Make $current my main gym", CleanIcons.Place) { model.setMainGym(current); onChange(if (live) "" else current); onDismiss() }
@@ -231,7 +231,7 @@ fun GymSettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             Column(Modifier.padding(horizontal = Space.xl)) { Choice(listOf(false, true), ask, { if (it) "Ask me every time" else "Use $main" }) { model.setGymAsk(it) } }
         }
         for (gym in used) {
-            val label = listOfNotNull(gym, "main".takeIf { gym == main }, "left out of stats".takeIf { gym in out }).joinToString("  ·  ")
+            val label = listOfNotNull(gym, "main".takeIf { gym == main }, "left out of stats".takeIf { gym in out }).joinToString(", ")
             SheetRow(label, CleanIcons.Place, value = plural(counts[gym] ?: 0, "workout")) { open = if (open == gym) null else gym }
             if (open == gym) {
                 if (gym != main) SheetRow("Make $gym my main gym", null) { model.setMainGym(gym); open = null }

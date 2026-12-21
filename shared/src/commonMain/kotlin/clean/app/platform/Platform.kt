@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import clean.app.BackupContents
+import clean.app.BackupFormat
 import clean.app.BackupInspected
 import clean.app.RestTone
 import clean.app.data.Repo
@@ -57,6 +58,21 @@ interface Platform {
     /** Whether this is an Apple phone (the iPhone app): screens that word or behave things the platform's way read it through [LocalPlatform] (audit round 10, P-9). */
     val apple: Boolean get() = false
 
+    /**
+     * How long a timed offer (the Undo bar) stays when the person uses a screen reader or switch access: [default] for everyone else, and the phone's own
+     * "time to take action" or 2.5 times [default] at the least for those (audit AI-6).
+     */
+    fun accessibilityTimeoutMillis(default: Long): Long = default
+
+    /** When the build's signature stops working, as epoch milliseconds: only an iPhone build signed with a free Apple ID has one (7 days; audit AI-21), null elsewhere. */
+    val signedUntilMillis: Long? get() = null
+
+    /** Whether a screen reader (TalkBack, VoiceOver) or switch access is running: things that move on their own, such as the calendar's drift back, stay still then (audit AI-15). */
+    val screenReaderOn: Boolean get() = false
+
+    /** Says [text] aloud to a screen reader as an announcement (VoiceOver: some Compose versions keep a live region silent, audit AI-13); nothing when none runs. */
+    fun announce(text: String) {}
+
     /** Whether this is a debug build. */
     val isDebuggable: Boolean
 
@@ -72,8 +88,17 @@ interface Platform {
     /** The phone's own "Remove animations" setting; read again each time the app comes to the front. */
     val systemAnimationsOff: Boolean
 
-    /** Whether the notification permission is held (or not needed, before Android 13). */
+    /** Whether the app's notifications reach the user: the permission is held (or not needed, before Android 13) and they are not switched off in the phone's settings. */
     val notificationsPermitted: Boolean
+
+    /** Opens the phone's settings page for this app's notifications. */
+    fun openNotificationSettings()
+
+    /** True on Android 12 and 12L while exact alarms are not allowed: a rest alert is then set inexact and may come minutes late. False everywhere else, where nothing needs allowing. */
+    val exactAlarmsBlocked: Boolean
+
+    /** Opens the phone's page where exact alarms are allowed for this app. */
+    fun openExactAlarmSettings()
 
     /** The longer side of the screen in pixels, the size a photo is decoded to for full-screen viewing. */
     val screenLongSidePx: Int
@@ -132,7 +157,7 @@ interface Platform {
     fun scheduleAutoBackup(frequency: AutoBackupFrequency?)
 
     /** Runs the scheduled backup into the chosen folder at once and records how it went (Round 36). Null when it worked, else the sentence that says why not. */
-    suspend fun backupNow(): String?
+    suspend fun backupNow(force: Boolean = false): String?
 
     // ---- Sounds and buzzes
 
@@ -151,7 +176,7 @@ interface Platform {
     // ---- Notifications and alarms
 
     /** Sets the alarms for a rest ending at [end] (clock milliseconds) and shows its countdown, for when the app is behind; with [inWorkoutNotice] the workout notification shows the countdown, so no notification of its own. [accent] is the look's accent (ARGB), passed in so the Android side need not read it from the database on the main thread (2026-12-09). */
-    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int)
+    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?)
     fun cancelRestAlert()
 
     /**
@@ -269,6 +294,21 @@ interface Platform {
     /** Replaces the phone's database and files with the backup's; the app has to be [restartApp]ed after. Blocking. */
     fun applyBackup(path: String)
 
+    /**
+     * Puts one profile's backup (B10) back as a new profile ([replace] null) or over the profile [replace]; nothing is changed when it fails. Returns the name of the profile
+     * that holds the data. No restart is needed. Blocking. Not on the iPhone yet.
+     */
+    fun applyProfileBackup(path: String, replace: Long?): String = throw BackupFormat.Refused("Restoring one profile is not on the iPhone yet")
+
+    /** Backs up profile [id] into its folder inside the chosen backup folder; null when it worked, else the sentence that says why not. */
+    suspend fun backupProfile(id: Long): String? = "Backing up one profile is not on the iPhone yet"
+
+    /**
+     * The backups in the chosen backup folder [folder] (every subfolder one level down, and the loose ones of the old layout), for the in-app list of what to restore.
+     * Each has a handle [stageFile] opens. Blocking; empty when the folder cannot be read. Not on the iPhone yet (its backups are one folder of whole-app zips).
+     */
+    fun listBackups(folder: String): List<clean.core.FoundBackup> = emptyList()
+
     /** Takes everything the app keeps off the phone; then [restartApp]. Blocking. */
     fun wipeEverything()
 
@@ -323,6 +363,15 @@ interface Platform {
 
     /** Takes every picture of the profile (photos, moments, avatar) off the phone. */
     fun deleteProfilePictures(profile: Long)
+
+    /** B12 (MF-9): the path of the user's own picture of [exercise]'s machine, or null when it has none. Blocking. */
+    fun machinePhotoPath(profile: Long, exercise: String): String?
+
+    /** Files the picture at [source] as [exercise]'s machine photo (turned upright, at most 2048 px, no EXIF), replacing any; false when it cannot be read or is too big to scale (KB-16). Blocking. */
+    fun setMachinePhoto(profile: Long, exercise: String, source: String): Boolean
+
+    /** Takes [exercise]'s machine photo off the phone. Blocking. */
+    fun removeMachinePhoto(profile: Long, exercise: String)
 
     // ---- Drawing the phone does for us
 

@@ -92,7 +92,8 @@ class AuditRound7SpeedTest {
         // The Workouts section is the fifth item of the page; scroll it into view.
         compose.onAllNodes(androidx.compose.ui.test.hasScrollAction()).let { it[it.fetchSemanticsNodes().lastIndex] }.performScrollToIndex(4)
         compose.waitForIdle(); compose.mainClock.advanceTimeBy(500); compose.waitForIdle()
-        val rows = compose.onAllNodes(androidx.compose.ui.test.hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes().size
+        // B11: the Activity charts under the page (Home and Progress) offer one button per week, 24 of them; they are not the routine's rows.
+        val rows = compose.onAllNodes(androidx.compose.ui.test.hasClickAction() and !androidx.compose.ui.test.hasContentDescription("Week of ", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size
         println("R10 clickable nodes with 600 workouts: $rows")
         assertTrue("$rows clickable nodes composed", rows < 80)
     }

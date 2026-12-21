@@ -132,8 +132,29 @@ class AndroidPlatform(private val app: Application) : Platform {
         }.getOrDefault(false)
     override val systemAnimationsOff: Boolean
         get() = android.provider.Settings.Global.getFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    // Audit AI-6 (B11): the phone's own "time to take action" (API 29), and 20 s at the least while a screen reader or switch access runs.
+    override val screenReaderOn: Boolean
+        get() = app.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.let { manager ->
+            manager.isTouchExplorationEnabled || manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK).isNotEmpty()
+        } ?: false
+    override fun accessibilityTimeoutMillis(default: Long): Long {
+        val manager = app.getSystemService(android.view.accessibility.AccessibilityManager::class.java) ?: return default
+        val recommended = if (Build.VERSION.SDK_INT >= 29) manager.getRecommendedTimeoutMillis(default.toInt(), android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong() else default
+        return if (screenReaderOn) maxOf(recommended, default * 5 / 2) else recommended
+    }
     override val notificationsPermitted: Boolean
-        get() = Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        get() = (Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+    override fun openNotificationSettings() {
+        app.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    // Android 13 and later grant exact alarms on install (USE_EXACT_ALARM), earlier than 12 need nothing; only 12 and 12L may be refused.
+    override val exactAlarmsBlocked: Boolean
+        get() = Build.VERSION.SDK_INT in 31..32 && !app.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+    override fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT < 31) return
+        app.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
     override val screenLongSidePx: Int get() = app.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }
 
     override fun log(message: String) { Log.i("Clean", message) }
@@ -176,7 +197,9 @@ class AndroidPlatform(private val app: Application) : Platform {
     // A switched icon changes the launcher activity the shortcuts belong to, so they are published again.
     override fun applyAppIcon(theme: String) { if (AppIcon.applyIcon(app, theme)) clean.app.refreshWidgets(app) }
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency?) = AutoBackup.schedule(app, frequency)
-    override suspend fun backupNow(): String? = AutoBackup.attempt(app)
+    override suspend fun backupNow(force: Boolean): String? = AutoBackup.attempt(app, force)
+    override suspend fun backupProfile(id: Long): String? = AutoBackup.attemptProfile(app, id)
+    override fun listBackups(folder: String): List<clean.core.FoundBackup> = AutoBackup.listBackups(app, folder)
 
     // ---- Sounds and buzzes
 
@@ -192,7 +215,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     // ---- Notifications and alarms
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = RestAlert.schedule(app, end, key, total, next, inWorkoutNotice, accent)
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) = RestAlert.schedule(app, end, key, total, next, inWorkoutNotice, accent, buzz, tone)
     override fun cancelRestAlert() = RestAlert.cancel(app)
     override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: clean.app.platform.NoticeRest?, afterRest: Boolean) = WorkoutNotice.post(app, name, since, text, rest, afterRest)
     override fun cancelWorkoutNotice() = WorkoutNotice.cancel(app)
@@ -203,7 +226,7 @@ class AndroidPlatform(private val app: Application) : Platform {
 
     @Composable
     override fun rememberNotificationPermissionRequest(onResult: (Boolean) -> Unit): () -> Unit {
-        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onResult(it) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onResult(it && notificationsPermitted) }
         return { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 
@@ -402,6 +425,7 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun inspectBackup(path: String): BackupInspected = Backup.inspect(app, File(path))
     override fun currentContents(): BackupContents = Backup.current(app)
     override fun applyBackup(path: String) = Backup.apply(app, File(path))
+    override fun applyProfileBackup(path: String, replace: Long?): String = ProfileRestore.apply(app, File(path), replace).name
     override fun wipeEverything() = Backup.wipe(app)
     override fun restartApp(): Nothing = Backup.restart(app)
 
@@ -414,6 +438,9 @@ class AndroidPlatform(private val app: Application) : Platform {
     override fun removePhotoAside(profile: Long, photo: Photo): String? = PhotoFiles.removeAside(app, profile, photo)?.path
     override fun restorePhoto(profile: Long, photo: Photo, aside: String): Boolean = PhotoFiles.putBack(app, profile, photo, File(aside))
     override fun discardAside(path: String) { File(path).deleteRecursively() }
+    override fun machinePhotoPath(profile: Long, exercise: String): String? = PhotoFiles.machine(app, profile, exercise).takeIf { it.isFile }?.path
+    override fun setMachinePhoto(profile: Long, exercise: String, source: String): Boolean = PhotoFiles.setMachine(app, profile, exercise) { open(source) }
+    override fun removeMachinePhoto(profile: Long, exercise: String) { PhotoFiles.machine(app, profile, exercise).delete() }
     override fun photoBytes(profile: Long, name: String): ByteArray? = runCatching { PhotoFiles.file(app, profile, name).readBytes() }.getOrNull()
     override fun comparePhotos(profile: Long, left: Photo, right: Photo, leftText: String, rightText: String, middle: List<String>): ByteArray? =
         PhotoFiles.pair(app, profile, left, right, leftText, rightText, middle)

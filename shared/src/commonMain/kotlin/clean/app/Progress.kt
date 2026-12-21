@@ -22,6 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import clean.core.recordCount
@@ -217,7 +222,7 @@ fun ProgressTab(model: AppModel) {
         item {
             // The two stand as tall as each other; the figure sets the height and the rows take what room there is.
             Twins(Modifier.fillMaxWidth().padding(horizontal = Space.l), Space.s) {
-                MiniPage("History", thousands(workouts.size.toLong()), Modifier, "progress:history", { model.open(Screen.History) }) {
+                MiniPage("History", historyCount(workouts.size), Modifier, "progress:history", { model.open(Screen.History) }) {
                     if (workouts.isEmpty()) Text("No workouts yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else HistoryRows(model) { rowPeek = it }
                 }
@@ -287,9 +292,28 @@ private fun VolumeBars(model: AppModel, period: StatsPeriod, buckets: List<Volum
     val tick = rememberTick()
     fun barAt(at: Offset): Int? = (at.x / (barsWidth / buckets.size).coerceAtLeast(1f)).toInt().takeIf { it in buckets.indices && !buckets[it].future }
     val workouts by model.workouts.collectAsState()
+    // Audit AI-2 (B11): a screen reader steps bar by bar (the bars that are not in the future; the latest at first) and hears that bar's volume, workouts and sets.
+    val readable = remember(buckets) { buckets.indices.filter { !buckets[it].future } }
+    var reader by remember(buckets) { mutableStateOf(readable.lastIndex) }
     Box {
     Spacer(
-        Modifier.fillMaxWidth().height(80.dp).then(spot.modifier).onSizeChanged { barsWidth = it.width.toFloat() }.semantics { contentDescription = spoken }.holdAndSlide(
+        Modifier.fillMaxWidth().height(80.dp).then(spot.modifier).onSizeChanged { barsWidth = it.width.toFloat() }.semantics {
+            contentDescription = spoken
+            if (readable.size >= 2) {
+                val last = readable.lastIndex
+                progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(reader.toFloat(), 0f..last.toFloat(), last - 1)
+                setProgress { v -> reader = v.roundToInt().coerceIn(0, last); true }
+                customActions = listOf(
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Previous bar") { reader = (reader - 1).coerceAtLeast(0); true },
+                    androidx.compose.ui.semantics.CustomAccessibilityAction("Next bar") { reader = (reader + 1).coerceAtMost(last); true },
+                )
+            }
+            readable.getOrNull(reader.coerceIn(0, (readable.size - 1).coerceAtLeast(0)))?.let { i ->
+                val b = buckets[i]
+                val totals = totalsIn(workouts, DayRange(b.start, b.end)) { w -> model.keptVolume(w) }
+                stateDescription = bucketName(b) + ": " + if (totals.workouts == 0) "no workouts" else "${model.volume(b.volume)}, ${plural(totals.workouts, "workout")}, ${plural(totals.sets.toInt(), "set")}"
+            }
+        }.holdAndSlide(
             key = buckets,
             onHold = { at -> barAt(at)?.let { tick(); held = it to at } },
             onMove = { at -> val i = barAt(at); if (i != null) { if (i != held?.first) tick(); held = i to at } else held = held?.let { it.first to at } },
@@ -324,7 +348,7 @@ private fun VolumeBars(model: AppModel, period: StatsPeriod, buckets: List<Volum
             if (totals.workouts == 0) PeekLine("No workouts")
             else {
                 PeekLine(model.volume(b.volume), bold = true)
-                PeekLine("${plural(totals.workouts, "workout")} · ${plural(totals.sets.toInt(), "set")}")
+                PeekLine("${plural(totals.workouts, "workout")}, ${plural(totals.sets.toInt(), "set")}")
             }
         }
     }
@@ -378,7 +402,7 @@ private fun StatisticsSection(model: AppModel) {
     val prs by model.prs.collectAsState()
     val unit = profile?.unit ?: "kg"
     var chosen by model.remembered("stats.period", StatsPeriod.MONTH.label)
-    val period = StatsPeriod.entries.firstOrNull { it.label == chosen } ?: StatsPeriod.MONTH
+    val period = StatsPeriod.entries.firstOrNull { it.label == chosen || (it == StatsPeriod.WEEK && chosen == "Week") } ?: StatsPeriod.MONTH
     val today = model.today
     val figures = remember(workouts, period, today) {
         val first = workouts.firstOrNull()?.let { LocalDate.parse(it.day) }
@@ -412,7 +436,7 @@ private fun StatisticsSection(model: AppModel) {
     val trend = remember(weekTotals, today) {
         val since = today.minusDays(365)
         val points = weekTotals.filter { it.monday >= since }.map { ChartPoint(it.monday, it.workouts.toDouble()) }
-        if (points.size < 3) null else trendOf(points, partialLast = isRunningWeek(points.last().date, today))?.let { (slope, _) -> trendHeadline(slope) }
+        if (points.size < 3) null else trendOf(points, partialLast = isRunningWeek(points.last().date, today))?.let { (slope, _) -> clean.core.trendTileLine(slope, points.map { it.value }.average()) }
     }
     val daysTrained = remember(workouts, range) { trainingDays(workouts, range) }
     val first = workouts.firstOrNull()?.let { LocalDate.parse(it.day) }
@@ -453,3 +477,6 @@ private fun StatisticsSection(model: AppModel) {
         StatTiles(model, period, TileFigures(pbs, trend, daysTrained, first, years, consistency, range))
     }
 }
+
+/** B3 (UX-18): the number on the History card has its noun: "160 workouts". */
+fun historyCount(n: Int) = plural(n, "workout")

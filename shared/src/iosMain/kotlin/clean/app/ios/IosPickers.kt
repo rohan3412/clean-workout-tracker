@@ -102,7 +102,9 @@ object IosHandles {
 
     /** Writes [bytes] to the file [handle] names, in place (the file is there already: the save made it). */
     fun write(handle: String, bytes: ByteArray): Boolean =
-        if (!handle.startsWith(BOOKMARK)) Fs.write(handle, bytes) else access(handle) { bytes.toNSData().writeToURL(it, false) } ?: false
+        if (!handle.startsWith(BOOKMARK)) Fs.write(handle, bytes)
+        // Audit AI-17 (B11): a provider that cannot take an in-place write may leave the empty file the picker made, so the bytes are read back and a short file is a failure (the caller then says so).
+        else access(handle) { url -> bytes.toNSData().writeToURL(url, false) && (NSData.dataWithContentsOfURL(url)?.length?.toLong() ?: -1L) == bytes.size.toLong() } ?: false
 
     fun folderName(handle: String): String? = access(handle) { it.lastPathComponent }
 

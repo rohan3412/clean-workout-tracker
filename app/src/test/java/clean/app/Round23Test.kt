@@ -246,7 +246,8 @@ class Round23Test {
         val s = launch()
         open(Screen.ExerciseDetail(bench, tab = 3))
         see("Best reps at each weight")
-        val rung = boundsOfText("reps").let { _ -> compose.onAllNodes(SemanticsMatcher("rung") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> d.contains(" reps, ") || d.contains(" rep, ") } == true }, useUnmergedTree = true).fetchSemanticsNodes().first().boundsInRoot }
+        // B12's "Best by year" rows say "N reps, all time ..." too: a ladder rung is the one that does not.
+        val rung = boundsOfText("reps").let { _ -> compose.onAllNodes(SemanticsMatcher("rung") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> (d.contains(" reps, ") || d.contains(" rep, ")) && !d.contains("all time") } == true }, useUnmergedTree = true).fetchSemanticsNodes().first().boundsInRoot }
         val card = holdAt(rung.center, "workout peek")
         assertTrue("no workout in the ladder's peek: $card", card.isNotEmpty())
         release()
@@ -257,7 +258,8 @@ class Round23Test {
         val s = launch()
         open(Screen.ExerciseDetail(bench, tab = 3))
         see("PR history")
-        compose.onNodeWithText("PR history").performClick(); settle(600)
+        // The card's own heading (B3 UX-25 took a row from the grid, so the card is whole on the screen and its centre is one of its PR rows, which opens that workout).
+        compose.onAllNodesWithText("PR history", useUnmergedTree = true).onFirst().performClick(); settle(600)
         assertTrue("PR history did not open the timeline: $top", top == Screen.PrTimeline(bench))
         s.close()
     }
@@ -368,7 +370,7 @@ class Round23Test {
         val monday = clean.core.weekStart(LocalDate.now().minusWeeks(1))
         open(Screen.Week(monday.toString()))
         see("Week before"); see("Week after")
-        see("vs 8-week avg")
+        see("vs 8-week average"); see("Change against the 8-week average")
         see("Sets per muscle")
         assertTrue("no bar says what is usual", compose.onAllNodes(SemanticsMatcher("usual") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> d.contains("usual") } == true }, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertEquals("the old bracket notation is gone", 0, compose.onAllNodes(SemanticsMatcher("bracket") { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> Regex("[0-9] +[(][0-9]").containsMatchIn(t.text) } == true }, useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -460,11 +462,12 @@ class Round23Test {
     }
 
     @Test fun theTrendLineHasOneSpaceTheAppsMinusAndNamesItsUnit() {
-        assertEquals("Trend: −0.03 workouts a week, per month", trendLine(-0.001, "", "workouts a week"))
+        assertEquals("Trend: level", trendLine(-0.001, "", "workouts a week"))
+        assertEquals("Down about 3 workouts a week each month", trendLine(-0.1, "", "workouts a week"))
         assertEquals("Trend: +0.3 a month", trendLine(0.01, ""))
         assertEquals("Trend: +1.5 kg a month", trendLine(0.05, "kg"))
         assertEquals("Trend: level", trendLine(0.0, "kg"))
-        for (line in listOf(trendLine(-0.001, "", "workouts a week"), trendLine(0.01, ""), trendLine(-0.2, "kg"))) {
+        for (line in listOf(trendLine(-0.1, "", "workouts a week"), trendLine(0.01, ""), trendLine(-0.2, "kg"))) {
             assertFalse("double space in '$line'", line.contains("  "))
             assertFalse("a hyphen as a minus in '$line'", line.contains("-"))
         }
@@ -478,7 +481,8 @@ class Round23Test {
         val untrained = clean.core.Muscle.entries.first { it !in trained }
         open(Screen.MuscleDetail(untrained))
         see("not trained yet")
-        see("Retained strength")
+        see(neverTrainedLine(untrained.label))
+        assertEquals("no retained strength row", 0, textCount("Retained strength"))
         assertEquals("no made-up percentage", 0, textCount("50%"))
         s.close()
     }

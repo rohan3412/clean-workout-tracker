@@ -458,7 +458,7 @@ assertEquals("the search stayed closed", 0, compose.onAllNodes(hasSetTextAction(
         return date
     }
 
-    private val prText = Regex("""(\d+(?:\.\d)?) kg × 10""")
+    private val prLine = Regex("""^[^,]+, (\d+(?:\.\d)?) kg × 10$""")
 
     /** Every weight the PR line of the summary showed in [ms] after [act]. */
     private fun prWeights(ms: Int, act: () -> Unit): List<Double> {
@@ -470,7 +470,8 @@ assertEquals("the search stayed closed", 0, compose.onAllNodes(hasSetTextAction(
             compose.mainClock.advanceTimeBy(16)
             for (n in compose.onAllNodes(hasText("kg × 10", substring = true), useUnmergedTree = true).fetchSemanticsNodes()) {
                 val text = n.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()
-                if (" · " in text) prText.find(text)?.let { out += it.groupValues[1].toDouble() }
+                // The PR line reads "Mon 21 Dec, 100 kg × 10" (the tidy pass: a comma, no dot); an exercise's line reads "1 set, top 100 kg × 10, ...".
+                prLine.find(text)?.let { out += it.groupValues[1].toDouble() }
             }
             t += 16
         }

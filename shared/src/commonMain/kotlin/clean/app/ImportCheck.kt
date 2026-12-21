@@ -174,7 +174,7 @@ private fun ImportCheckPage(model: AppModel, check: ImportCheck) {
             LazyColumn(Modifier.fillMaxSize().testTag("import check list"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp)) {
                 item("source") {
                     Text(
-                        listOfNotNull(base.label, check.fileName, sizeText(check.size)).joinToString(" · "), Modifier.padding(horizontal = Space.l, vertical = Space.s).testTag("import source"),
+                        listOfNotNull(base.label, check.fileName, sizeText(check.size)).joinToString(", "), Modifier.padding(horizontal = Space.l, vertical = Space.s).testTag("import source"),
                         style = MaterialTheme.typography.bodySmall, color = colour.onSurfaceVariant,
                     )
                 }
@@ -184,8 +184,8 @@ private fun ImportCheckPage(model: AppModel, check: ImportCheck) {
                             Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colour.primary), contentAlignment = Alignment.Center) {
                                 Text((into?.name ?: "?").take(1).uppercase(), color = colour.onPrimary, fontWeight = FontWeight.Bold)
                             }
-                            Text(into?.name ?: "", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Change", color = colour.primary, fontWeight = FontWeight.SemiBold)
+                            Text(into?.name ?: "", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Change", color = colour.primary)
                         }
                         if (check.unitAsked) Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                             Text("Weights in", Modifier.weight(1f), color = colour.onSurfaceVariant)
@@ -198,9 +198,9 @@ private fun ImportCheckPage(model: AppModel, check: ImportCheck) {
                         val total = base.workouts + base.alreadyThere
                         Column(Modifier.padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                             Text(plural(base.workouts + base.alreadyThere, "workout"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            val span = dayOf(base.from)?.let { f -> dayOf(base.to)?.let { t -> " · ${dayText(f)} to ${dayText(t)}" } } ?: ""
+                            val span = dayOf(base.from)?.let { f -> dayOf(base.to)?.let { t -> ", ${dayText(f)} to ${dayText(t)}" } } ?: ""
                             Text("${plural(setCount(base.rows), "set")}$span", Modifier.testTag("import span"), style = MaterialTheme.typography.bodySmall, color = colour.onSurfaceVariant)
-                            Text("${thousands(base.workouts.toLong())} ${if (base.workouts == 1) "is" else "are"} new here", Modifier.testTag("import new"), color = LocalCleanColors.current.done, fontWeight = FontWeight.SemiBold)
+                            Text("${thousands(base.workouts.toLong())} ${if (base.workouts == 1) "is" else "are"} new here", Modifier.testTag("import new"), color = LocalCleanColors.current.done)
                             if (base.alreadyThere > 0) Text(
                                 (if (base.alreadyThere == 1) "1 is already here and stays as it is" else "${thousands(base.alreadyThere.toLong())} are already here and stay as they are") +
                                     if (base.sameDay > 0) " (${thousands(base.sameDay.toLong())} on a day you already have a workout, at another time)" else "",
@@ -213,7 +213,7 @@ private fun ImportCheckPage(model: AppModel, check: ImportCheck) {
                 }
                 if (nothingNew) item("nothing") {
                     CheckCard("Nothing new") {
-                        Text("Everything in this file is already here", Modifier.padding(horizontal = Space.l).padding(bottom = Space.m).testTag("import nothing new"), fontWeight = FontWeight.SemiBold)
+                        Text("Everything in this file is already here", Modifier.padding(horizontal = Space.l).padding(bottom = Space.m).testTag("import nothing new"))
                     }
                 } else {
                     item("dates") {
@@ -285,7 +285,7 @@ private fun ImportCheckPage(model: AppModel, check: ImportCheck) {
                                 Text("Dates like ${ambiguity.sample} read two ways. Which comes first?", Modifier.testTag("import date question"), style = MaterialTheme.typography.bodyMedium)
                                 Segmented(listOf(DateOrder.MONTH_FIRST, DateOrder.DAY_FIRST), order, { if (it == DateOrder.MONTH_FIRST) "Month first" else "Day first" }, Modifier.testTag("import date order")) { check.dateOrder = it; reread() }
                                 Text(
-                                    "Month first: ${dayText(ambiguity.monthFirst)} · Day first: ${dayText(ambiguity.dayFirst)}",
+                                    "Month first: ${dayText(ambiguity.monthFirst)}, Day first: ${dayText(ambiguity.dayFirst)}",
                                     Modifier.testTag("import date sample"), style = MaterialTheme.typography.bodySmall, color = colour.onSurfaceVariant,
                                 )
                             }
@@ -300,7 +300,7 @@ private fun ImportCheckPage(model: AppModel, check: ImportCheck) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("${plural(chosen.workouts, "workout")} · ${plural(setCount(chosen.rows), "set")}", Modifier.testTag("import count"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${plural(chosen.workouts, "workout")}, ${plural(setCount(chosen.rows), "set")}", Modifier.testTag("import count"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (chosen.weights.isEmpty()) "changes as you choose" else "and ${plural(chosen.weights.size, "weigh-in")}", style = MaterialTheme.typography.bodySmall, color = colour.onSurfaceVariant)
                 }
                 MainButton(

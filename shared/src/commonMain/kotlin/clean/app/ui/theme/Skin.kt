@@ -28,10 +28,13 @@ class WorkoutSkin(
     val panelBorder: BorderStroke?,
 )
 
+/** The fill of a set box: the surface the meaning colours (warm-up letters and the rest) must reach 4.5 : 1 on (audit AI-5). */
+fun Look.setBoxFill(): Color = if (dark) over(tint, 0.15f, page) else over(accent.second, 0.16f, Color.White)
+
 /** The workout skin of this look, given the scheme and meaning colours it is drawn in (so the negative look follows). */
 fun Look.workoutSkin(scheme: ColorScheme, meaning: CleanColors): WorkoutSkin {
     // The current row (round 28) is the accent washed over the page with a leading bar and its number in the accent; a done row is a fainter wash without them.
-    val boxStep = if (dark) over(tint, 0.15f, page) else over(accent.second, 0.16f, Color.White)
+    val boxStep = setBoxFill()
     return WorkoutSkin(
         boxFill = boxStep, boxBorder = Color.Transparent, lineWidth = 1.5.dp, focusBorder = scheme.primary, focusWidth = 1.5.dp,
         rowDone = scheme.primary.copy(alpha = 0.08f), rowNext = scheme.primary.copy(alpha = if (dark) 0.11f else 0.09f), rowIdleHalf = scheme.surfaceVariant.copy(alpha = 0.35f),

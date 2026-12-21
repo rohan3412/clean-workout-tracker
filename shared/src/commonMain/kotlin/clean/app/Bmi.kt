@@ -53,6 +53,12 @@ fun bmi(kg: Double, heightCm: Double): Double = kg / ((heightCm / 100) * (height
 
 private fun one(value: Double) = shortNumber(roundHalfUp(value * 10) / 10.0)
 
+/** What the weight page's BMI line says when the height is not known (the BMI card's own prompt). */
+const val BMI_NEEDS_HEIGHT = "Add your height in Settings and your weigh-ins give a BMI."
+
+/** "BMI 23.4 · Healthy weight": the one line the weight page shows under its chart. */
+internal fun bmiLine(value: Double, bands: List<Triple<Double, String, Color>>): String = "BMI ${one(value)} · ${bmiBandOf(value, bands).second}"
+
 /** The band [value] falls in. */
 internal fun bmiBandOf(value: Double, bands: List<Triple<Double, String, Color>>) = bands.last { value >= it.first }
 
@@ -127,7 +133,7 @@ fun BmiScreen(model: AppModel) {
                         Text(band.second, Modifier.padding(bottom = Space.s), style = MaterialTheme.typography.titleMedium, color = band.third)
                     }
                     BmiBandBar(latest.second, bands, spoken = "${one(latest.second)}, ${band.second}")
-                    LabelValue("From", prettyDay(latest.first)) { model.open(Screen.MeasurementDetail("weight.csv")) }
+                    LabelValue("Based on the weigh-in of", prettyDay(latest.first)) { model.open(Screen.MeasurementDetail("weight.csv")) }
                     LabelValue("Height", heightText(height, unit)) { model.open(Screen.Settings) }
                     val low = 18.5 * (height / 100) * (height / 100)
                     val high = 25.0 * (height / 100) * (height / 100)

@@ -54,6 +54,9 @@ data class Session(val date: String, val sets: List<SetItem>, val sides: List<Si
 /** A weight above this many times the heaviest earlier working set is more likely a slip of the finger (1000 for 100) than a lift. */
 const val FAR_ABOVE_BEST = 1.5
 
+/** B2: a working weight at or above this (kg) is a slip of the finger for any exercise, history or not; the app says so and offers an Undo. */
+const val ABSURD_KG = 1000.0
+
 /**
  * Whether [weightKg] is far above everything lifted before in [sessions]: more than [FAR_ABOVE_BEST] times the heaviest working set (warm-ups are
  * left out). False with no weighted history, so a new exercise is never questioned. The app only says so and offers an Undo; it never refuses.
@@ -185,11 +188,12 @@ val WARMUP_SCHEMES: Map<String, List<Pair<Double, Int>>> = linkedMapOf(
  * The warm-up sets leading to [working] by [scheme], each weight rounded to a multiple of [step].
  * Sets that round to nothing, to the working weight or to the same weight as the one before are left out.
  */
-fun warmupSets(working: Double, step: Double, scheme: List<Pair<Double, Int>>): List<Target> {
+fun warmupSets(working: Double, step: Double, scheme: List<Pair<Double, Int>>, snap: ((Double) -> Double)? = null): List<Target> {
     if (working <= 0 || step <= 0) return emptyList()
     val sets = mutableListOf<Target>()
     for ((share, reps) in scheme) {
-        val weight = jRound(working * share / step) * step
+        // [snap] (the weights a gym has) replaces the step rounding; unset, rounding is as it always was.
+        val weight = snap?.invoke(working * share) ?: (jRound(working * share / step) * step)
         if (weight > 0 && weight < working && sets.none { it.weight == weight }) sets += Target(weight, reps)
     }
     return sets
@@ -327,6 +331,36 @@ private fun recordsOfSeries(
     return ExerciseRecords(weight, reps, e1rm, setVolume, sessionVolume, if (assisted) table else table.reversed(), missing, longest, if (assisted) held else held.reversed())
 }
 
+/**
+ * The one rule behind both the "weight" PR for reps at a weight and the ladder's dimmed bars (Rohan's choice, 2026-12-21): [reps] at [weight] are
+ * beaten when any of [bests] (best reps by weight) has a better weight (heavier; lighter for an assisted lift) with at least as many reps.
+ */
+fun repsBeatenByBetterWeight(weight: Double, reps: Int, assisted: Boolean, vararg bests: Map<Double, Int>): Boolean =
+    bests.any { m -> m.any { (w, r) -> r >= reps && (if (assisted) w < weight else w > weight) } }
+
+/**
+ * The weights of [table] ([ExerciseRecords.repsAtWeight]: best reps at each weight) whose reps can no longer bring a weight PR, by
+ * [repsBeatenByBetterWeight]: some better weight already has at least as many reps. The best weight is never in it. [judgePrs] uses the same rule.
+ */
+fun dominatedWeights(table: List<Record>, assisted: Boolean = false): Set<Double> {
+    val best = HashMap<Double, Int>()
+    for (r in table) r.weight?.let { best[it] = r.reps ?: 0 }
+    return best.filter { (w, r) -> repsBeatenByBetterWeight(w, r, assisted, best) }.keys
+}
+
+/**
+ * For each of [dominatedWeights]: the reps a better weight already has (the most of any), the line the weight's reps must pass before they can
+ * bring a weight PR. The ladder paints the gap from its own reps up to this line (Rohan, 2026-12-21).
+ */
+fun repsToBeat(table: List<Record>, assisted: Boolean = false): Map<Double, Int> {
+    val best = HashMap<Double, Int>()
+    for (r in table) r.weight?.let { best[it] = r.reps ?: 0 }
+    return best.mapNotNull { (w, r) ->
+        val line = best.filter { (o, _) -> if (assisted) o < w else o > w }.values.maxOrNull() ?: return@mapNotNull null
+        if (line >= r) w to line else null
+    }.toMap()
+}
+
 /** One session of an exercise as chart values; null where the session has nothing for that measure. */
 data class Progress(
     val date: String,
@@ -433,3 +467,25 @@ private fun progressOfSession(session: Session, rule: OneRm, loadType: LoadType,
         meters.sum().takeIf { meters.isNotEmpty() },
     )
 }
+
+// ---- This year's bests (B12, MF-6): the same records, from one calendar year's sessions only; nothing is stored ----
+
+/** The calendar year of a session's [date] (`2026-12-14 ...` or `2026-12-14`), or null for a date that does not start with one. */
+fun yearOfDate(date: String): Int? = date.take(4).takeIf { it.length == 4 && date.getOrNull(4) == '-' }?.toIntOrNull()
+
+/** The years [sessions] has a working or warm-up set in, newest first (a year with only empty sessions is left out). */
+fun yearsWithSessions(sessions: List<Session>): List<Int> =
+    sessions.filter { it.sets.isNotEmpty() }.mapNotNull { yearOfDate(it.date) }.distinct().sortedDescending()
+
+/**
+ * [recordsOf] for the sessions of calendar [year] only, so each kind (weight, reps, estimated 1RM, set and session volume, the reps at each weight) is the best of
+ * that year. The year of a session is the year of its date as logged, so 31 Dec and 1 Jan fall in different years. It is a view: the all-time records and the
+ * PR rule ([repsBeatenByBetterWeight]) never read it.
+ */
+fun recordsInYear(
+    sessions: List<Session>,
+    year: Int,
+    rule: OneRm,
+    loadType: LoadType = LoadType.NORMAL,
+    bodyweightAt: (String) -> Double? = { null },
+): ExerciseRecords = recordsOf(sessions.filter { yearOfDate(it.date) == year }, rule, loadType, bodyweightAt)

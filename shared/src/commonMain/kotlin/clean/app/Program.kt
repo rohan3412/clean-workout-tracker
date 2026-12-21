@@ -98,7 +98,7 @@ fun TodayCard(model: AppModel, templates: List<Template>, workouts: List<Workout
             val sets = draft.blocks.flatMap { b -> b.items.filterIsInstance<DraftSet>() }
             val next = nextBlock(draft)?.let { draft.blocks[it].exercise }
             Text(
-                listOfNotNull("${sets.count { it.done }} of ${plural(sets.size, "set")}", next?.let { "Next: $it" }).joinToString(" · "),
+                listOfNotNull("${sets.count { it.done }} of ${plural(sets.size, "set")}", next?.let { "Next: $it" }).joinToString(", "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             MainButton("Resume", cardTap { model.resumeWorkout() }, Modifier.fillMaxWidth().heightIn(min = 52.dp))
@@ -150,7 +150,7 @@ private fun TodayBody(model: AppModel, caption: String, template: Template, reas
         val lastDone = remember(workouts, template.name) { workouts.lastOrNull { it.name == template.name }?.let { parseDate(it.date)?.toLocalDate() } }
         val line = listOfNotNull(
             lastDone?.let { "Last done ${shortDay(it)}" }, plural(template.blocks.size, "exercise"), estimate?.let { clean.core.estimateText(it).replace("~", "about ") },
-        ).joinToString(" · ")
+        ).joinToString(", ")
         if (reason != null) Text(reason, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         DeloadHint(model)

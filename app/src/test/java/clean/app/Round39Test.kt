@@ -153,7 +153,7 @@ class Round39Test {
         launch(); seed()
         toFan()
         val expected = photosSummary(model.pics.value, LocalDateTime.now())
-        assertTrue("6 photos, 3 progress, last today: $expected", expected.startsWith("6 photos · 3 progress · since "))
+        assertTrue("6 photos, 3 progress, last today: $expected", expected.startsWith("6 photos, 3 progress, last "))
         assertTrue(expected.endsWith("last 1 day ago") || expected.contains("last "))
         assertTrue("the line is on Profile: $expected", has(expected))
         assertTrue("and the span of the front photos", has("2 weeks between your first and latest front photo"))
@@ -260,7 +260,7 @@ class Round39Test {
         // The viewer pages over a filter and labels each picture by its kind (opened last: a file that is open cannot be renamed on Windows).
         val other = model.pics.value.first { it.snapshot && it.name != again!!.name }
         go { model.open(Screen.Photo(other.name)) }; settle(600); pause()
-        assertTrue("the snapshot's label is in the viewer", has("${prettyDay(other.day)} · Snapshot"))
+        assertTrue("the snapshot's label is in the viewer", has("${prettyDay(other.day)}, Snapshot"))
     }
 
     // ---- The add flow ----

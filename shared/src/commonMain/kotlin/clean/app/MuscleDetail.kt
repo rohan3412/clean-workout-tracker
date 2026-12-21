@@ -252,8 +252,8 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
             }
             item {
                 Section("Now") {
-                    LabelValue("Last trained", last?.let { "${prettyDay(it.toLocalDate())} · ${Duration.between(it, now).toDays()} days ago" } ?: "never", valueColor = if (last == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
-                    LabelValue("Fatigue", fatigueWord(tired)) { explaining = true }
+                    LabelValue("Last trained", last?.let { "${prettyDay(it.toLocalDate())}, ${Duration.between(it, now).toDays()} days ago" } ?: "never", valueColor = if (last == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+                    if (last != null) LabelValue("Fatigue", fatigueWord(tired)) { explaining = true }
                     if (tiredSides != null && fatigueWord(tiredSides.left) != fatigueWord(tiredSides.right)) {
                         val l = fatigueWord(tiredSides.left)
                         val r = fatigueWord(tiredSides.right)
@@ -272,7 +272,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
                         }
                         ready?.let { LabelValue("Ready", readyText(it, f.at, LocalPlatform.current.use24HourClock) + (slower?.let { s -> " (${sideWord(s)})" } ?: "")) }
                     }
-                    if (last == null) LabelValue("Retained strength", NONE, valueColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (last == null) QuietLine(neverTrainedLine(muscle.label), neverTrainedLine(muscle.label))
                     else LabelValue("Retained strength", clean.core.percentText(roundHalfUp(strength * 100)))
                     if (last != null && strengthSides != null && roundHalfUp(strengthSides.left * 100) != roundHalfUp(strengthSides.right * 100)) {
                         val l = roundHalfUp(strengthSides.left * 100)
@@ -294,7 +294,7 @@ fun MuscleDetailScreen(model: AppModel, muscle: Muscle) {
                     // Tapping it changes this muscle's range.
                     Text(
                         range?.let { "Target ${it.min} to ${it.max} a week" } ?: "No weekly target",
-                        Modifier.clickable { targeting = true }.padding(vertical = Space.xs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Modifier.linkTarget { targeting = true }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -344,9 +344,9 @@ private fun ColumnScope.ExerciseParts(model: AppModel, exercises: List<MuscleExe
         // Left and right work: the sets as logged, then as counted (a round is one set).
         val counted = plural(e.sets, "set") + if (e.hasSides()) " as ${shortNumber(e.weighted)}" else ""
         val level = when (e.share) {
-            SECONDARY_SHARE -> "$counted × ½ · supporting"
-            MINOR_SHARE -> "$counted × ¼ · minor"
-            else -> "$counted · main"
+            SECONDARY_SHARE -> "$counted × ½, supporting"
+            MINOR_SHARE -> "$counted × ¼, minor"
+            else -> "$counted, main"
         }
         Row(
             Modifier.fillMaxWidth().onPressStart { model.warm(Screen.ExerciseDetail(e.name)) }.clickable { model.open(Screen.ExerciseDetail(e.name)) }.padding(vertical = Space.xs),
@@ -354,7 +354,7 @@ private fun ColumnScope.ExerciseParts(model: AppModel, exercises: List<MuscleExe
         ) {
             Column(Modifier.weight(1f)) {
                 Text(e.name, color = MaterialTheme.colorScheme.primary)
-                Text("$level · last ${prettyDay(e.lastDate)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$level, last ${prettyDay(e.lastDate)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(sets(e.counted), style = MaterialTheme.typography.titleMedium)
         }
@@ -396,7 +396,7 @@ fun HeadDetailScreen(model: AppModel, head: Head) {
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item {
                 Row(Modifier.padding(horizontal = Space.l, vertical = Space.xs)) {
-                    Text(head.group.label, Modifier.clickable { model.open(Screen.MuscleDetail(head.group)) }, color = primary)
+                    Text(head.group.label, Modifier.linkTarget { model.open(Screen.MuscleDetail(head.group)) }, color = primary)
                     Text(" › ${head.label}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

@@ -80,9 +80,7 @@ object PhotoFiles {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val options = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, LONGEST) }
         val decoded = open()?.use { runCatching { BitmapFactory.decodeStream(it, null, options) }.getOrNull() } ?: return null
-        val upright = upright(decoded, turn)
-        val scale = LONGEST.toFloat() / maxOf(upright.width, upright.height)
-        val sized = if (scale < 1f) Bitmap.createScaledBitmap(upright, (upright.width * scale).roundToInt(), (upright.height * scale).roundToInt(), true) else upright
+        val sized = fitted(decoded, turn, LONGEST) ?: return null
         val dir = folder(context, profileId).apply { mkdirs() }
         val photo = freePhoto(taken, pose, dir.list().orEmpty().toSet())
         // Written under a name that is not a photo's, so a half-written file is never listed.
@@ -93,6 +91,28 @@ object PhotoFiles {
             return null
         }
         return photo
+    }
+
+    /** The machine photo of [exercise] (B12, MF-9): in the photos folder under a name no progress photo has, so backup, restore and delete carry it. */
+    fun machine(context: Context, profileId: Long, exercise: String) = file(context, profileId, clean.core.machinePhotoName(exercise))
+
+    /** Files the picture [open] reads as [exercise]'s machine photo, replacing the old one only once the new one is written. False when it cannot be read or scaled. Blocking. */
+    fun setMachine(context: Context, profileId: Long, exercise: String, open: () -> InputStream?): Boolean {
+        val turn = open()?.use { runCatching { ExifInterface(it) }.getOrNull() }?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) ?: ExifInterface.ORIENTATION_NORMAL
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, LONGEST) }
+        val decoded = open()?.use { runCatching { BitmapFactory.decodeStream(it, null, options) }.getOrNull() } ?: return false
+        val sized = fitted(decoded, turn, LONGEST) ?: return false
+        val dir = folder(context, profileId).apply { mkdirs() }
+        val temp = File(dir, INCOMING)
+        val written = runCatching { temp.outputStream().use { sized.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) } }.getOrDefault(false)
+        val target = machine(context, profileId, exercise)
+        if (!written) { temp.delete(); return false }
+        target.delete()
+        if (!temp.renameTo(target)) { temp.delete(); return false }
+        return true
     }
 
     /** [photo] moved to [at] and [pose] (renamed; a second is added to a taken name). The photo as it is now, or null when the rename failed. Blocking. */
@@ -130,6 +150,30 @@ object PhotoFiles {
         if (bounds.outWidth <= 0) return null
         val options = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, px); inPreferredConfig = config }
         return runCatching { BitmapFactory.decodeFile(file.path, options) }.getOrNull()
+    }
+
+    /** How a bitmap is scaled down; a seam for tests, which make it run out of memory. */
+    internal var scaleDown: (Bitmap, Int, Int) -> Bitmap = { b, w, h -> Bitmap.createScaledBitmap(b, w, h, true) }
+
+    /**
+     * [decoded] turned upright and scaled to at most [longest] px on its longer side (shared with `MomentFiles`); the bitmaps it no longer needs are
+     * given back. Null when the phone runs out of memory doing it (KB-16): an `Error`, which no `Exception` handler would catch, so the picture is
+     * skipped instead of the app ending.
+     */
+    internal fun fitted(decoded: Bitmap, turn: Int, longest: Int): Bitmap? {
+        var upright: Bitmap? = null
+        try {
+            upright = upright(decoded, turn)
+            val scale = longest.toFloat() / maxOf(upright.width, upright.height)
+            val sized = if (scale < 1f) scaleDown(upright, (upright.width * scale).roundToInt(), (upright.height * scale).roundToInt()) else upright
+            if (decoded !== sized) decoded.recycle()
+            if (upright !== sized && upright !== decoded) upright.recycle()
+            return sized
+        } catch (e: OutOfMemoryError) {
+            if (upright != null && upright !== decoded) upright.recycle()
+            decoded.recycle()
+            return null
+        }
     }
 
     internal fun upright(src: Bitmap, orientation: Int): Bitmap {

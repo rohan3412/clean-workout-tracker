@@ -160,10 +160,11 @@ class AuditRound2NumbersTest {
         workout(k + 1, day, "Push", bench to listOf(NewSet(SetType.NORMAL, 100.0 + k * 20, 10)))
     }
 
+    // The routine page has two charts: Volume (titled "Volume" since B3 UX-40) and Time (in min). This asserts the volume one.
     @Test fun aPoundProfilesRoutineChartIsInPoundsAndSaysSo() {
         launch(unit = "lb", rows = threeWeeksOfPush())
         open(Screen.Routine("Push"))
-        val description = chartDescription("Chart")
+        val description = chartDescription("Volume")
         val biggest = model.workouts.value.maxOf { model.keptVolume(it) }
         assertTrue(description, description.contains("to ${shortNumber(volumeIn(biggest, "lb"))} lb"))
         assertFalse(description, description.contains("kg"))
@@ -181,8 +182,10 @@ class AuditRound2NumbersTest {
         launch(unit = "lb", rows = threeWeeksOfPush())
         val last = model.workouts.value.last()
         open(Screen.Summary(last.date))
-        val line = see { Regex("[\\d,]+\\p{Zs}lb \\([+\u2212][\\d,]+\\p{Zs}lb\\)").containsMatchIn(it) }.first().first
-        assertFalse(line, line.contains("kg"))
+        // Round 63: the volume is a big figure and its change against last time is the line under it, without brackets.
+        val volume = see { Regex("[\\d,]+\\p{Zs}lb").matches(it) }.first().first
+        val line = see { Regex("[+\u2212][\\d,]+\\p{Zs}lb").matches(it) }.first().first
+        assertFalse("$volume $line", (volume + line).contains("kg"))
     }
 
     /** The spoken summary of the first chart whose description starts with [start], waiting for it and scrolling the page to it. */

@@ -244,10 +244,12 @@ class Round36Test {
             compose.onNode(hasTestTag("back up now")).performClick()
             repeat(200) { if (dir.list()!!.isNotEmpty() && model.options.value[AutoBackupKeys.LAST] != null) return@repeat; Thread.sleep(50); compose.waitForIdle() }
             pause(4)
-            val names = dir.list()!!.toList()
-            assertEquals("one backup was written", 1, names.size)
-            assertTrue("it is a scheduled backup's own name: $names", clean.core.isAutoBackupName(names.single()))
-            assertTrue("it is the manual backup's zip", Backup.isBackup(File(dir, names.single())))
+            // B10: the whole app goes into "All profiles", and each profile into its own folder.
+            val whole = File(dir, "All profiles").list()!!.toList()
+            assertEquals("one whole-app backup was written", 1, whole.size)
+            assertTrue("it is a whole-app backup's own name: $whole", clean.core.isWholeBackupName(whole.single()))
+            assertTrue("it is the manual backup's zip", Backup.isBackup(File(dir, "All profiles/" + whole.single())))
+            assertTrue("each profile has a folder with its zip", dir.listFiles()!!.filter { it.isDirectory && it.name != "All profiles" }.all { f -> f.list()!!.any { it.endsWith(".zip") } })
             assertNotNull("the last-backup time was recorded", model.options.value[AutoBackupKeys.LAST])
             assertEquals(null, model.options.value[AutoBackupKeys.ERROR])
             assertTrue("the toast says so: ${model.message}", model.message?.startsWith("Backed up to") == true)

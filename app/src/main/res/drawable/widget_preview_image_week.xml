@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget picker's still picture of this widget, for launchers that ignore previewLayout (and below Android 12, which has no previewLayout): the shared card with plain shapes where the text goes. Words cannot be drawn in a drawable, so it shows the shape of the widget, not its text. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/widget_background" />
+    <item android:left="30dp" android:top="24dp" android:width="90dp" android:height="90dp"><shape android:shape="oval"><solid android:color="#FF8AB4FF" /></shape></item>
+    <item android:left="42dp" android:top="36dp" android:width="66dp" android:height="66dp"><shape android:shape="oval"><solid android:color="#FF121316" /></shape></item>
+</layer-list>

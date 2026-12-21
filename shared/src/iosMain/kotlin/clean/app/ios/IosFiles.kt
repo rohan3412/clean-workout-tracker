@@ -14,7 +14,11 @@ import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
+import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSDocumentDirectory
+import platform.Foundation.NSURLIsExcludedFromBackupKey
+import clean.app.MigrationFs
+import clean.app.StorageMigration
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
@@ -60,8 +64,20 @@ fun NSError?.sentence(fallback: String): String = this?.localizedDescription ?: 
 object Fs {
     private val fm get() = NSFileManager.defaultManager
 
-    /** The app's storage: the Documents folder (the database, the pictures and the animations are under it). */
-    val root: String by lazy { NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String }
+    /** The Documents folder, where the data was kept until B11 (the Files app lists it and backups carry it). */
+    val documents: String by lazy { NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true).first() as String }
+
+    /**
+     * The app's storage (the database, the pictures and the animations are under it): `Library/Application Support/Clean`, out of iCloud and computer backups
+     * (audit AI-4). The first use moves the data over from [documents] ([StorageMigration]); if that cannot be done, [documents] stays in use.
+     */
+    val root: String by lazy {
+        val support = (NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).first() as String)
+        val target = join(support, "Clean")
+        mkdirs(support)
+        val moved = StorageMigration.run(MoveFs, documents, target, join(support, "Clean.staging"))
+        if (moved) { NSURL.fileURLWithPath(target).setResourceValue(NSNumber(bool = true), NSURLIsExcludedFromBackupKey, null); target } else documents
+    }
 
     /** The cache, which the system may empty. */
     val cache: String by lazy { NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).first() as String }
@@ -124,6 +140,16 @@ object Fs {
         val path = NSBundle.mainBundle.pathForResource(name.substringBeforeLast('.'), name.substringAfterLast('.', "")) ?: return null
         return read(path)?.decodeToString()
     }
+}
+
+/** [Fs] as [StorageMigration] needs it. */
+private object MoveFs : MigrationFs {
+    override fun exists(path: String) = Fs.exists(path)
+    override fun mkdirs(path: String) = Fs.mkdirs(path)
+    override fun write(path: String, text: String) = Fs.write(path, text.encodeToByteArray())
+    override fun copy(from: String, to: String) = Fs.copy(from, to)
+    override fun move(from: String, to: String) = Fs.move(from, to)
+    override fun delete(path: String) = Fs.delete(path)
 }
 
 /** The view controller on top, to present a picker or a sheet from: the key window's root, and whatever it presents. */

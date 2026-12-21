@@ -72,7 +72,7 @@ fun PickerSheet(title: String, onDismiss: () -> Unit, bottom: (@Composable () ->
                 Modifier.fillMaxWidth().widthIn(max = 640.dp).fillMaxHeight(0.92f).statusBarsPadding().imePadding().onSizeChanged { height = it.height.coerceAtLeast(1) }
                     .graphicsLayer { translationY = drag.value }
                     .glass(SheetTopShape, haze = null, lift = 16.dp)
-                    .clickable(remember { MutableInteractionSource() }, null) { }.semantics { paneTitle = title },
+                    .consumeTaps().semantics { paneTitle = title },
                 shape = SheetTopShape, color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Box(Modifier.fillMaxSize()) {

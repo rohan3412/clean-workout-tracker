@@ -35,6 +35,7 @@ import clean.core.YearReview
 import clean.core.progressOf
 import clean.core.shortNumber
 import clean.core.yearInReviewFor
+import clean.core.trainingStartMonth
 import clean.core.yearReview
 import clean.core.yearReviewSeason
 import clean.core.yearsWithWorkouts
@@ -63,7 +64,7 @@ fun YearInReviewLine(model: AppModel) {
         Modifier.fillMaxWidth().onPressStart { model.warm(Screen.YearReview(year)) }.clickable(onClickLabel = "Open your $year in review") { model.open(Screen.YearReview(year)) }.minTouch().padding(horizontal = Space.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Your $year", Modifier.weight(1f), color = grey)
+        Text(yearLineText(year, workouts.count { it.day.startsWith("$year") }), Modifier.weight(1f), color = grey)
         Text("›", color = grey)
     }
 }
@@ -132,6 +133,8 @@ fun YearReviewScreen(model: AppModel, year: Int) {
                 PageSection("Volume by month") {
                     val names = remember { (1..12).map { Month(it).localName(true) } }
                     MonthBars(r.monthVolumes, names) { m -> model.open(Screen.Month(clean.core.zeroPad(r.year.toLong(), 4) + "-" + clean.core.zeroPad(m.toLong(), 2))) }
+                    // Audit UX-48: the first year's empty months are not a poor start.
+                    trainingStartMonth(r.year, years, r.monthVolumes)?.let { m -> Text("Training started in ${Month(m).localName(true)} ${r.year}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     // 2026-12-10 (audit D-16): the best month is not written here again: the accent bar marks it, a tap opens it, and "The year's bests" below says its figure once.
                 }
             }

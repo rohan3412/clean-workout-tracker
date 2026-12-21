@@ -74,3 +74,13 @@ fun yearReview(
         (1..12).map { byMonth[it] }, topExercises(workouts, range, 5),
     )
 }
+
+/**
+ * Audit UX-48: the month (1 to 12) the training began, for the note under the year's month bars; only in the first year with a workout and only
+ * when that year's first months are empty, so its short bars are not read as a poor start. Null when there is nothing to say.
+ */
+fun trainingStartMonth(year: Int, yearsWithWork: List<Int>, monthVolumes: List<Double>): Int? {
+    if (yearsWithWork.isEmpty() || year != yearsWithWork.min()) return null
+    val first = monthVolumes.indexOfFirst { it > 0 }
+    return if (first > 0) first + 1 else null
+}

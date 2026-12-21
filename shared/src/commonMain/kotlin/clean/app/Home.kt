@@ -69,7 +69,7 @@ import clean.core.anniversaryLine
 import clean.core.percentChange
 import clean.core.recordCount
 import clean.core.shortNumber
-import clean.core.volumeByDay
+import clean.core.volumeByDaySince
 import clean.core.weekStart
 import kotlinx.datetime.LocalDate
 
@@ -184,7 +184,7 @@ fun PageHeading(text: String, modifier: Modifier = Modifier, trailing: @Composab
 /** The round "+" of a row: a 36 dp disc in a 48 dp touch area, its icon 20 dp. */
 @Composable
 fun RoundAdd(label: String, onClick: () -> Unit, onBounds: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null) {
-    Box(Modifier.minTouch().clip(CircleShape).clickable(onClickLabel = label, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.minTouch().clip(CircleShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(36.dp).then(if (onBounds == null) Modifier else Modifier.onGloballyPositioned { onBounds(it.boundsInWindow()) }).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
             Icon(CleanIcons.Add, label, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
@@ -263,8 +263,7 @@ private fun WeightTile(model: AppModel, modifier: Modifier) {
         TileNumberAdd("Log body weight", { logging = true }, { origin[0] = it }) { TileNumber(showWeight(current.second, unit), unit, "tile:home:weight") }
         if (base != null) {
             val change = current.second - base.second
-            val moved = showWeight(change, unit)
-            TileLine(if (moved == "0" || moved == "-0") "no change since ${base.first.format(SHORT_DAY)}" else "${if (change > 0) "+" else ""}$moved since ${base.first.format(SHORT_DAY)}")
+            TileLine(homeWeightLine(change, unit, base.first, today, recent.size < 2))
         }
         val line = weightLine(weights).takeIf { it.size >= 2 } ?: weights.takeLast(12).map { it.second }
         val reveal = rememberNewPoint(model, "home:weight", weights.size)
@@ -323,7 +322,7 @@ private fun ThisWeekTile(model: AppModel, modifier: Modifier) {
             ProgressRing(held.toFloat() / now.target, Modifier.size(46.dp).morphs("ring").clearAndSetSemantics { }, from = if (replay) 0.7f else null, closeSpring = true)
             Box(Modifier.weight(1f)) { TileNumber("${now.count} of ${now.target}", null, "tile:home:week") }
         }
-        TileLine(if (streak > 0) "$streak-week streak" else "No streak yet")
+        TileLine(weekTargetLine(streak))
     }
 }
 
@@ -359,8 +358,8 @@ private fun VolumeTile(model: AppModel, modifier: Modifier) {
     val workouts by model.workouts.collectAsState()
     val today = model.today
     val (now, before) = remember(workouts, today) {
-        val perDay = volumeByDay(workouts, model::loadOf)
         val monday = weekStart(today)
+        val perDay = volumeByDaySince(workouts, monday.minusWeeks(1), model::keptVolume)
         val sofar = ChronoUnit.DAYS.between(monday, today)
         fun sum(from: LocalDate) = (0..sofar).sumOf { perDay[from.plusDays(it)] ?: 0.0 }
         sum(monday) to sum(monday.minusWeeks(1))
@@ -388,7 +387,7 @@ private fun LastTile(model: AppModel, workout: Workout, modifier: Modifier) {
     val day = parseDate(workout.date)?.toLocalDate()
     val line = listOfNotNull(day?.let { shortDay(it) }, hoursMinutes(workout.durationSeconds).takeIf { workout.durationSeconds > 0 }).joinToString(" · ")
     Tile("Last workout", modifier.onPressStart { model.warm(Screen.WorkoutDetail(workout.date)) }, "home:last", workoutHold(model, workout), onClick = { model.open(Screen.WorkoutDetail(workout.date)) }) {
-        Text(shownName(workout.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(shownName(workout.name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (line.isNotEmpty()) TileLine(line)
         if (count > 0) {
             PrChip("${shortNumber(count)} PR${if (count == 1.0) "" else "s"}")
@@ -470,3 +469,14 @@ class PullDown(private val limit: Float) {
         }
     }
 }
+
+/** The Weight tile's line under the number: how far it moved since [since], "no change" when it did not (UX-15). */
+fun homeWeightLine(change: Double, unit: String, base: LocalDate, today: LocalDate, previousEntry: Boolean): String {
+    val moved = showWeight(change, unit)
+    // The real minus, as the Weight page writes it, not the hyphen the number carries.
+    val text = if (moved == "0" || moved == "-0") null else (if (change > 0) "+" else "") + (if (moved.startsWith("-")) "\u2212" + moved.drop(1) else moved)
+    return weightChangeLine(text, base, today, previousEntry)
+}
+
+/** B3 (UX-13): the line under the Home week ring says the 2 in "0 of 2" is the weekly target. */
+fun weekTargetLine(streak: Int) = "weekly target, " + if (streak > 0) "$streak-week streak" else "no streak yet"

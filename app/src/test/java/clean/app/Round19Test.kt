@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -164,6 +165,9 @@ class Round19Test {
     @Test fun holdingTheAllChartScrubsAndShowsOneCardWithEveryLine() {
         val s = launch()
         go { model.open(Screen.ExerciseDetail("Bench Press (Barbell)", tab = 2)) }
+        settle(2_500)
+        // B9: the page opens on Est. 1RM; the chart with every line is the last chip, "Compare shapes".
+        compose.onAllNodes(hasText("Compare shapes"), useUnmergedTree = true).onFirst().performClick()
         settle(2_500)
         val chart = boundsOfDescription("Bench Press (Barbell):")
         val first = holdAt(Offset(chart.left + chart.width * 0.25f, chart.center.y), "chart peek")
@@ -332,7 +336,7 @@ class Round19Test {
         compose.mainClock.advanceTimeBy(1_500); compose.waitForIdle()
         assertEquals("no peek head", 1, count("hold peek"))
         val head = peek("hold peek")!!
-        assertTrue("no set and exercise count: $head", head.contains("2 exercises · 6 sets"))
+        assertTrue("no set and exercise count: $head", head.contains("2 exercises, 6 sets"))
         for (action in listOf("Open", "Edit", "Delete")) assertTrue("the menu lost $action", textCount(action) >= 1)
         shot("round19-template-hold", dialogs = true)
         root().performTouchInput { up() }
@@ -353,10 +357,11 @@ class Round19Test {
     }
 
     @Test fun templatePeekIsNullForATemplateNeverDone() {
+        if (!Formats.ready) Formats.platform = clean.app.android.AndroidPlatform(ApplicationProvider.getApplicationContext())
         val t = Template(1, "Push", listOf(clean.core.TemplateBlock("A", List(2) { clean.core.SetType.NORMAL }), clean.core.TemplateBlock("B", List(1) { clean.core.SetType.NORMAL })))
         assertNull(templatePeek(t, null))
-        assertEquals("3 sets", templatePeek(t, "2026-11-10 18:00:00")!![1].substringAfter("· "))
-        assertEquals("2 exercises", templatePeek(t, "2026-11-10 18:00:00")!![1].substringBefore(" ·"))
+        assertEquals("3 sets", templatePeek(t, "2026-11-10 18:00:00")!![1].substringAfter(", "))
+        assertEquals("2 exercises", templatePeek(t, "2026-11-10 18:00:00")!![1].substringBefore(","))
     }
 
     @Test fun peekCardsAreKeptInsideTheWindowMargins() {

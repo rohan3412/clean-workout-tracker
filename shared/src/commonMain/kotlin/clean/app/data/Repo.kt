@@ -27,7 +27,13 @@ import clean.core.toRows
 import clean.core.IdRow
 import clean.core.IsoRowPlan
 import clean.core.WorkoutRow
+import clean.app.currentMillis
 import clean.core.renameInProgram
+import clean.core.membersOf
+import clean.core.reordered
+import clean.core.ProgramTemplateRow
+import clean.core.renamedPlaces
+import clean.core.rewrittenRows
 import clean.core.renameRows
 import clean.core.restoreRows
 import clean.core.withSidesMarker
@@ -101,26 +107,8 @@ class Repo(private val db: CleanDb) {
         dao.deleteSettings(id)
         dao.deleteTemplates(id)
         dao.deletePrograms(id)
-        dao.remove("draft:$id")
-        dao.remove("draft:rest:$id")
-        dao.remove("draft:finished:$id")
-        dao.remove(importLastKey(id))
-        dao.remove(correctionKey(id))
-        dao.remove(correctionFromKey(id))
-        dao.remove(renameLogKey(id))
-        dao.remove(isoFixKey(id))
-        dao.remove("isofix.done:$id")
-        dao.remove("isofix.hidden:$id")
-        for (base in listOf("goal.week", "program", "program.eras", "programs.current", "reward.seen", "target.sets", "deload.snooze", "home.cards", "profile.cards", "home.lift", "goal.weight", "welcome", "figure", "tpl.colors", "tpl.colors.scope") + Muscle.entries.map { "target.${it.name}" }) dao.remove("$base:$id")
-        dao.removePrefix("prog:$id:")
-        dao.removePrefix("sides:$id:")
-        dao.removePrefix("tag:$id:")
-        dao.removePrefix("tag.out:$id:")
-        // Round 55: each workout's gym, the main gym and the gyms left out of the stats.
-        dao.removePrefix("gym:$id:")
-        dao.remove("gym.main:$id")
-        dao.removePrefix("gym.out:$id:")
-        dao.removePrefix("tpl.color:$id:")
+        dao.removeAll(ProfileData.exactKeys(id))
+        for (prefix in ProfileData.prefixKeys(id)) dao.removePrefix(prefix)
         dao.deleteProfileRow(id)
     }
 
@@ -259,10 +247,17 @@ class Repo(private val db: CleanDb) {
     suspend fun saveWorkout(profileId: Long, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String = "") = db.withTransaction {
         val rows = rowsFor(0, date, name, durationSeconds, blocks, workoutNotes).map { RowEntity.of(profileId, it) }
         fun RowEntity.content() = copy(id = 0, workoutNumber = "")
-        val there = dao.rowsNow(profileId).filter { it.date == date }.map { it.content() }
+        val there = dao.rowsOn(profileId, date).map { it.content() }
         if (there != rows.map { it.content() }) {
-            dao.insertRows(rows)
-            renumber(profileId)
+            val newest = dao.newestDate(profileId)
+            if (newest == null || newest < date) {
+                // SP-1: a workout newer than every stored one takes the next number, which two light queries give; the whole-table pass is only for the other cases.
+                val number = (dao.daysBefore(profileId, date) + 1).toString()
+                dao.insertRows(rows.map { it.copy(workoutNumber = number) })
+            } else {
+                dao.insertRows(rows)
+                renumber(profileId)
+            }
         }
         dao.remove("draft:$profileId")
     }
@@ -311,14 +306,60 @@ class Repo(private val db: CleanDb) {
     /**
      * Saves a correction of a finished workout (the Correct page): the workout that started at [oldDate] is replaced by these rows in
      * one transaction, and the correction kept for the page is dropped. The workout in progress, if any, is not touched.
+     * False, and nothing done, when [date] is another workout's start: a workout is told apart by its start, so the two would merge (KB-2).
      */
-    suspend fun correctWorkout(profileId: Long, oldDate: String, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String) = db.withTransaction {
+    suspend fun correctWorkout(profileId: Long, oldDate: String, date: String, name: String, durationSeconds: Long, blocks: List<NewBlock>, workoutNotes: String): Boolean = db.withTransaction {
+        if (date != oldDate && dao.rowsOn(profileId, date).isNotEmpty()) return@withTransaction false
         dao.deleteWorkout(profileId, oldDate)
         dao.insertRows(rowsFor(0, date, name, durationSeconds, blocks, workoutNotes).map { RowEntity.of(profileId, it) })
         renumber(profileId)
         dao.remove(correctionKey(profileId))
         dao.remove(correctionFromKey(profileId))
+        true
     }
+
+    // --- Programs: each edit is one transaction (KB-9) ---
+
+    /** Makes [program] with [templates] as its copies, in the order given, and returns the program's id; all or nothing. */
+    suspend fun importProgram(profileId: Long, program: ProgramEntity, templates: List<TemplateEntity>): Long = db.withTransaction {
+        val id = dao.insert(program.copy(profileId = profileId))
+        for (t in templates) dao.insert(t.copy(profileId = profileId, programId = id))
+        id
+    }
+
+    /** Makes [made] a copy of the program [sourceId]: a copy of each of its templates, in order, linked to the one it copies. Null when the source is gone. */
+    suspend fun copyProgram(profileId: Long, sourceId: Long, made: ProgramEntity): Long? = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val id = dao.insert(made.copy(profileId = profileId))
+        membersOf(have.map { it.row() }, sourceId).forEachIndexed { i, r ->
+            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = id, copyOf = it.id, position = i)) }
+        }
+        id
+    }
+
+    /** Deletes the program and its copies; the program stops being current when it was. */
+    suspend fun deleteProgram(profileId: Long, id: Long) = db.withTransaction {
+        if (dao.get(currentProgramKey(profileId))?.toLongOrNull() == id) dao.remove(currentProgramKey(profileId))
+        dao.deleteProgramTemplates(id)
+        dao.deleteProgram(id)
+    }
+
+    /** Moves the program's template [id] to place [to], reading the order as it is now. */
+    suspend fun reorderProgram(profileId: Long, programId: Long, id: Long, to: Int) = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val before = membersOf(have.map { it.row() }, programId).associate { it.id to it.position }
+        for (r in reordered(have.map { it.row() }, programId, id, to)) if (before[r.id] != r.position) have.firstOrNull { it.id == r.id }?.let { dao.put(it.copy(position = r.position)) }
+    }
+
+    /** Takes the copy [id] out of its program and closes the gap in the order. */
+    suspend fun removeFromProgram(profileId: Long, id: Long) = db.withTransaction {
+        val have = dao.templatesNow(profileId)
+        val gone = have.firstOrNull { it.id == id && it.programId != 0L } ?: return@withTransaction
+        dao.deleteTemplate(id)
+        membersOf(have.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) have.firstOrNull { it.id == r.id }?.let { dao.put(it.copy(position = i)) } }
+    }
+
+    fun currentProgramKey(profileId: Long) = "programs.current:$profileId"
 
     /** Where a correction in progress is kept between starts of the app, and the workout as it was when it was opened. */
     fun correctionKey(profileId: Long) = "draft:correct:$profileId"
@@ -335,12 +376,83 @@ class Repo(private val db: CleanDb) {
         rows.firstOrNull { it.workoutNotes.isNotEmpty() }?.workoutNotes ?: ""
     }
 
-    /** Returns the rows removed, exactly as stored, so [restoreWorkout] can put them back. */
-    suspend fun deleteWorkout(profileId: Long, date: String): List<RowEntity> = db.withTransaction {
+    /**
+     * Returns the rows removed, exactly as stored, so [restoreWorkout] can put them back. B10 (Q16, KB-8, KB-12): in the same transaction the rows and the
+     * workout's tag and gym go into "Recently deleted" (kept [RECENTLY_DELETED_DAYS] days) and the tag and gym keys leave the history, so a later workout at the
+     * same start never inherits them.
+     */
+    suspend fun deleteWorkout(profileId: Long, date: String, now: Long = currentMillis()): List<RowEntity> = db.withTransaction {
         val removed = dao.rowsOn(profileId, date)
+        if (removed.isNotEmpty()) {
+            val tag = dao.get("tag:$profileId:$date")
+            val gym = dao.get("gym:$profileId:$date")
+            val kept = RecentlyDeleted.fromText(dao.get(RecentlyDeleted.key(profileId))).filter { !it.expired(now) && it.date != date }
+            dao.put(Kv(RecentlyDeleted.key(profileId), RecentlyDeleted.toText(listOf(DeletedWorkout(now, tag, gym, removed)) + kept)))
+            dao.removeAll(listOf("tag:$profileId:$date", "gym:$profileId:$date"))
+        }
         dao.deleteWorkout(profileId, date)
         renumber(profileId)
         removed
+    }
+
+    /** The workouts [deleteWorkout] kept for [profileId] that are not gone yet, newest first; the ones older than 30 days are dropped from the record. */
+    suspend fun recentlyDeleted(profileId: Long, now: Long = currentMillis()): List<DeletedWorkout> = db.withTransaction {
+        val all = RecentlyDeleted.fromText(dao.get(RecentlyDeleted.key(profileId)))
+        val live = all.filter { !it.expired(now) }
+        if (live.size != all.size) { if (live.isEmpty()) dao.remove(RecentlyDeleted.key(profileId)) else dao.put(Kv(RecentlyDeleted.key(profileId), RecentlyDeleted.toText(live))) }
+        live
+    }
+
+    /**
+     * Puts back the workout that starts at [date] from "Recently deleted": the same rows with the same ids, its tag and gym, and the workouts numbered again.
+     * False, and nothing changed, when it is gone (30 days) or a workout now starts at that time.
+     */
+    suspend fun restoreDeleted(profileId: Long, date: String, now: Long = currentMillis()): Boolean = db.withTransaction {
+        val live = recentlyDeleted(profileId, now)
+        val entry = live.firstOrNull { it.date == date } ?: return@withTransaction false
+        if (dao.rowsOn(profileId, date).isNotEmpty()) return@withTransaction false
+        dao.insertRows(entry.rows)
+        entry.tag?.let { dao.put(Kv("tag:$profileId:$date", it)) }
+        entry.gym?.let { dao.put(Kv("gym:$profileId:$date", it)) }
+        renumber(profileId)
+        val rest = live - entry
+        if (rest.isEmpty()) dao.remove(RecentlyDeleted.key(profileId)) else dao.put(Kv(RecentlyDeleted.key(profileId), RecentlyDeleted.toText(rest)))
+        true
+    }
+
+    /**
+     * Deletes the plain template [id] of [profileId] and keeps it in "Recently deleted" for [RECENTLY_DELETED_DAYS] days (B10 gap, 2026-12-21), all in one
+     * transaction. A template in a program is deleted and not kept (its program is its home). False when there is no such template.
+     */
+    suspend fun deleteTemplateKept(profileId: Long, id: Long, now: Long = currentMillis()): Boolean = db.withTransaction {
+        val t = dao.templatesNow(profileId).firstOrNull { it.id == id } ?: return@withTransaction false
+        if (t.programId == 0L) {
+            val kept = RecentlyDeletedTemplates.fromText(profileId, dao.get(RecentlyDeletedTemplates.key(profileId))).filter { !it.expired(now) && it.template.id != id }
+            dao.put(Kv(RecentlyDeletedTemplates.key(profileId), RecentlyDeletedTemplates.toText(listOf(DeletedTemplate(now, t)) + kept)))
+        }
+        dao.deleteTemplate(id)
+        true
+    }
+
+    /** The templates [deleteTemplateKept] kept for [profileId] that are not gone yet, newest first; the ones older than 30 days are dropped from the record. */
+    suspend fun recentlyDeletedTemplates(profileId: Long, now: Long = currentMillis()): List<DeletedTemplate> = db.withTransaction {
+        val key = RecentlyDeletedTemplates.key(profileId)
+        val all = RecentlyDeletedTemplates.fromText(profileId, dao.get(key))
+        val live = all.filter { !it.expired(now) }
+        if (live.size != all.size) { if (live.isEmpty()) dao.remove(key) else dao.put(Kv(key, RecentlyDeletedTemplates.toText(live))) }
+        live
+    }
+
+    /** Puts back the template deleted as [id]: the same row (a new id when another template has taken that one), and it leaves the record. False when it is gone (30 days). */
+    suspend fun restoreDeletedTemplate(profileId: Long, id: Long, now: Long = currentMillis()): Boolean = db.withTransaction {
+        val live = recentlyDeletedTemplates(profileId, now)
+        val entry = live.firstOrNull { it.template.id == id } ?: return@withTransaction false
+        val taken = dao.templatesNow(profileId).any { it.id == id }
+        dao.put(if (taken) entry.template.copy(id = 0) else entry.template)
+        val rest = live - entry
+        val key = RecentlyDeletedTemplates.key(profileId)
+        if (rest.isEmpty()) dao.remove(key) else dao.put(Kv(key, RecentlyDeletedTemplates.toText(rest)))
+        true
     }
 
     /**
@@ -463,7 +575,7 @@ class Repo(private val db: CleanDb) {
             at, from, to, merged, ids, workouts,
             source?.toJson(), target?.toJson(), adopted != null, regrouped.map { it.name },
             progFrom, progMoved, templates, programBefore.takeIf { programAfter != null }, programAfter, draft,
-            sidesFrom, sidesMoved,
+            sidesFrom, sidesMoved, renamedPlaces(stored.map { IdRow(it.id, it.toRow()) }, ids),
         )
         dao.put(Kv(renameLogKey(profileId), RenameEntry.toText((listOf(entry) + readRenameLog(profileId)).take(RenameEntry.KEEP))))
         entry
@@ -480,7 +592,10 @@ class Repo(private val db: CleanDb) {
      */
     suspend fun undoRename(profileId: Long, entry: RenameEntry): Int = db.withTransaction {
         val now = dao.rowsNow(profileId)
-        val back = restoreRows(now.map { IdRow(it.id, it.toRow()) }, entry.rows, entry.from, entry.to)
+        val idRows = now.map { IdRow(it.id, it.toRow()) }
+        // Rows a later rewrite gave new ids are found by their place in the workout (KB-13).
+        val ids = entry.rows + rewrittenRows(idRows, entry.rows, entry.places, entry.to)
+        val back = restoreRows(idRows, ids, entry.from, entry.to)
         val wasTo = now.filter { it.exerciseName == entry.to }.mapTo(HashSet()) { it.id }
         val restored = back.filter { it.id in wasTo && it.row.exerciseName == entry.from }
         restored.map { RowEntity.of(profileId, it.row).copy(id = it.id) }.chunked(500).forEach { dao.updateRows(it) }
@@ -573,3 +688,6 @@ class Repo(private val db: CleanDb) {
     suspend fun addMeasurement(profileId: Long, file: String, date: String, value: Double) =
         dao.insertMeasurements(listOf(MeasurementEntity(profileId = profileId, file = file, date = date, value = Measurements.newText(value))))
 }
+
+/** The template as programs read it. */
+private fun TemplateEntity.row() = ProgramTemplateRow(id, name, programId, copyOf, position, programNote)

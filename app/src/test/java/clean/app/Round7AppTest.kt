@@ -74,21 +74,21 @@ class Round7AppTest {
         check(check()) { what }
     }
 
-    @Test fun `a backup into a folder is a zip and only the newest five scheduled ones stay`() {
+    @Test fun `a backup into a folder is a zip and only the newest ten scheduled ones stay`() {
         runBlocking { Repo(CleanDb.open(context)).createProfile("Rohan") }
         val dir = File(context.cacheDir, "auto-backup-test").apply { deleteRecursively(); mkdirs() }
         val own = File(dir, "holiday.zip").apply { writeText("not mine") }
         val folder = DocumentFile.fromFile(dir)
-        for (day in 1..7) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0))
+        for (day in 1..12) AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, day, 8, 0), force = true)
         val names = dir.list()!!.sorted()
-        assertEquals(6, names.size)
+        assertEquals(11, names.size)
         assertTrue(own.exists())
-        assertEquals((3..7).map { "Clean auto backup 2026-11-0$it 0800.zip" }, names.filter { it != "holiday.zip" })
+        assertEquals((3..12).map { "Clean auto backup 2026-11-${it.toString().padStart(2, '0')} 0800.zip" }, names.filter { it != "holiday.zip" })
         // Each is the manual backup's zip.
-        assertTrue(Backup.isBackup(File(dir, "Clean auto backup 2026-11-07 0800.zip")))
+        assertTrue(Backup.isBackup(File(dir, "Clean auto backup 2026-11-12 0800.zip")))
         // The same minute twice writes once.
-        AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, 7, 8, 0))
-        assertEquals(6, dir.list()!!.size)
+        AutoBackup.backupInto(context, folder, LocalDateTime.of(2026, 11, 12, 8, 0), force = true)
+        assertEquals(11, dir.list()!!.size)
     }
 
     @Test fun `a tag is kept apart from the CSV and a tag left out drops its workout from the stats only`() {

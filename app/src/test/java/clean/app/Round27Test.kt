@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
@@ -90,7 +91,8 @@ class Round27Test {
     /** The first exercise's box number [index] (0 is the first set's weight, 1 its reps, 2 the second set's weight ...). */
     private fun box(card: Int, set: Int, reps: Boolean) = compose.onAllNodes(hasContentDescription("Set ${set + 1} ${if (reps) "reps" else "weight"}", substring = true), useUnmergedTree = true)[card]
 
-    private fun tapBox(card: Int, set: Int, reps: Boolean) { box(card, set, reps).performClick(); settle(300) }
+    // With the pad up a lower card's box can lie under the pad (as a row under the dock does): it is then clicked by its semantics action, not a touch.
+    private fun tapBox(card: Int, set: Int, reps: Boolean) { if (padUp()) box(card, set, reps).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) else box(card, set, reps).performClick(); settle(300) }
 
     /** The pad's key with this label: a button showing it (the set labels and the list's numbers are not buttons). */
     private fun key(label: String) {

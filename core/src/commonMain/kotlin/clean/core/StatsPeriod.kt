@@ -5,7 +5,8 @@ import kotlin.math.abs
 import kotlinx.datetime.LocalDate
 
 /** The period the Statistics card on the Progress page adds up. */
-enum class StatsPeriod(val label: String) { WEEK("Week"), MONTH("Month"), YEAR("Year"), ALL("All") }
+/** B9 (UX-16, Rohan): [WEEK] is the last seven days up to today, not the running Monday-to-Sunday week, so it is never empty on a Monday. */
+enum class StatsPeriod(val label: String) { WEEK("7 days"), MONTH("Month"), YEAR("Year"), ALL("All") }
 
 /** Days from [start] to [end], both included. */
 data class DayRange(val start: LocalDate, val end: LocalDate) {
@@ -13,11 +14,11 @@ data class DayRange(val start: LocalDate, val end: LocalDate) {
 }
 
 /**
- * The period up to [today]: this Monday, the first of this month or of this year, or (All) the day of the [first] workout, to today.
+ * The period up to [today]: the last seven days (today and the six before), the first of this month or of this year, or (All) the day of the [first] workout, to today.
  * With no workout, All is today alone.
  */
 fun periodRange(period: StatsPeriod, today: LocalDate, first: LocalDate?): DayRange = when (period) {
-    StatsPeriod.WEEK -> DayRange(weekStart(today), today)
+    StatsPeriod.WEEK -> DayRange(today.minusDays(6), today)
     StatsPeriod.MONTH -> DayRange(today.withDayOfMonth(1), today)
     StatsPeriod.YEAR -> DayRange(today.withDayOfYear(1), today)
     StatsPeriod.ALL -> DayRange(first?.takeIf { it <= today } ?: today, today)
@@ -25,7 +26,7 @@ fun periodRange(period: StatsPeriod, today: LocalDate, first: LocalDate?): DayRa
 
 /**
  * The same elapsed part of the period before, so a half-done month is not set against a whole one: Oct 1 to 16 against Sep 1 to 16,
- * Monday to Wednesday against last Monday to Wednesday. A shorter earlier period (Mar 31 against February) ends with its own last
+ * the last seven days against the seven before them. A shorter earlier period (Mar 31 against February) ends with its own last
  * day. All has no earlier period.
  */
 fun previousRange(period: StatsPeriod, today: LocalDate): DayRange? {
@@ -81,13 +82,13 @@ fun percentChange(now: Double, before: Double): String {
 data class VolumeBucket(val start: LocalDate, val end: LocalDate, val volume: Double, val future: Boolean, val current: Boolean)
 
 /**
- * The bars of the volume chart: Week is Monday to Sunday by day, Month the days of the month, Year the twelve months, All the months
+ * The bars of the volume chart: Week is the last seven days, by day, Month the days of the month, Year the twelve months, All the months
  * from the first workout (the years, when that is more than 24 months). Buckets after [today] are [VolumeBucket.future] and empty.
  * [perDay] is the volume of each day trained; All with no [first] workout has no bars.
  */
 fun volumeBuckets(period: StatsPeriod, today: LocalDate, first: LocalDate?, perDay: Map<LocalDate, Double>): List<VolumeBucket> {
     val spans: List<DayRange> = when (period) {
-        StatsPeriod.WEEK -> weekStart(today).let { m -> (0L..6L).map { DayRange(m.plusDays(it), m.plusDays(it)) } }
+        StatsPeriod.WEEK -> today.minusDays(6).let { m -> (0L..6L).map { DayRange(m.plusDays(it), m.plusDays(it)) } }
         StatsPeriod.MONTH -> today.withDayOfMonth(1).let { s -> (0L until s.lengthOfMonth().toLong()).map { DayRange(s.plusDays(it), s.plusDays(it)) } }
         StatsPeriod.YEAR -> (1..12).map { m -> LocalDate.of(today.year, m, 1).let { DayRange(it, it.withDayOfMonth(it.lengthOfMonth())) } }
         StatsPeriod.ALL -> {
@@ -121,7 +122,7 @@ fun topExercise(workouts: List<Workout>, range: DayRange): Pair<String, Double>?
 fun previousName(period: StatsPeriod, today: LocalDate): String? {
     val before = previousRange(period, today) ?: return null
     return when (period) {
-        StatsPeriod.WEEK -> "last week"
+        StatsPeriod.WEEK -> "the 7 days before"
         StatsPeriod.MONTH -> before.start.month.englishName()
         else -> "last year"
     }
@@ -146,7 +147,7 @@ fun sinceSentence(first: LocalDate, today: LocalDate, workouts: Int): String {
  */
 fun comparisonSentence(now: PeriodTotals, before: PeriodTotals, name: String): String {
     val diff = now.workouts - before.workouts
-    val then = if (name.startsWith("last ")) "by now $name" else "by now in $name"
+    val then = if (name.startsWith("the ")) name else if (name.startsWith("last ")) "by now $name" else "by now in $name"
     val count = when {
         diff > 0 -> "$diff more workout${if (diff == 1) "" else "s"} than $then"
         diff < 0 -> "${-diff} fewer workout${if (diff == -1) "" else "s"} than $then"
@@ -191,7 +192,7 @@ fun allTimeHigh(buckets: List<VolumeBucket>, perDay: Map<LocalDate, Double>): Ba
 
 /** What a row of the Statistics card says after its figure for [period] (2026-12-10, audit D-7): "this week", "this month", "this year", "in all". */
 fun periodWords(period: StatsPeriod): String = when (period) {
-    StatsPeriod.WEEK -> "this week"
+    StatsPeriod.WEEK -> "in the last 7 days"
     StatsPeriod.MONTH -> "this month"
     StatsPeriod.YEAR -> "this year"
     StatsPeriod.ALL -> "in all"
@@ -208,4 +209,16 @@ fun trendHeadline(slope: Double): String {
     val month = jRound(slope * 30 * 100) / 100.0
     if (month == 0.0) return "level"
     return (if (month > 0) "+" else "−") + shortNumber(abs(month)) + " a week per month"
+}
+
+/**
+ * B3 (UX-17): the line on Progress's Trends tile, which always reads the last year whatever the period control says, so it names that period and says
+ * "level" when the trend is under about 2 % of the [typical] week a month ("last 12 months · up about 2 a week each month").
+ */
+fun trendTileLine(slope: Double, typical: Double?): String {
+    val month = jRound(slope * 30 * 100) / 100.0
+    if (month == 0.0 || (typical != null && typical > 0.0 && abs(month) < typical * 0.02)) return "last 12 months · level"
+    val size = abs(month)
+    val about = if (size >= 2.0) jRound(size).toDouble() else jRound(size * 10) / 10.0
+    return "last 12 months · ${if (month > 0) "up" else "down"} about ${shortNumber(about)} a week each month"
 }

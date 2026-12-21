@@ -509,13 +509,13 @@ internal fun ExerciseList(
                     }
                     made.suggestion?.let { near ->
                         item(key = "near") {
-                            Text("Did you mean $near?", Modifier.fillMaxWidth().clickable { setQuery(near) }.padding(Space.l), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text("Did you mean $near?", Modifier.fillMaxWidth().clickable { setQuery(near) }.padding(Space.l), color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
                 if (creating) {
                     item(key = "create") {
-                        Text("Create “$name”", Modifier.fillMaxWidth().clickable { onCreate!!(name) }.padding(Space.l), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text("Create “$name”", Modifier.fillMaxWidth().clickable { onCreate!!(name) }.padding(Space.l), color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 if (name.isEmpty() && anyFilter && rows.none { it.exercise != null }) item(key = "nofilter") {
@@ -526,7 +526,7 @@ internal fun ExerciseList(
                   Column(Modifier.fillMaxWidth().then(if (LocalMotion.current) Modifier.animateItem() else Modifier)) {
                     val exercise = row.exercise
                     if (row.link != null) {
-                        Text(row.link, Modifier.fillMaxWidth().clickable { recentExpanded = !recentExpanded }.padding(Space.l), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(row.link, Modifier.fillMaxWidth().clickable { recentExpanded = !recentExpanded }.padding(Space.l), color = MaterialTheme.colorScheme.primary)
                         HorizontalDivider()
                     } else if (exercise == null) {
                         Caption(row.heading.orEmpty(), Modifier.fillMaxWidth().padding(start = Space.l, top = Space.l, bottom = Space.xs))
@@ -541,10 +541,10 @@ internal fun ExerciseList(
                             MorphText(androidx.compose.ui.text.AnnotatedString(exercise.name), "title", style = MaterialTheme.typography.bodyLarge)
                             // Done: its last day and best set. Never done: its main muscle and equipment.
                             Text(
-                                (if (exercise.sessions > 0) listOfNotNull(prettyDay(exercise.lastDate), bestSetLine(exercise, unitOf(exercise.name))).joinToString(" · ")
-                                else listOfNotNull(musclesOf(exercise.name).primary.firstOrNull()?.label, equipmentOf(exercise.name).takeIf { it != "Other" }).joinToString(" · ").ifEmpty { "Not logged yet" })
+                                (if (exercise.sessions > 0) listOfNotNull(prettyDay(exercise.lastDate), bestSetLine(exercise, unitOf(exercise.name))?.let { "best $it" }).joinToString(", ")
+                                else listOfNotNull(musclesOf(exercise.name).primary.firstOrNull()?.label, equipmentOf(exercise.name).takeIf { it != "Other" }).joinToString(", ").ifEmpty { "Not logged yet" })
                                     // Round 57: how many variations are on its page.
-                                    .let { line -> if (row.variations > 0) "$line · ${row.variations} ${if (row.variations == 1) "variation" else "variations"}" else line },
+                                    .let { line -> if (row.variations > 0) "$line, ${row.variations} ${if (row.variations == 1) "variation" else "variations"}" else line },
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -745,11 +745,11 @@ private fun RunningBand(model: AppModel, draft: Draft) {
         Text(
             androidx.compose.ui.text.buildAnnotatedString {
                 pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)); append(draft.name); pop()
-                append(" is running · ${clock(seconds)}")
+                append(" is running, ${clock(seconds)}")
             },
             Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
-        Text("Back to workout ›", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text("Back to workout", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
@@ -764,7 +764,7 @@ private fun AddToWorkout(model: AppModel, exercise: String, draft: Draft) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             Icon(CleanIcons.Check, null, Modifier.size(16.dp), tint = look.orange)
-            Text("Added", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = look.orange)
+            Text("Added", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = look.orange)
         }
     } else GlassButton("Add $exercise to ${draft.name}", { model.addToRunning(exercise) }) { Icon(CleanIcons.Add, null, Modifier.size(18.dp)) }
 }
@@ -778,7 +778,7 @@ private fun AddToWorkoutBar(model: AppModel, exercise: String, draft: Draft) {
     Box(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), contentAlignment = Alignment.Center) {
         if (draft.holds(exercise)) Row(Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "$exercise is in ${draft.name}" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             Icon(CleanIcons.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("In ${draft.name}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+            Text("In ${draft.name}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         else MainButton("Add to ${draft.name}", { model.addToRunning(exercise) }, Modifier.fillMaxWidth().heightIn(min = 56.dp))
     }
@@ -804,7 +804,7 @@ private const val PRS = 3
 
 /** How many weights the PRs tab's ladder shows before "Show all". */
 private const val LADDER_ROWS = 10
-/** The Charts tab's choice for the imbalance chart (-1 is "All"). */
+/** The Charts tab's choice for the imbalance chart (-1 is "Compare shapes"). */
 private const val IMBALANCE_CHART = -2
 
 private fun loadTypeLabel(type: LoadType) = when (type) {
@@ -1104,13 +1104,14 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                         Section("How to do it", spacing = Space.s) {
                             how.steps.forEachIndexed { i, step ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                                    Text("${i + 1}", Modifier.width(18.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Text("${i + 1}", Modifier.width(18.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                                     Text(step, Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
+                item { MachinePhotoSection(model, name) }
                 if (variations.size > 1) {
                     item {
                         // The roll-up: every variation of the overall exercise with its best estimated 1RM.
@@ -1122,7 +1123,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             for (v in done) {
                                 val u = model.unitOf(v)
                                 val best = bests[v]
-                                Row(Modifier.fillMaxWidth().clickable(enabled = v != name) { model.open(Screen.ExerciseDetail(v)) }.padding(vertical = Space.xs), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(Modifier.fillMaxWidth().clickable(enabled = v != name, role = androidx.compose.ui.semantics.Role.Button) { model.open(Screen.ExerciseDetail(v)) }.minTouch().padding(vertical = Space.xs), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(v, Modifier.weight(1f), color = if (v == name) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
                                     Text(best?.let { "1RM ${showEstimate(it.value, u)} $u" } ?: NONE, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -1131,9 +1132,9 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                             val own = model.suggestedVariations(name).filter { it !in done }
                             val rest = own + (variations - done.toSet() - own.toSet())
                             if (rest.isNotEmpty()) {
-                                Text(if (showRest) "Not done yet" else "${rest.size} more not done yet ›", Modifier.clickable { showRest = !showRest }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (showRest) "Not done yet" else "${rest.size} more not done yet", Modifier.linkTarget { showRest = !showRest }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (showRest) for (v in rest) Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(v, Modifier.weight(1f).clickable { model.open(Screen.ExerciseDetail(v)) }.padding(vertical = Space.xs), color = MaterialTheme.colorScheme.primary)
+                                    Text(v, Modifier.weight(1f).linkTarget { model.open(Screen.ExerciseDetail(v)) }, color = MaterialTheme.colorScheme.primary)
                                     Box(Modifier.size(26.dp).reach().clip(CircleShape).clickable { model.leaveGroup(v) }, contentAlignment = Alignment.Center) {
                                         Icon(CleanIcons.Close, "Remove this variation", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
                                     }
@@ -1245,8 +1246,9 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                         Triple("Most reps", "reps", { p: Progress -> p.maxReps?.toDouble() }),
                     )
                 }
-                // -1 is "All": every measure in one chart.
-                var chart by rememberSaveable(loadType) { mutableStateOf(-1) }
+                // -1 is "Compare shapes": every measure in one chart, each on its own scale. B9 (UX-4, Rohan): the page opens on Est. 1RM and the
+                // four-line chart is an explicit last chip, not the first thing seen.
+                var chart by rememberSaveable(loadType) { mutableStateOf(0) }
                 var range by rememberSaveable { mutableStateOf(0L) }
                 // The imbalance chart is offered once a session has both sides to compare; it is not part of "All".
                 val hasImbalance = remember(sideProgress) { imbalanceSeries(sideProgress) != null }
@@ -1256,7 +1258,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                       "Log ${2 - sessions.size} more ${if (sessions.size == 1) "session" else "sessions"} of $name to see its chart.",
                   )
                   else {
-                    Choice(listOf(-1) + charts.indices + (if (hasImbalance) listOf(IMBALANCE_CHART) else emptyList()), chart, { if (it == IMBALANCE_CHART) "Imbalance" else if (it < 0) "All" else charts[it].first }) { chart = it }
+                    Choice(charts.indices.toList() + (if (hasImbalance) listOf(IMBALANCE_CHART) else emptyList()) + listOf(-1), chart, { if (it == IMBALANCE_CHART) "Imbalance" else if (it < 0) "Compare shapes" else charts[it].first }) { chart = it }
                     RangeChoice(listOf(30L, 90L, 365L, 0L), range, ::rangeLabel) { range = it }
                     val (_, chartUnit, value) = charts[chart.coerceIn(charts.indices)]
                     val from = if (range == 0L) null else LocalDate.now().minusDays(range)
@@ -1319,8 +1321,8 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     records.weight?.let { Cell(when (loadType) { LoadType.BODYWEIGHT -> "Most added weight"; LoadType.ASSISTED -> "Least assistance"; else -> "Heaviest weight" }, it, sided.left.weight, sided.right.weight, { r -> sign + showWeight(r.value, unit) }, unit) { r -> r.reps?.let { n -> "× $n" } } },
                     records.reps?.let { Cell("Most reps", it, sided.left.reps, sided.right.reps, { r -> r.reps.toString() }, "reps") { r -> r.weight?.let { w -> "at $sign${showWeight(w, unit)} $unit" } } },
                     records.longest?.let { Cell("Longest hold", it, sided.left.longest, sided.right.longest, { r -> shortNumber(r.value) }, "s") { r -> r.weight?.takeIf { w -> w > 0 }?.let { w -> "at $sign${showWeight(w, unit)} $unit" } } },
-                    // 2026-12-10 (audit D-16): the hero above shows this figure too; the tile is kept for now, dropping it moves the page under Round23Test and is Rohan's choice.
-                    records.estimated1Rm?.let { Cell("Est. 1RM", it, sided.left.estimated1Rm, sided.right.estimated1Rm, { r -> one(r.value) }, unit) { r -> setOf(r) } },
+                    // 2026-12-17 (B3 UX-25, Rohan): the hero above shows this figure, so the tile is only for a lift with sides, where it carries the left and right 1RM.
+                    records.estimated1Rm?.takeIf { hasSides }?.let { Cell("Est. 1RM", it, sided.left.estimated1Rm, sided.right.estimated1Rm, { r -> one(r.value) }, unit) { r -> setOf(r) } },
                     records.setVolume?.let { Cell("Best set volume", it, sided.left.setVolume, sided.right.setVolume, { r -> thousands(roundHalfUp(shown(r.value))) }, unit) { r -> setOf(r) } },
                     records.sessionVolume?.let { Cell("Best session volume", it, sided.left.sessionVolume, sided.right.sessionVolume, { r -> thousands(roundHalfUp(shown(r.value))) }, unit) { null } },
                 )
@@ -1337,6 +1339,36 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                     }
                 }
             }
+            // B12 (MF-6): the best of one calendar year next to the all-time best, this year first and an earlier year with sets on a chip. Worked out from the same sessions; nothing is stored.
+            if (tab == PRS && sessions.isNotEmpty()) item {
+                val thisYear = remember { clean.core.yearOfDate(strongDate(currentMillis())) ?: 0 }
+                val years = remember(sessions) { (listOf(thisYear) + clean.core.yearsWithSessions(sessions)).distinct() }
+                var picked by androidx.compose.runtime.saveable.rememberSaveable(name) { mutableStateOf(thisYear) }
+                val shownYear = picked.takeIf { it in years } ?: thisYear
+                val inYear = remember(sessions, shownYear, rule, loadType, bodyweights) { clean.core.recordsInYear(sessions, shownYear, rule, loadType, bodyweights::at) }
+                fun oneDecimal(kg: Double) = shortNumber(roundHalfUp(shown(kg) * 10) / 10.0)
+                class Row3(val label: String, val year: String?, val all: String?)
+                val rows = listOf(
+                    Row3(when (loadType) { LoadType.BODYWEIGHT -> "Most added weight"; LoadType.ASSISTED -> "Least assistance"; else -> "Heaviest weight" }, inYear.weight?.let { "$sign${showWeight(it.value, unit)} $unit" }, records.weight?.let { "$sign${showWeight(it.value, unit)} $unit" }),
+                    Row3("Most reps", inYear.reps?.let { "${it.reps} reps" }, records.reps?.let { "${it.reps} reps" }),
+                    Row3("Est. 1RM", inYear.estimated1Rm?.let { "${oneDecimal(it.value)} $unit" }, records.estimated1Rm?.let { "${oneDecimal(it.value)} $unit" }),
+                    Row3("Best set volume", inYear.setVolume?.let { "${thousands(roundHalfUp(shown(it.value)))} $unit" }, records.setVolume?.let { "${thousands(roundHalfUp(shown(it.value)))} $unit" }),
+                    Row3("Best session volume", inYear.sessionVolume?.let { "${thousands(roundHalfUp(shown(it.value)))} $unit" }, records.sessionVolume?.let { "${thousands(roundHalfUp(shown(it.value)))} $unit" }),
+                ).filter { it.all != null }
+                Section("Best by year", Modifier.settleNext().testTag("year bests")) {
+                    if (years.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        for (y in years) CleanChip(y == shownYear, { picked = y }, { Text(if (y == thisYear) "This year" else "$y") })
+                    }
+                    for (r in rows) Row(Modifier.fillMaxWidth().padding(vertical = Space.xs).semantics(mergeDescendants = true) { contentDescription = "${r.label}, $shownYear ${r.year ?: "none"}, all time ${r.all}" }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(r.year ?: NONE, fontWeight = FontWeight.SemiBold)
+                            Text("all time ${r.all}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (inYear.weight == null && inYear.reps == null && inYear.estimated1Rm == null) Text("No sets of $name in $shownYear.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (tab == PRS && sessions.size > 1) item {
                 // The last three records broken, newest first; the card opens every one.
                 val lately = remember(workouts, allPrs, name) { prRows(workouts, allPrs).filter { it.exercise == name }.takeLast(3).reversed() }
@@ -1351,9 +1383,11 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                         // A ladder: each weight with a bar of its best reps; the heaviest ten, the rest on request.
                         var all by remember { mutableStateOf(false) }
                         val top = records.repsAtWeight.maxOf { it.reps ?: 0 }.coerceAtLeast(1)
+                        // Round 61: a weight a better weight already matches in reps cannot bring a weight PR; its bar is drawn dimmer (core: dominatedWeights).
+                        val dimmed = remember(records) { clean.core.repsToBeat(records.repsAtWeight, loadType == LoadType.ASSISTED) }
                         for (r in (if (all) records.repsAtWeight else records.repsAtWeight.take(LADDER_ROWS))) {
                             HoldPeekBox("workout peek", byDate[r.date]?.let { w -> { WorkoutPeek(model, w) } }, Modifier.fillMaxWidth()) {
-                                LadderRow(weight(r.weight ?: 0.0), r.reps ?: 0, top, prettyDay(r.date)) { model.open(Screen.WorkoutDetail(r.date)) }
+                                LadderRow(weight(r.weight ?: 0.0), r.reps ?: 0, top, prettyDay(r.date), toBeat = dimmed[r.weight]) { model.open(Screen.WorkoutDetail(r.date)) }
                             }
                             // Each side's own best at the weight, where the exercise has been done left and right.
                             if (hasSides) {
@@ -1363,6 +1397,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                                 if (text != null) Text(text, Modifier.semantics { contentDescription = "${weight(r.weight ?: 0.0)}, ${sidesSpoken(l, rt)} reps" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        if (dimmed.isNotEmpty()) Text("The paler part of a bar is the reps a better weight already has: more than that, and this weight counts as a PR.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (records.repsAtWeight.size > LADDER_ROWS) TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show all ${records.repsAtWeight.size}") }
                     }
                 }
@@ -1371,7 +1406,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                 item {
                     Section("Longest hold at each weight", Modifier.settleNext()) {
                         for (r in records.longestAtWeight) {
-                            LabelValue(weight(r.weight ?: 0.0), "${shortNumber(r.value)} s · ${prettyDay(r.date)}") { model.open(Screen.WorkoutDetail(r.date)) }
+                            LabelValue(weight(r.weight ?: 0.0), "${shortNumber(r.value)} s, ${prettyDay(r.date)}") { model.open(Screen.WorkoutDetail(r.date)) }
                             if (hasSides) {
                                 val l = sided.left.longestAtWeight.firstOrNull { it.weight == r.weight }?.let { "${shortNumber(it.value)} s" }
                                 val rt = sided.right.longestAtWeight.firstOrNull { it.weight == r.weight }?.let { "${shortNumber(it.value)} s" }
@@ -1393,7 +1428,7 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                                     .semantics(mergeDescendants = true) { contentDescription = "${n}RM, about ${showWeight(roundHalfUp(weightForReps(best, n, rule) * 10) / 10.0, unit)} $unit" },
                             ) {
                                 Text("${n}RM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("≈ " + showWeight(roundHalfUp(weightForReps(best, n, rule) * 10) / 10.0, unit), fontWeight = FontWeight.SemiBold)
+                                Text("≈ " + showWeight(roundHalfUp(weightForReps(best, n, rule) * 10) / 10.0, unit))
                             }
                         }
                         Text("In $unit, worked out from the best estimated 1RM by the ${rule.formula.label} formula.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1436,6 +1471,10 @@ fun ExerciseDetailScreen(model: AppModel, name: String, startEditing: Boolean = 
                         else TileNumber(sessions.sumOf { it.workingSets }.toString())
                     }
                 }
+            }
+            // Audit UX-21: what the letters mean, once, above the first session.
+            if (tab == HISTORY) setLegendFor(sessions.flatMap { s -> s.sets.map { it.type } })?.let { legend ->
+                item(key = "set-legend") { Text(legend, Modifier.padding(horizontal = Space.l), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             // One card per workout, laid out like the History tab's: its name and date, then this exercise's sets.
             if (tab == HISTORY) items(sessions.reversed(), key = { it.date }) { session ->

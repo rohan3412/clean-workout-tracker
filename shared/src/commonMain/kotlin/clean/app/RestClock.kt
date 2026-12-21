@@ -32,7 +32,7 @@ interface RestHost {
     fun buzz(kind: Haptic)
     fun pulse(millis: Long)
     fun bell(tone: RestTone)
-    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int)
+    fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?)
     fun cancelRestAlert()
     fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest?, afterRest: Boolean)
     fun cancelWorkoutNotice()
@@ -187,7 +187,7 @@ class RestClock(
     /** Behind the app a rest is carried by an alarm (if Settings asks for one); in front, or with no rest, there is none. */
     fun syncAlerts() {
         val end = restEnd
-        if (!started && end != null && host.options["rest.background"] == "on") host.scheduleRestAlert(end, restKey(), restTotal, host.draft?.let { nextSetOf(it) }?.words(), restInNotice(), host.accent()) else host.cancelRestAlert()
+        if (!started && end != null && host.options["rest.background"] == "on") host.scheduleRestAlert(end, restKey(), restTotal, host.draft?.let { nextSetOf(it) }?.words(), restInNotice(), host.accent(), restEndFeedback().vibrate, if (restEndFeedback().sound) RestTone.of(host.options["rest.tone"]) else null) else host.cancelRestAlert()
         syncWorkoutNotice()
     }
 

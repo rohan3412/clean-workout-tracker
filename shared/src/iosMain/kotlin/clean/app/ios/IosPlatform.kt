@@ -54,9 +54,15 @@ import org.jetbrains.skia.Region
 import platform.Foundation.NSBundle
 import platform.LocalAuthentication.LAContext
 import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
+import platform.UIKit.UIAccessibilityAnnouncementNotification
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
+import platform.UIKit.UIAccessibilityIsSwitchControlRunning
+import platform.UIKit.UIAccessibilityIsVoiceOverRunning
+import platform.UIKit.UIAccessibilityPostNotification
 import platform.UIKit.UIAccessibilityIsReduceTransparencyEnabled
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenSettingsURLString
+import platform.Foundation.NSURL
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIScreen
 import kotlin.experimental.ExperimentalNativeApi
@@ -94,7 +100,28 @@ class IosPlatform(private val host: IosHost) : Platform {
     override val appVersionName: String? get() = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String
     override val solidGlassForced: Boolean get() = UIAccessibilityIsReduceTransparencyEnabled()
     override val systemAnimationsOff: Boolean get() = UIAccessibilityIsReduceMotionEnabled()
+    // Audit AI-6 and AI-13 (B11): VoiceOver and Switch Control get 2.5 times the time to take back a step, and a notice is spoken as an announcement.
+    override val signedUntilMillis: Long? by lazy {
+        runCatching {
+            val path = NSBundle.mainBundle.pathForResource("embedded", "mobileprovision") ?: return@runCatching null
+            val text = Fs.read(path)?.decodeToString(throwOnInvalidSequence = false) ?: return@runCatching null
+            val at = text.indexOf("<key>ExpirationDate</key>").takeIf { it >= 0 } ?: return@runCatching null
+            val date = text.substring(at).substringAfter("<date>").substringBefore("</date>")
+            kotlinx.datetime.Instant.parse(date).toEpochMilliseconds()
+        }.getOrNull()
+    }
+    override val screenReaderOn: Boolean get() = UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()
+    override fun accessibilityTimeoutMillis(default: Long): Long =
+        if (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()) default * 5 / 2 else default
+    override fun announce(text: String) {
+        if (UIAccessibilityIsVoiceOverRunning()) onMain { UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, text) }
+    }
     override val notificationsPermitted: Boolean get() = notifications.permitted
+    override fun openNotificationSettings() = onMain {
+        NSURL.URLWithString(UIApplicationOpenSettingsURLString)?.let { UIApplication.sharedApplication.openURL(it, emptyMap<Any?, Any>(), null) }
+    }
+    override val exactAlarmsBlocked: Boolean get() = false
+    override fun openExactAlarmSettings() {}
     override val screenLongSidePx: Int get() = UIScreen.mainScreen.nativeBounds.useContents { maxOf(size.width, size.height).toInt() }
 
     override fun log(message: String) { println("Clean: $message") }
@@ -116,7 +143,7 @@ class IosPlatform(private val host: IosHost) : Platform {
     override fun refreshWidgets() = host.refreshShortcuts()
     override fun applyAppIcon(theme: String) = host.applyIcon(theme)
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency?) = host.scheduleBackgroundBackup(frequency)
-    override suspend fun backupNow(): String? = IosAutoBackup.attempt(appVersionName.orEmpty())
+    override suspend fun backupNow(force: Boolean): String? = IosAutoBackup.attempt(appVersionName.orEmpty())
 
     // ---- Sounds and buzzes
 
@@ -130,7 +157,7 @@ class IosPlatform(private val host: IosHost) : Platform {
 
     // ---- Notifications
 
-    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) {
+    override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) {
         scope.launch {
             IosFeedback.prepare()
             notifications.scheduleRest(end, key, total, next, notifications.restTone())
@@ -298,6 +325,9 @@ class IosPlatform(private val host: IosHost) : Platform {
     override fun setAvatar(profile: Long, source: String): Boolean = IosPictures.setAvatar(profile, source)
     override fun deleteAvatar(profile: Long) = IosPictures.deleteAvatar(profile)
     override fun deleteProfilePictures(profile: Long) = IosPictures.deleteProfilePictures(profile)
+    override fun machinePhotoPath(profile: Long, exercise: String): String? = IosPictures.machinePhotoPath(profile, exercise)
+    override fun setMachinePhoto(profile: Long, exercise: String, source: String): Boolean = IosPictures.setMachinePhoto(profile, exercise, source)
+    override fun removeMachinePhoto(profile: Long, exercise: String) = IosPictures.removeMachinePhoto(profile, exercise)
 
     // ---- Drawing
 

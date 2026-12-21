@@ -131,7 +131,7 @@ class SettingsNow(
         PAGE_SOUND -> joined(tone, haptics)
         PAGE_PRIVACY -> "$blurred · $locked"
         PAGE_BACKUP -> joined(last, folder, schedule).ifEmpty { "Not set up" }
-        PAGE_TRANSFER -> joined(healthText, o["health.last"]?.takeIf { hasHealth && on("health", false) && it.isNotEmpty() }?.let { "last sync $it" }).ifEmpty { "Import and export workouts" }
+        PAGE_TRANSFER -> (if (hasHealth) healthSummary(on("health", false), o["health.last"]) else "").ifEmpty { "Import and export workouts" }
         PAGE_LIBRARY -> joined(plural(templates, "template"), if (renamed > 0) "$renamed renamed" else null)
         PAGE_ABOUT -> joined(version?.let { "Clean $it" } ?: "Clean", "what's new, source, tips")
         else -> ""
@@ -176,7 +176,7 @@ class SettingsNow(
         )
         "s-rest-end" -> listOf("When a rest ends · ${restEndWord()}")
         "s-rest-sound" -> listOf("Rest sound · $tone", "Finish chime · ${word("finish.chime", false)}")
-        "s-autofill" -> listOf("Warm-up sets · $warm", "Working sets · $working", "Drop sets · $drops")
+        "s-autofill" -> listOf("Warm-up sets · $warm", "Working sets · $working", "Drop sets · $drops", "Warm-up ladder · ${if (o["warmup.ladder"] != null) "mine" else "default"}", "Weights at your gym · ${if (o["gym.db.kg"] != null || o["gym.stack.kg"] != null || o["gym.bar.kg"] != null || o["gym.db.lb"] != null || o["gym.stack.lb"] != null || o["gym.bar.lb"] != null) "set" else "not set"}")
         "s-during" -> listOf(
             "Suggest what to try · ${word("workout.hint", true)}", "Show PRs during a workout · ${word("workout.prs", true)}", "Celebrate on finishing · ${word("reward.celebrate", true)}", "Summary · ${word("workout.summary", true)}",
             "RPE on the number pad · ${word("workout.rpe", true)}", "Effort: RPE or RIR · ${if (model.effortRir) "RIR" else "RPE"}", "Weights · ${if (model.keepUnits) "as logged" else "my unit"}", "Show the next set · ${word("workout.highlight", true)}", "Shrink finished exercises · ${word("workout.compact", true)}",

@@ -105,6 +105,8 @@ data class ExerciseSetting(
     @ColumnInfo(defaultValue = "-1") val rest: Int = -1,
     /** What the user is working towards, as `kg x reps` (`100x5`); empty for none. */
     @ColumnInfo(defaultValue = "") val goal: String = "",
+    /** B2: loaded on a barbell, for the plates line: 1 yes, 0 no, -1 follows the name (a "(Barbell)" exercise). Clean's own; it is not written to the CSV. */
+    @ColumnInfo(defaultValue = "-1") val barbell: Int = -1,
 )
 
 /** A named list of exercises with planned sets. [blocks] is JSON: `[{"exercise": "...", "sets": ["W", "", "F"]}]`. */
@@ -150,6 +152,10 @@ interface CleanDao {
     @Query("SELECT * FROM profile ORDER BY id") suspend fun profilesNow(): List<Profile>
     @Insert suspend fun insert(profile: Profile): Long
     @Update suspend fun update(profile: Profile)
+    // One column each, so an edit never writes back the others from an older copy of the row (KB-11).
+    @Query("UPDATE profile SET name = :name WHERE id = :id") suspend fun setProfileName(id: Long, name: String)
+    @Query("UPDATE profile SET unit = :unit WHERE id = :id") suspend fun setProfileUnit(id: Long, unit: String)
+    @Query("UPDATE profile SET heightCm = :heightCm WHERE id = :id") suspend fun setProfileHeight(id: Long, heightCm: Double?)
     @Query("DELETE FROM profile WHERE id = :id") suspend fun deleteProfileRow(id: Long)
 
     // Ordered by date so an older file imported after newer workouts still exports in order;
@@ -157,6 +163,9 @@ interface CleanDao {
     @Query("SELECT * FROM workout_row WHERE profileId = :p ORDER BY date, id") fun rows(p: Long): Flow<List<RowEntity>>
     @Query("SELECT * FROM workout_row WHERE profileId = :p ORDER BY date, id") suspend fun rowsNow(p: Long): List<RowEntity>
     @Query("SELECT * FROM workout_row WHERE profileId = :p AND date = :date ORDER BY id") suspend fun rowsOn(p: Long, date: String): List<RowEntity>
+    /** The newest stored day and how many days come before one (SP-1: a save newer than every stored workout needs no pass over the table to be numbered). */
+    @Query("SELECT MAX(date) FROM workout_row WHERE profileId = :p") suspend fun newestDate(p: Long): String?
+    @Query("SELECT COUNT(DISTINCT date) FROM workout_row WHERE profileId = :p AND date < :date") suspend fun daysBefore(p: Long, date: String): Int
     @Query("SELECT COUNT(*) FROM workout_row WHERE profileId = :p") suspend fun rowCount(p: Long): Int
     @Query("SELECT COUNT(*) FROM workout_row WHERE profileId = :p AND date LIKE :day || '%'") suspend fun rowCountOn(p: Long, day: String): Int
     @Query("SELECT COUNT(*) FROM measurement WHERE profileId = :p") suspend fun measurementCount(p: Long): Int
@@ -209,6 +218,8 @@ interface CleanDao {
     // Without the workout in progress: it is rewritten on every key press, and nothing that watches the options should stir for that.
     @Query("SELECT * FROM kv WHERE `key` NOT LIKE 'draft:%'") fun kv(): Flow<List<Kv>>
     @Query("SELECT value FROM kv WHERE `key` = :key") suspend fun get(key: String): String?
+    /** Every kv row, for reading a backup's database (B10's restore of one profile). */
+    @Query("SELECT * FROM kv") suspend fun kvNow(): List<Kv>
     @Upsert suspend fun put(kv: Kv)
     /** Round 56: many at once (Settings' Gyms setting the gym of many workouts), in one transaction. */
     @Upsert suspend fun putAll(kvs: List<Kv>)
@@ -219,7 +230,7 @@ interface CleanDao {
 }
 
 /** The schema version; a backup records it, and one made by a newer schema is refused. */
-const val DB_VERSION = 10
+const val DB_VERSION = 11
 
 @Database(
     entities = [
@@ -311,8 +322,17 @@ abstract class CleanDb : RoomDatabase() {
             }
         }
 
+        // Version 11: an exercise can be marked as loaded on a barbell (-1 follows its name).
+        private val TO_11 = object : Migration(10, 11) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE exercise_setting ADD COLUMN barbell INTEGER NOT NULL DEFAULT -1")
+                // Today's name match, written down: nothing changes for anyone until a switch is flipped.
+                connection.execSQL("UPDATE exercise_setting SET barbell = 1 WHERE lower(name) LIKE '%barbell%'")
+            }
+        }
+
         /** Every step from version 1 up, in order; the migration test runs them from each older version. */
-        val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10)
+        val MIGRATIONS = arrayOf(TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11)
 
         private val lock = SynchronizedObject()
         // 2026-12-09: read outside the lock (double-checked) from Main, Default and the widget and receiver threads, so it is published with @Volatile.

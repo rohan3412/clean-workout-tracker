@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -103,14 +104,26 @@ fun DeltaChip(text: String, rose: Boolean, spoken: String? = null, modifier: Mod
 }
 
 /** One of the three smaller figures under a page's hero: [delta] against what came before, when there is something to compare with. */
-class HeroStat(val label: String, val value: String, val delta: String?, val rose: Boolean, val spoken: String? = null)
+class HeroStat(val label: String, val value: String, val delta: String?, val rose: Boolean, val spoken: String? = null, val note: String? = null)
+
+/** B3 (UX-2): a workouts change as a chip says it; under half a workout it is noise and not shown. */
+fun workoutsDelta(diff: Double): String? = signed(diff).takeIf { it != "0" }
+
+/** B3 (UX-2): a PR change, whole; none when it rounds to nothing. */
+fun prsDelta(diff: Double): String? = signed(diff).takeIf { it != "0" }
+
+/** B3 (UX-2): a chip with the words for what it is against: "+2 % vs usual". */
+fun heroChipText(delta: String, versus: String) = "$delta vs $versus"
+
+/** B3 (UX-2): the one caption under the hero's figures. */
+fun heroCaption(versus: String) = "Change against $versus"
 
 /**
  * The top of a Month or Week page: the volume large with its change against [versus] in the accent, then the workouts, time and PRs smaller beside each other.
  * The strings come counted up by the page (countUpOnce) and the deltas worked out from the log.
  */
 @Composable
-fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus: String, stats: List<HeroStat>) {
+fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus: String, stats: List<HeroStat>, statVersus: String = "usual", caption: String = heroCaption(versus)) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Caption("Volume")
@@ -122,10 +135,14 @@ fun PeriodHero(volume: String, volumeDelta: String?, volumeRose: Boolean, versus
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
             for (s in stats) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Caption(s.label)
-                Text(s.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                if (s.delta != null && s.delta != "0" && s.delta != clean.core.percentText(0)) DeltaChip(s.delta, s.rose, spoken = s.spoken)
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text(s.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (s.note != null) Text(s.note, Modifier.padding(bottom = Space.xxs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                if (s.delta != null && s.delta != "0" && s.delta != clean.core.percentText(0)) DeltaChip(heroChipText(s.delta, statVersus), s.rose, spoken = s.spoken)
             }
         }
+        Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -203,8 +220,8 @@ fun PrChipRow(model: AppModel, row: PrRow, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(row.exercise, fontWeight = FontWeight.SemiBold)
-            Text("${prettyDay(row.date)} · ${row.sidePrefix}$set", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(row.exercise, fontWeight = FontWeight.Medium)
+            Text("${prettyDay(row.date)}, ${row.sidePrefix}$set", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
             for (k in kinds) PrChip(k.label)
@@ -222,7 +239,7 @@ fun SetsRow(label: String, value: String, spoken: String, sub: String? = null, o
         Text(label, Modifier.width(96.dp), maxLines = 1)
         bar(Modifier.weight(1f))
         Column(Modifier.width(64.dp).padding(start = Space.s), horizontalAlignment = Alignment.End) {
-            Text(value, fontWeight = FontWeight.SemiBold)
+            Text(value)
             if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
@@ -269,15 +286,27 @@ fun RecordTile(
     }
 }
 
+/** How faint a ladder bar is that cannot bring a weight PR (the primary colour at this alpha). */
+internal const val LADDER_DIM = 0.4f
+
 /** One rung of the PRs tab's ladder: a weight, a bar of the most reps done at it (against the best of the ladder, [top]), the reps and the day. */
 @Composable
-fun LadderRow(weight: String, reps: Int, top: Int, date: String, onClick: () -> Unit) {
+fun LadderRow(weight: String, reps: Int, top: Int, date: String, toBeat: Int? = null, onClick: () -> Unit) {
+    val dim = toBeat != null
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.xs).semantics(mergeDescendants = true) { contentDescription = "$weight, ${plural(reps, "rep")}, $date" },
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.xs).semantics(mergeDescendants = true) { contentDescription = "$weight, ${plural(reps, "rep")}, $date" + (if (dim) ", a better weight has ${toBeat} reps" else "") },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(weight, Modifier.width(76.dp), maxLines = 1)
-        ThinBar(reps.toFloat() / top, MaterialTheme.colorScheme.primary, 6.dp, Modifier.weight(1f))
+        val accent = MaterialTheme.colorScheme.primary
+        val track = MaterialTheme.colorScheme.surfaceVariant
+        // The bar is the reps done; where a better weight already has more, the gap up to its reps is the accent dimmed (reps that would not yet make a PR).
+        Box(Modifier.weight(1f).height(6.dp).drawBehind {
+            val r = CornerRadius(size.height / 2f)
+            drawRoundRect(track, Offset.Zero, size, r)
+            if (toBeat != null) drawRoundRect(accent.copy(alpha = LADDER_DIM), Offset.Zero, Size(size.width * (toBeat.toFloat() / top).coerceIn(0f, 1f), size.height), r)
+            drawRoundRect(accent, Offset.Zero, Size(size.width * (reps.toFloat() / top).coerceIn(0f, 1f), size.height), r)
+        })
         Text("$reps", Modifier.width(32.dp).padding(start = Space.s), textAlign = TextAlign.End, fontWeight = FontWeight.SemiBold)
         Text(date, Modifier.width(60.dp).padding(start = Space.s), textAlign = TextAlign.End, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
@@ -290,7 +319,11 @@ fun LadderRow(weight: String, reps: Int, top: Int, date: String, onClick: () -> 
  * For each PR of one exercise (oldest first): how far each record kind it set rose over the previous record of that kind on the same side. [valueOf] is
  * the figure a set stands for under a kind (kg, reps or seconds); a kind with no earlier record, or no figure, has null (it was the first).
  */
-fun prImprovements(rows: List<PrRow>, valueOf: (PrRow, PrKind) -> Double?): List<Map<PrKind, Double?>> {
+fun prImprovements(rows: List<PrRow>, valueOf: (PrRow, PrKind) -> Double?): List<Map<PrKind, Double?>> =
+    prDeltas(rows, valueOf).map { m -> m.mapValues { (_, d) -> d?.takeIf { it > 0.0 } } }
+
+/** The change from the last record of each kind (null for the first of its kind); unlike [prImprovements] it can be zero or negative. */
+private fun prDeltas(rows: List<PrRow>, valueOf: (PrRow, PrKind) -> Double?): List<Map<PrKind, Double?>> {
     val last = HashMap<Pair<PrKind, Side?>, Double>()
     return rows.map { row ->
         PrKind.entries.filter { it in row.kinds }.associateWith { kind ->
@@ -302,6 +335,24 @@ fun prImprovements(rows: List<PrRow>, valueOf: (PrRow, PrKind) -> Double?): List
         }
     }
 }
+
+/**
+ * B9 (UX-24): the second line of each PR on the history page. A rise reads as one ("1RM +3.4 kg"); a record that did not rise over the last of its kind
+ * (a Weight record won by more reps than any heavier set, so the weight itself is lower) says what happened instead of "Weight -5 kg" under a gold PR;
+ * the first of its kind says nothing, and a PR with nothing else to say reads "First record".
+ */
+fun prLines(rows: List<PrRow>, unit: String, valueOf: (PrRow, PrKind) -> Double?): List<String> =
+    prDeltas(rows, valueOf).mapIndexed { i, m ->
+        val parts = PrKind.entries.filter { it in rows[i].kinds }.mapNotNull { kind ->
+            val d = m[kind] ?: return@mapNotNull null
+            when {
+                d > 0.0 -> gainText(kind, d, unit)
+                kind == PrKind.WEIGHT -> "Weight: more reps than any heavier set"
+                else -> kind.label + " (new best)"
+            }
+        }
+        if (parts.isEmpty()) "First record" else parts.joinToString(", ")
+    }
 
 /** A PR's gain in words ("1RM +3.4 kg", "Reps +1", "Duration +5 s"), the app's own signs. Weights are kilograms given in [unit]. */
 fun gainText(kind: PrKind, delta: Double, unit: String): String {
@@ -359,7 +410,7 @@ fun TimelineRow(set: String, day: String, kinds: List<String>, gains: String, sp
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(set, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(set, Modifier.weight(1f), maxLines = 1)
                     Text(day, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) { for (k in kinds) PrChip(k) }
@@ -410,3 +461,89 @@ fun RankedRow(rank: Int, name: String, figure: String, fraction: Float, spoken: 
         Text(figure, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
+
+/** B3 (UX-20): the PRs figure on a hero: the whole count (the half a side counts is [prsSideNote]), never "3.5". */
+fun prsFigure(count: Double): String = shortNumber(kotlin.math.floor(count))
+
+/**
+ * B3 (UX-7): a change since something, with the baseline written as what it is: "−0.9 kg vs a month ago (16 Nov)" or, when it is the entry before,
+ * "−1.55 kg vs last weigh-in (14 Dec)". [moved] is null for no change. The date has its year when it is not this one. Home, the weight page, the
+ * measurements and Profile all use it, so one weight is never two unexplained changes.
+ */
+fun weightChangeLine(moved: String?, base: LocalDate, today: LocalDate, previousEntry: Boolean, noun: String = "weigh-in"): String {
+    val date = base.format(LocalePattern(if (base.year == today.year) "d MMM" else "d MMM yyyy"))
+    return "${moved ?: "no change"} ${if (previousEntry) "vs last $noun" else "vs a month ago"} ($date)"
+}
+
+/** B3 (UX-30): the weight page's smoothed value; "Trend" is the slope's word no longer. */
+fun smoothedWeightLine(figure: String, unit: String) = "Smoothed weight $figure $unit".trim()
+
+/** B3 (UX-30): which line of the weight chart is which. */
+const val WEIGHT_LEGEND = "Dashed: each weigh-in. Solid: the trend."
+
+/** B3 (UX-28): the Body page's notice about exercises with no muscles, agreeing with its count. */
+fun unsetExercisesLine(n: Int) =
+    if (n == 1) "1 of your exercises is not in the library and its name gave no clue, so it is missing from the figure."
+    else "$n of your exercises are not in the library and their names gave no clue, so they are missing from the figure."
+
+/** B3 (UX-29): the ends and the middle of the Sides scale (the colours are unchanged). */
+val SIDES_LEGEND = listOf("left stronger", "even", "right stronger")
+
+/** B3 (UX-32): fewer than four readings are not a trend; two would draw a straight line. */
+fun showsMeasurementSparkline(readings: Int) = readings >= 4
+
+/** B3 (UX-27): what a muscle page says of a muscle with no sets, in place of fatigue and retained-strength rows that would read as broken. */
+fun neverTrainedLine(label: String) = "You have not trained the ${label.lowercase()} yet."
+
+/** B3 (UX-20): the small note beside the hero's PRs count when one side of a round counted a half; the count itself stays whole so it fits at 360 dp. */
+fun prsSideNote(count: Double): String? = if (count - kotlin.math.floor(count) >= 0.5) "+ 1 side" else null
+
+/** B3 (UX-21): what the letters on a set row mean, once per page that shows them (the workout page, the template editor). */
+const val SET_LETTER_LEGEND = "W warm-up · F failure · D drop · a dot is a normal set"
+
+/** B3 gaps (UX-21): the same legend for the pages that number their normal sets (the workout page, an exercise's History). */
+const val SET_NUMBER_LEGEND = "W warm-up · F failure · D drop · a number is a normal set"
+
+/** B3 gaps (UX-21): the legend a set page writes once, or null while none of its sets carries a letter to explain. */
+fun setLegendFor(types: List<clean.core.SetType>): String? = if (types.any { it != clean.core.SetType.NORMAL }) SET_NUMBER_LEGEND else null
+
+/** B3 (UX-35): the template editor counts every set and says how many are warm-ups: "5 sets (3 warm-up)". */
+fun templateSetsText(sets: List<clean.core.SetType>): String {
+    val warm = sets.count { it == clean.core.SetType.WARMUP }
+    return plural(sets.size, "set") + if (warm > 0) " ($warm warm-up)" else ""
+}
+
+/** B3 (UX-35): the template's stats count only working sets, and say so. */
+fun workingSetsText(n: Int) = plural(n, "working set")
+
+/** B3 (UX-45): the heading over Explore's list of workouts, with how many there are. */
+fun exploreHeading(n: Int) = plural(n, "workout")
+
+/** B3 (UX-38): under the program rings: why a ring may be a dash, or how to read one. */
+fun scoreHint(known: Boolean) = if (known) "Tap a ring for the reasons." else "A dash needs 4 weeks of workouts from this program."
+
+/** B3 (UX-39): the empty Program PRs page says what to do, or where the switch is. */
+fun programPrsEmptyLine(on: Boolean) =
+    if (on) "No workout has been done from a template of your split or Program yet. Start one and its PRs appear here."
+    else "Program PRs are off. Turn them on in Settings, Workout, Training."
+
+/** B3 (UX-54): the main Settings line for Health Connect: a failed sync is said in three words (the message itself is inside the page), never cut mid-error. */
+fun healthSummary(on: Boolean, last: String?): String {
+    if (!on) return "Health Connect off"
+    val text = last.orEmpty()
+    return when {
+        text.isEmpty() -> "Health Connect on"
+        text.contains("fail", ignoreCase = true) -> "Health Connect: sync failed"
+        else -> "Health Connect on, last sync $text"
+    }
+}
+
+/** B3 (UX-56): the two backup buttons on Settings, Backup. */
+const val BACK_UP_NOW = "Back up now"
+const val SAVE_BACKUP_FILE = "Save a backup file"
+
+/** B3 (UX-49): a month's push, pull and legs shares in order, with their percent signs; a dash for a month with no sets. */
+fun splitMonthLine(parts: List<Int>?): String = parts?.joinToString(", ") { clean.core.percentText(it) } ?: "–"
+
+/** B3 (UX-51): Profile's "Your 2026" line with what is in it. */
+fun yearLineText(year: Int, workouts: Int) = "Your $year, ${plural(workouts, "workout")}"

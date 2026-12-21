@@ -164,22 +164,20 @@ fun compareOffered(pics: List<Pic>, filter: PhotoFilter): Boolean {
 }
 
 /**
- * The quiet line under Profile's fan: `42 photos · 18 progress · since Apr 2026 · last 3 days ago`. The count of progress photos is left out when there are none, the
+ * The quiet line under Profile's fan: `42 photos, 18 progress, last 3 days ago` (B3, UX-34: "since" was a second time fact). The count of progress photos is left out when there are none, the
  * time is relative under [RELATIVE_DAYS] days ([relativeTime], Round 36) and a date after that.
  */
 fun photosSummary(pics: List<Pic>, now: LocalDateTime): String {
     if (pics.isEmpty()) return ""
     val progress = pics.count { !it.snapshot }
-    val first = pics.minOf { it.at }
     val last = pics.maxOf { it.at }
     val lastText = relativeTime(last, now)?.let { if (it == "just now") "last one just now" else "last $it" }
         ?: "last ${last.day} ${last.month.englishName(false)}"
     return listOfNotNull(
         "${pics.size} ${if (pics.size == 1) "photo" else "photos"}",
         if (progress > 0) "$progress progress" else null,
-        "since ${first.month.englishName(false)} ${first.year}",
         lastText,
-    ).joinToString(" · ")
+    ).joinToString(", ")
 }
 
 /** `6 weeks between your first and latest front photo`, for the pose with the most progress photos (two at least) over more than a day; null otherwise. */
@@ -201,4 +199,15 @@ fun refiled(pic: Pic, at: LocalDateTime, pose: Pose?, takenPhotos: Set<String>, 
     var moment = momentOf(at, pic.moment?.id ?: newId())
     while (moment.name in others) moment = momentOf(at, newId())
     return moment.asPic()
+}
+
+/**
+ * The file a machine photo (the user's own picture of an exercise's machine or seat setting, B12 MF-9) is kept in, inside the profile's photos folder:
+ * `machine-<16 hex digits>.jpg`, the FNV-1a hash of the exercise's name. It has no moment and pose, so [parsePhoto] never lists it among progress photos,
+ * and the folder's backup, restore and delete carry it with the rest. Renaming the exercise does not move it (the name is the key).
+ */
+fun machinePhotoName(exercise: String): String {
+    var h = 0xcbf29ce484222325uL
+    for (b in exercise.encodeToByteArray()) { h = (h xor (b.toULong() and 0xffuL)) * 0x100000001b3uL }
+    return "machine-" + h.toString(16).padStart(16, '0') + ".jpg"
 }

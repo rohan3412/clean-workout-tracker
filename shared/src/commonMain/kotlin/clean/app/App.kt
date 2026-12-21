@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.aspectRatio
 import kotlin.math.max
 import androidx.compose.ui.layout.layout
@@ -138,6 +141,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -474,6 +478,7 @@ fun App(model: AppModel) {
             is Screen.Calendar -> CalendarScreen(model, screen.day)
             Screen.Bmi -> BmiScreen(model)
             Screen.TrainingSplit -> TrainingSplitScreen(model)
+            Screen.RecentlyDeleted -> RecentlyDeletedScreen(model)
             is Screen.Overall -> OverallScreen(model, screen.exercise)
             is Screen.Family -> FamilyScreen(model, screen.parent)
             is Screen.NoteReview -> NoteReviewScreen(model, screen.exercise)
@@ -519,6 +524,7 @@ fun App(model: AppModel) {
         TemplateOfferDialog(model)
         EditWarning(model)
         ClashSheet(model)
+        SwitchAskDialog(model)
         // Over everything, the dock and the sheets included: the offer of the tour and the tour itself.
         TourOverlay(model)
     }
@@ -552,6 +558,29 @@ private fun ClashSheet(model: AppModel) {
         SheetGap()
         SheetRow("Back") { model.clash = null }
     }
+}
+
+/** B10 (Q17): a profile was chosen while a workout runs. */
+@Composable
+private fun SwitchAskDialog(model: AppModel) {
+    val ask = model.switchAsk ?: return
+    CleanDialog(
+        onDismissRequest = { model.switchAsk = null },
+        title = { Text("A workout is running") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Text("Your workout ${ask.workout} is saved in ${ask.from.name}. Switching shows ${ask.to.name}'s data; the rest timer stops.")
+                ask.bringWhy?.let { Text("It cannot come along: $it.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        confirmButton = { MainButton("Cancel", { model.switchAsk = null }, Modifier.testTag("switch cancel")) },
+        dismissButton = {
+            Column {
+                TextButton(onClick = { model.switchBring() }, enabled = ask.bringWhy == null, modifier = Modifier.testTag("switch bring")) { Text("Switch and bring") }
+                TextButton(onClick = { model.switchDiscard() }, modifier = Modifier.testTag("switch discard")) { Text("Switch and discard") }
+            }
+        },
+    )
 }
 
 /** The card on one page that opened another, and the page that grew out of it (see the page change in [App]). */
@@ -658,6 +687,21 @@ private fun Tabs(model: AppModel) {
         }
         model.activityOverlay = overlay
         val boxTop = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        // Round 61: the dock slides away while a page is scrolled down and comes back on a scroll up, at the end of the page, or when the page changes.
+        val dockScroll = remember { DockScroll() }
+        val hideOn = model.flag("dock.hide", true)
+        // Derived, so a typed digit (which rewrites the whole draft) does not compose the tabs, and with them the pill, again (G-3).
+        val hideBlocked by remember(hideOn) { derivedStateOf { !hideOn || model.draft != null || model.workoutSheet || SheetDepth.open > 0 || model.stack.isNotEmpty() } }
+        val density = LocalDensity.current
+        dockScroll.hideAfter = with(density) { DOCK_HIDE_AFTER.toPx() }; dockScroll.showAfter = with(density) { DOCK_SHOW_AFTER.toPx() }
+        dockScroll.blocked = hideBlocked
+        LaunchedEffect(hideBlocked, model.tab) { dockScroll.reset() }
+        val dockAway = remember { Animatable(0f) }
+        LaunchedEffect(dockScroll.hidden) {
+            val to = if (dockScroll.hidden) 1f else 0f
+            if (motion) dockAway.animateTo(to, tween(if (dockScroll.hidden) 220 else 180)) else dockAway.snapTo(to)
+        }
+        SideEffect { DockProbe.hidden = dockScroll.hidden }
         // Round 32: the page's background, and the frosted cards' blur of it (the background alone is their source, so a scroll changes nothing they read).
         val backdropGround = MaterialTheme.colorScheme.background
         val backdrop = rememberBackdrop(model, backdropGround)
@@ -683,7 +727,7 @@ private fun Tabs(model: AppModel) {
             val made = withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { stillFrost(backdrop, backdropSize.width, backdropSize.height, frostDensity) { isActive } }.getOrNull() }
             if (made != null) { frost.origin = androidx.compose.ui.geometry.Offset(backdropAt[0], backdropAt[1]); frost.size = backdropSize; frost.still = made }
         }
-        Box(Modifier.padding(padding).fillMaxSize().onGloballyPositioned { boxTop.floatValue = it.positionInRoot().y }) {
+        Box(Modifier.padding(padding).fillMaxSize().nestedScroll(dockScroll).onGloballyPositioned { boxTop.floatValue = it.positionInRoot().y }) {
             CompositionLocalProvider(LocalBarEnds provides ends, LocalBarInset provides inset, LocalHaze provides haze, LocalFrost provides frost) {
                 // The light behind the pages is its own layer under the pager, so a tap's blink fades only the pages and the backdrop stays lit
                 // (the user, round 13: no blinking background). It is a blur source too, under the pages, so glass over the pages still sees the light.
@@ -743,12 +787,12 @@ private fun Tabs(model: AppModel) {
             val fadeTop = with(LocalDensity.current) { padding.calculateTopPadding().toPx() }
             Box(
                 Modifier.fillMaxSize()
-                    .graphicsLayer { alpha = 1f - (barOut?.value ?: 0f).coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = (1f - (barOut?.value ?: 0f).coerceIn(0f, 1f)) * (1f - dockAway.value) }
                     .drawBehind {
                         val strip = androidx.compose.ui.geometry.Rect(0f, size.height - fadeHeight, size.width, size.height)
                         drawIntoCanvas { canvas ->
                             canvas.saveLayer(strip, androidx.compose.ui.graphics.Paint())
-                            inset(0f, -fadeTop, 0f, 0f) { backdrop.draw(this, density) }
+                            inset(0f, -fadeTop, 0f, 0f) { backdrop.draw(this, frostDensity) }
                             drawRect(
                                 Brush.verticalGradient(0f to ComposeColor.Transparent, 1f to ComposeColor.Black.copy(alpha = 0.7f), startY = strip.top, endY = strip.bottom),
                                 strip.topLeft, strip.size, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
@@ -761,7 +805,7 @@ private fun Tabs(model: AppModel) {
             // mask (Haze's preferPerformance), not a blur whose radius changes down the band: this band is redrawn on every frame a list moves under it.
             if (!LocalSolidGlass.current) Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(nav + BAR_GAP + BAR_HEIGHT / 2)
-                    .graphicsLayer { alpha = 1f - (barOut?.value ?: 0f).coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = (1f - (barOut?.value ?: 0f).coerceIn(0f, 1f)) * (1f - dockAway.value) }
                     .hazeEffect(haze, GlassBlurStyle) { GlassBlurBlock(); progressive = HazeProgressive.verticalGradient(startIntensity = 0f, endIntensity = 1f, preferPerformance = true) },
             )
             Row(
@@ -773,12 +817,12 @@ private fun Tabs(model: AppModel) {
               CompositionLocalProvider(LocalHaze provides haze) {
                 val plus: @Composable () -> Unit = {
                     // The clock pill stays where it is while the workout grows out of it; for every other card it slides away with the bar.
-                    PlusButton(model, Modifier.graphicsLayer { if (morphCard != DOCK_WORKOUT) translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) }.tourTarget(model, clean.core.TourTarget.PLUS))
+                    PlusButton(model, Modifier.graphicsLayer { if (morphCard != DOCK_WORKOUT) translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) + dockAway.value * (size.height + (BAR_GAP + nav).toPx()) }.tourTarget(model, clean.core.TourTarget.PLUS))
                 }
                 // A2: a left-handed dock puts the plus on the left of the bar.
                 if (model.flag("dock.left", false)) plus()
                 TabBar(
-                    model, order, Modifier.weight(1f).graphicsLayer { translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) }.tourTarget(model, clean.core.TourTarget.TABS),
+                    model, order, Modifier.weight(1f).graphicsLayer { translationY = (barOut?.value ?: 0f) * (size.height + 48.dp.toPx()) + dockAway.value * (size.height + (BAR_GAP + nav).toPx()) }.tourTarget(model, clean.core.TourTarget.TABS),
                     // A swipe moves the circle with the finger; a tap's blink glides it on its own clock.
                     // Only a sideways move of the pages counts: a vertical scroll or fling inside a tab can mark the pager as scrolling
                     // (its nested-scroll settle) without moving it, and must not bring the capsule up.
@@ -1146,7 +1190,7 @@ private fun WorkoutSheet(model: AppModel, shown: WorkoutSheetProgress, haze: Haz
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.9f).onSizeChanged { height = it.height.coerceAtLeast(1) }
                 .graphicsLayer { translationY = (1f - shown.value) * size.height + drag.value }
-                .glass(SheetTopShape, haze).semantics { paneTitle = "Start a workout" }.clickable(remember { MutableInteractionSource() }, null) { },
+                .glass(SheetTopShape, haze).semantics { paneTitle = "Start a workout" }.consumeTaps(),
         ) {
             WorkoutSheetContent(
                 model,
@@ -1194,3 +1238,41 @@ internal fun pillPeek(draft: Draft?): List<String>? {
 
 /** Test hook: where the tabs pager stood when it was last drawn (page + fraction), and where the dock's capsule was drawn (its centre, in slots). */
 object PagerWatch { var pos = 0f; var capsule = 0f }
+
+/** For tests: whether the dock is meant to be hidden now (set after each composition of the tabs). */
+object DockProbe { var hidden = false }
+
+private val DOCK_HIDE_AFTER = 28.dp
+private val DOCK_SHOW_AFTER = 10.dp
+
+/**
+ * Round 61: watches every vertical scroll under the tabs (a [NestedScrollConnection] at the root, so each page's list counts). Scrolling the content up
+ * (a swipe up, reading further down) by [hideAfter] hides the dock; a scroll the other way by [showAfter], reaching the end of the page (a scroll down
+ * that nothing could take) or [reset] brings it back. While [blocked] (a workout is running, a sheet or a page is open, or the setting is off) it stays.
+ */
+internal class DockScroll : NestedScrollConnection {
+    var hidden by mutableStateOf(false)
+        private set
+    var blocked = false
+    var hideAfter = 28f
+    var showAfter = 10f
+    private var travel = 0f
+
+    fun reset() { hidden = false; travel = 0f }
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        val dy = available.y
+        if (dy == 0f || abs(dy) < abs(available.x)) return Offset.Zero
+        if (blocked) { reset(); return Offset.Zero }
+        if (travel * dy < 0f) travel = 0f
+        travel += dy
+        if (travel <= -hideAfter) hidden = true else if (travel >= showAfter) hidden = false
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        // Scrolled down with something left over: the page has no further to go, so the dock returns.
+        if (available.y < 0f && !blocked) { hidden = false; travel = 0f }
+        return Offset.Zero
+    }
+}

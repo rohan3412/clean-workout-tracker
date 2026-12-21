@@ -300,7 +300,7 @@ class ProgressTilesTest {
         val year = tileWords("years")!!
         assertTrue(year, year.contains("Year in review") && year.contains(LocalDate.now().year.toString()))
         for ((period, calendarWords, bestsWords) in listOf(
-            Triple(StatsPeriod.WEEK, "this week", "this week"), Triple(StatsPeriod.MONTH, "this month", "this month"),
+            Triple(StatsPeriod.WEEK, "in the last 7 days", "in the last 7 days"), Triple(StatsPeriod.MONTH, "this month", "this month"),
             Triple(StatsPeriod.YEAR, "this year", "this year"), Triple(StatsPeriod.ALL, "first workout", "in all"),
         )) {
             setPeriod(period)

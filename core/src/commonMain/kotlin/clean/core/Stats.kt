@@ -54,6 +54,16 @@ fun secondsByDay(workouts: List<Workout>): Map<LocalDate, Long> =
 fun volumeByDay(workouts: List<Workout>, loadOf: LoadOf = LOGGED_LOAD): Map<LocalDate, Double> =
     workouts.groupBy { LocalDate.parse(it.day) }.mapValues { (_, w) -> w.sumOf { volumeOf(it, loadOf) } }
 
+/** [volumeByDay] with each workout's volume given by [volume] (the app passes the one kept with its figures instead of going through every set again). */
+fun volumeByDayOf(workouts: List<Workout>, volume: (Workout) -> Double): Map<LocalDate, Double> =
+    workouts.groupBy { LocalDate.parse(it.day) }.mapValues { (_, w) -> w.sumOf(volume) }
+
+/** [volumeByDayOf] for the days from [from] on only, so a figure that reads two weeks does not work out the whole history (SP-3); the days it has hold the same numbers. */
+fun volumeByDaySince(workouts: List<Workout>, from: LocalDate, volume: (Workout) -> Double): Map<LocalDate, Double> {
+    val since = from.toString()
+    return volumeByDayOf(workouts.filter { it.day >= since }, volume)
+}
+
 /**
  * Real load x reps over every non-warm-up set. A set whose real load is unknown (a bodyweight or
  * assisted lift with no weigh-in near the workout) adds nothing. A set of a left and right block
@@ -171,6 +181,7 @@ fun judgePrs(before: PrBests, sets: List<PrSet>, loadType: LoadType, bodyweight:
     var repsAt = -1
     var secondsAt = -1
     val atWeightAt = HashMap<Double, Int>()
+    val beaten = HashSet<Double>()
     val heldAtAt = HashMap<Double, Int>()
     // The set that first reached this workout's heaviest (or, assisted, lightest) weight.
     var topAt = -1
@@ -203,6 +214,8 @@ fun judgePrs(before: PrBests, sets: List<PrSet>, loadType: LoadType, bodyweight:
         }
         val weight = set.weight ?: continue
         if (reps > (now.atWeight[weight] ?: 0)) {
+            // Rohan's choice, 2026-12-21: more reps at a lighter weight that a better weight already matches is no weight PR (the chart dims the same bars).
+            if (repsBeatenByBetterWeight(weight, reps, assisted, before.atWeight, now.atWeight)) beaten += weight else beaten -= weight
             now.atWeight[weight] = reps
             atWeightAt[weight] = index
         }
@@ -233,6 +246,7 @@ fun judgePrs(before: PrBests, sets: List<PrSet>, loadType: LoadType, bodyweight:
     class AtWeight(val weight: Double, val index: Int, val compared: Int)
     val atWeight = ArrayList<AtWeight>()
     for ((weight, reps) in now.atWeight) {
+        if (weight in beaten) continue
         val old = before.atWeight[weight] ?: continue
         atWeight += AtWeight(weight, atWeightAt.getValue(weight), reps.compareTo(old))
     }

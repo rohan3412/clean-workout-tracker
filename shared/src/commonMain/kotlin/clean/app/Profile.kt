@@ -196,7 +196,7 @@ private fun ProfileTop(model: AppModel, onPeek: (Pair<Rect, String>?) -> Unit) {
             val quiet = MaterialTheme.colorScheme.onSurfaceVariant
             Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(
-                    listOfNotNull(first?.let { "Training since ${it.format(SINCE_MONTH)}" }, profile?.unit ?: "kg").joinToString(" · ") + " ·",
+                    listOfNotNull(first?.let { "Training since ${it.format(SINCE_MONTH)}" }, profile?.unit ?: "kg").joinToString(", "),
                     Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = quiet,
                 )
                 Text("Edit", Modifier.clickable { model.editProfile() }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
@@ -231,7 +231,7 @@ private fun ValueRow(label: String, value: String, change: String = "", onClick:
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).minTouch(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (change.isNotEmpty()) Text(change, style = MaterialTheme.typography.bodySmall, color = grey, maxLines = 1)
-        Text(value, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(value, maxLines = 1)
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
@@ -279,7 +279,7 @@ private fun StatChips(model: AppModel) {
         // A lifetime total reads in tonnes (or thousands of pounds) once it is large: "683 t", not "682,830 kg".
         val unit = model.profile.value?.unit ?: "kg"
         val inUnit = if (unit == "lb") clean.core.kgToLb(volume) else volume
-        val lifted = if (inUnit < 10_000) model.volume(volume) else if (unit == "lb") thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb" else thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "t"
+        val lifted = lifetimeLifted(inUnit, unit) ?: model.volume(volume)
         Chip(lifted, "lifted") { model.open(Screen.Trends) }
         if (best > 0) Chip("$best${clean.core.NBSP}wk", "best streak") { model.open(Screen.Trophies) }
     }
@@ -309,14 +309,14 @@ private fun BodySection(model: AppModel) {
             val change = before?.let { b ->
                 val d = (last.value.toDoubleOrNull() ?: return@let "") - (b.value.toDoubleOrNull() ?: return@let "")
                 val text = shortNumber(roundHalfUp(d * 10) / 10.0)
-                "${if (d > 0) "+" else ""}$text since ${parseDate(b.date)?.toLocalDate()?.format(SHORT_DAY) ?: b.date}"
+                parseDate(b.date)?.toLocalDate()?.let { day -> weightChangeLine(if (text == "0" || text == "-0") null else (if (d > 0) "+" else "") + text, day, LocalDate.now(), true, "reading") } ?: ""
             }.orEmpty()
             ValueRow(label, "${shown(last, unit)} $fileUnit".trim(), change) { model.open(Screen.MeasurementDetail(file.name)) }
         }
         if (rows.isEmpty()) AddLine("Add a measurement") { adding = true }
         when {
             height == null -> AddLine("Add your height") { model.editProfile() }
-            kg != null -> ValueRow("Height · BMI", "${shortNumber(height)} cm · ${shortNumber(roundHalfUp(bmi(kg, height) * 10) / 10.0)}") { model.open(Screen.Bmi) }
+            kg != null -> ValueRow("Height and BMI", heightBmiText(height, roundHalfUp(bmi(kg, height) * 10) / 10.0)) { model.open(Screen.Bmi) }
             else -> ValueRow("Height", "${shortNumber(height)} cm") { model.editProfile() }
         }
     }
@@ -345,15 +345,10 @@ private fun WeightCard(model: AppModel, weights: List<Pair<LocalDate, Double>>, 
     val recent = weights.filter { it.first >= LocalDate.now().minusDays(30) }
     // As Home's tile: from the first weigh-in of the last 30 days; with only one in that time, from the one before it.
     val base = if (recent.size >= 2) recent.first() else weights.getOrNull(weights.size - 2)
-    val moved = base?.let { showWeight(current.second - it.second, unit) }
-    val change = when {
-        base == null -> null
-        moved == "0" || moved == "-0" -> "no change since ${base.first.format(SHORT_DAY)}"
-        else -> "${if (current.second > base.second) "+" else ""}$moved since ${base.first.format(SHORT_DAY)}"
-    }
+    val change = base?.let { homeWeightLine(current.second - it.second, unit, it.first, LocalDate.now(), recent.size < 2) }
     Tile("Weight", Modifier.fillMaxWidth(), "profile:weight", onClick = { model.open(Screen.MeasurementDetail("weight.csv")) }) {
         TileNumberAdd("Log body weight", { logging = true }, { origin[0] = it }) { TileNumber(showWeight(current.second, unit), unit, "tile:profile:weight") }
-        TileLine(listOfNotNull(change, goal?.let { "goal ${showWeight(it.targetKg, unit)}" }).joinToString(" · "))
+        TileLine(listOfNotNull(change, goal?.let { "goal ${showWeight(it.targetKg, unit)}" }).joinToString(", "))
         val line = weightLine(weights).takeIf { it.size >= 2 } ?: weights.takeLast(12).map { it.second }
         val reveal = rememberNewPoint(model, "profile:weight", weights.size)
         if (line.size >= 2) Sparkline(line, Modifier.padding(top = Space.xs), height = 64.dp, morph = "chart:weight", wash = true, goal = goal?.targetKg, reveal = reveal)
@@ -395,7 +390,7 @@ private fun strengthLifts(model: AppModel, bodyKg: Double?): List<StrengthLift> 
             val before = progress.take(at).lastOrNull { it.estimated1Rm != null }
             val peek = buildList {
                 add(name)
-                add("Best set " + (best?.let { setValues(it, unit) } ?: "-") + " · " + prettyDay(session.date))
+                add("Best set " + (best?.let { setValues(it, unit) } ?: "-") + ", " + prettyDay(session.date))
                 add(
                     if (before == null) "First estimate"
                     else {
@@ -468,7 +463,7 @@ private fun StrengthSection(model: AppModel) {
                 val order = SplitGroup.entries.sortedByDescending { split.of(it) }
                 val lead = order.first()
                 // Rohan (2026-12-15): every share with its %, and what the figures are of; it opens the page that explains them.
-                Chip("${lead.label} ${clean.core.percentText(split.of(lead))}", "Last 4 weeks · " + order.drop(1).joinToString(" · ") { "${it.label.lowercase()} ${clean.core.percentText(split.of(it))}" }) { model.open(Screen.TrainingSplit) }
+                Chip("${lead.label} ${clean.core.percentText(split.of(lead))}", "Last 4 weeks: " + order.drop(1).joinToString(", ") { "${it.label.lowercase()} ${clean.core.percentText(split.of(it))}" }) { model.open(Screen.TrainingSplit) }
             }
         }
     }
@@ -551,3 +546,13 @@ private fun SwitchRow(model: AppModel) {
         }
     }
 }
+
+/** B3 (UX-50): a lifetime total once it is large, written out ("566 tonnes", "1,250k lb"); null while it is small enough to read as it is. [inUnit] is in the profile's unit. */
+fun lifetimeLifted(inUnit: Double, unit: String): String? = when {
+    inUnit < 10_000 -> null
+    unit == "lb" -> thousands(roundHalfUp(inUnit / 1000)) + "k" + clean.core.NBSP + "lb"
+    else -> thousands(roundHalfUp(inUnit / 1000)) + clean.core.NBSP + "tonnes"
+}
+
+/** B3 (UX-52): "170 cm · BMI 20.4", so the second figure says what it is. */
+fun heightBmiText(heightCm: Double, bmi: Double) = "${shortNumber(heightCm)} cm, BMI ${shortNumber(bmi)}"

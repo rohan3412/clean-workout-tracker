@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import clean.app.ui.theme.ACCENTS
 import clean.app.ui.theme.meaning
+import clean.app.ui.theme.hueGap
+import clean.app.ui.theme.toOklch
 import clean.app.ui.theme.resolveLook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -24,7 +26,8 @@ class ColourBlindTest {
         assertEquals(Color(0xFF2FD3A6), usual.ready)
         assertEquals(Color(0xFF56B4E9), safe.ready)
         assertEquals(Color(0xFFE69F00), safe.recovering)
-        assertEquals(Color(0xFFD55E00), safe.fatigued)
+        // B11 (AI-5): the vermillion is lifted to 4.5 : 1 on the dark surfaces (Okabe-Ito D55E00 is a little darker than that).
+        assertEquals(Color(0xFFEF762D), safe.fatigued)
         assertNotEquals(safe.ready, safe.underweight)
         assertEquals(resolveLook("dark"), resolveLook("dark", colourBlindSafe = false))
     }
@@ -44,7 +47,7 @@ class ColourBlindTest {
         val moss = resolveLook("dark", accent = "Chartreuse").meaning()
         assertNotEquals(usual.ready, moss.ready) // Green's own good is a teal, cooler than its accent
         assertEquals(usual.warmup, moss.warmup)
-        assertEquals(resolveLook("dark", accent = "Chartreuse").bad, moss.fatigued) // fatigued is the theme's own bad
+        assertTrue("${usual.fatigued} vs ${moss.fatigued}", hueGap(usual.fatigued.toOklch().h, moss.fatigued.toOklch().h) < 12f) // fatigued is the theme's own bad: the accent does not move its hue (B11 only lifts it to 4.5 : 1 on that look's surfaces)
         // Crimson draws what deletes in the text colour (its accent is red).
         assertEquals(resolveLook("dark", accent = "Crimson").text, resolveLook("dark", accent = "Crimson").meaning().danger)
     }

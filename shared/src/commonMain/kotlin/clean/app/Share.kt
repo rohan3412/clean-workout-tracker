@@ -122,7 +122,7 @@ private fun ShareCard(model: AppModel, workout: Workout, prs: Double) {
 
 /** The finished workout's share sheet: the picture as it will be sent, and the three ways to send it. */
 @Composable
-fun ShareWorkoutDialog(model: AppModel, workout: Workout, onDismiss: () -> Unit) {
+fun ShareWorkoutDialog(model: AppModel, workout: Workout, onShared: () -> Unit = {}, onDismiss: () -> Unit) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
     val allPrs by model.prs.collectAsState()
@@ -157,17 +157,20 @@ fun ShareWorkoutDialog(model: AppModel, workout: Workout, onDismiss: () -> Unit)
                         platform.encodePng(picture.toImageBitmap())
                     }
                     platform.shareFile("${workout.name} ${workout.day}.png", png, "image/png")
+                    onShared()
                     onDismiss()
                 }
             }, Modifier.fillMaxWidth())
             QuietButton("Share as text", {
                 platform.shareText(exportText(workout, model.profile.value?.unit == "lb"))
+                onShared()
                 onDismiss()
             }, Modifier.fillMaxWidth())
             QuietButton("Export FIT file", {
                 // Strava's app cannot import files; its upload page, opened in a browser, takes this one.
                 model.message = "Send the .fit file to a browser; Strava takes it at strava.com/upload/select"
                 platform.shareFile("${workout.name} ${workout.day}.fit", exportFit(workout, TimeZone.currentSystemDefault()), "application/octet-stream")
+                onShared()
                 onDismiss()
             }, Modifier.fillMaxWidth())
         }

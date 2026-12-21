@@ -79,7 +79,7 @@ class Round20ColoursTest {
         val ember = resolveLook("dark", accent = "Saffron").meaning()
         assertNotEquals(graphite.done, moss.done); assertNotEquals(graphite.ready, moss.ready)
         assertNotEquals(graphite.recovering, ember.recovering); assertNotEquals(graphite.warmup, ember.warmup)
-        assertEquals(resolveLook("dark", accent = "Chartreuse").bad, moss.fatigued) // fatigued is the theme's own bad
+        assertTrue("${graphite.fatigued} vs ${moss.fatigued}", hueGap(graphite.fatigued.toOklch().h, moss.fatigued.toOklch().h) < 12f) // fatigued is the theme's own bad: the accent does not move its hue (B11 only lifts it to 4.5 : 1 on that look's surfaces)
         // Green's good colour (the proposal's own, a teal) lies on the cool side of the accent, Ember's warm ones toward yellow.
         assertTrue(moss.done.toOklch().h > resolveLook("dark", accent = "Chartreuse").orange.toOklch().h)
         assertTrue(ember.recovering.toOklch().h > ember.warmup.toOklch().h - 40f)
@@ -112,7 +112,11 @@ class Round20ColoursTest {
             val plain = resolveLook(if (dark) "dark" else "light", accent = "Graphite").colorScheme().tertiary
             assertNotEquals(plain, resolveLook(if (dark) "dark" else "light", accent = "Saffron").colorScheme().tertiary)
             // Audit round 5: Dark's amber is an orange (hue 55) now, within the gap of Crimson's red (hue 22), so Crimson Dark's moves like Saffron's.
-            for (theme in listOf("Crimson", "Chartreuse", "Cobalt", "Iris", "Teal")) if (!(dark && theme == "Crimson")) assertEquals("$theme dark=$dark", plain, resolveLook(if (dark) "dark" else "light", accent = theme).colorScheme().tertiary)
+            // B11 (AI-5) lifts a colour to 4.5 : 1 on the look's own surfaces, so the amber is kept to its hue (and its strength), not to the exact value.
+            for (theme in listOf("Crimson", "Chartreuse", "Cobalt", "Iris", "Teal")) if (!(dark && theme == "Crimson")) {
+                val other = resolveLook(if (dark) "dark" else "light", accent = theme).colorScheme().tertiary
+                assertTrue("$theme dark=$dark: $other is not $plain's amber", hueGap(plain.toOklch().h, other.toOklch().h) < 3f && kotlin.math.abs(plain.toOklch().c - other.toOklch().c) < 0.02f)
+            }
         }
     }
 }

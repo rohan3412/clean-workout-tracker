@@ -61,9 +61,7 @@ object MomentFiles {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val options = BitmapFactory.Options().apply { inSampleSize = PhotoFiles.sampleFor(bounds.outWidth, bounds.outHeight, LONGEST) }
         val decoded = open()?.use { runCatching { BitmapFactory.decodeStream(it, null, options) }.getOrNull() } ?: return null
-        val upright = PhotoFiles.upright(decoded, turn)
-        val scale = LONGEST.toFloat() / maxOf(upright.width, upright.height)
-        val sized = if (scale < 1f) Bitmap.createScaledBitmap(upright, (upright.width * scale).roundToInt(), (upright.height * scale).roundToInt(), true) else upright
+        val sized = PhotoFiles.fitted(decoded, turn, LONGEST) ?: return null
         val dir = folder(context, profileId).apply { mkdirs() }
         val taken0 = dir.list().orEmpty().toSet()
         var moment = momentOf(taken, UUID.randomUUID().toString().take(8))

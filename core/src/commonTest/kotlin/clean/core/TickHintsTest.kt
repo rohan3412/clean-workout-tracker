@@ -22,6 +22,14 @@ class TickHintsTest {
         assertNull(acceptHints("", "", "60", "", LoadType.TIMED))
     }
 
+    /** B2 WO-9: a loaded lift with no weight typed and none to take cannot be ticked; a typed 0 can, and a bodyweight set needs none. */
+    @Test fun aLoadedLiftNeedsAWeightButTimedAndBodyweightDoNot() {
+        assertNull(acceptHints("", "5", "", "", LoadType.NORMAL))
+        assertEquals(Accepted("0", "5"), acceptHints("0", "5", "", "", LoadType.NORMAL))
+        assertEquals(Accepted("60", "5"), acceptHints("", "5", "60", "", LoadType.NORMAL))
+        assertEquals(Accepted("", "30"), acceptHints("", "30", "", "", LoadType.TIMED))
+    }
+
     @Test fun bodyweightKeepsAnEmptyWeight() {
         assertEquals(Accepted("", "12"), acceptHints("", "", "", "12", LoadType.BODYWEIGHT))
     }

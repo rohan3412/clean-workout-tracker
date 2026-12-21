@@ -426,6 +426,9 @@ object Motion {
     fun <T> press(): SpringSpec<T> = spring(stiffness = Spring.StiffnessMedium)
     /** The dip under a press that starts as the finger lands. */
     fun <T> pressNow(): SpringSpec<T> = spring(stiffness = Spring.StiffnessHigh)
+    /** The action bar's labelled row giving way to the Delete question and back: a quick cross-fade. */
+    const val ACTION_SWAP = 150
+    fun <T> actionSwap(): TweenSpec<T> = tween(scaled(ACTION_SWAP))
     /** iPhone press highlight (audit round 11, P-4): shows at once, fades out over this long once the finger is up. */
     const val HIGHLIGHT_FADE = 150
     fun <T> highlightFade(): TweenSpec<T> = tween(scaled(HIGHLIGHT_FADE), easing = LinearEasing)

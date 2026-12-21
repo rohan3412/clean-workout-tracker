@@ -138,7 +138,7 @@ class AuditRound4NumbersTest {
         launch(weights = listOf(300L to 70.0, 200L to 71.0, 10L to 82.0))
         open(Screen.MeasurementDetail("weight.csv"))
         val line = see { it.startsWith("One entry in this period") }
-        assertTrue(line, line.contains("·"))
+        assertTrue(line, line.contains(", "))
         assertFalse("not the old sentence", texts().any { it.startsWith("Not enough entries") })
         assertTrue("its value is on the page", "82" in texts())
         // "All" widens the range to every entry: the chart and the figures come back.

@@ -50,7 +50,7 @@ class B5Stage1Test {
         while (!condition()) {
             check(System.currentTimeMillis() < until) { "Condition still not satisfied after 10 s" }
             Thread.sleep(50)
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100)) // moves the main clock on, so the 0.7 s of import steps passes
         }
     }
 

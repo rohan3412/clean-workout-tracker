@@ -78,5 +78,5 @@ fun everySetDone(blocks: List<DraftBlock>): Boolean =
 /** Round 19: the template hold's peek, like the Library's: the day it was last done, then its exercises and sets. Null for a template never done. */
 fun templatePeek(template: Template, lastDone: String?): List<String>? {
     if (lastDone == null) return null
-    return listOf(prettyDay(lastDone), "${plural(template.blocks.size, "exercise")} · ${plural(template.blocks.sumOf { it.sets.size }, "set")}")
+    return listOf(prettyDay(lastDone), "${plural(template.blocks.size, "exercise")}, ${plural(template.blocks.sumOf { it.sets.size }, "set")}")
 }

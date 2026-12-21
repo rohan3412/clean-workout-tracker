@@ -76,6 +76,8 @@ import clean.core.valueIncreases
 import clean.core.withStructureUpdated
 import clean.core.withValuesUpdated
 import clean.core.Workout
+import clean.core.estimateText
+import clean.core.templateDurations
 import clean.core.canonicalName
 import kotlinx.datetime.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +93,16 @@ internal fun ago(date: String?, today: LocalDate): String {
         else -> prettyDay(day)
     }
 }
+
+/** The Program page's line under a template: "Up next, last done ..." for the one that is next, else how long ago it was done (UX-8). */
+fun rotationLine(isNext: Boolean, lastDone: String?, today: LocalDate): String =
+    if (!isNext) ago(lastDone, today) else "Up next, " + (if (lastDone == null) "not done yet" else "last done " + midSentence(ago(lastDone, today)))
+
+/** [ago]'s words in the middle of a sentence: "Today" and "Yesterday" lose their capital, a date ("Tue 13 Oct") keeps its own. */
+private fun midSentence(ago: String) = if (ago == "Today" || ago == "Yesterday") ago.lowercase() else ago
+
+/** The line under a template's name on its stats page (UX-36). */
+fun lastDoneLine(lastDone: String?, today: LocalDate): String = "Last done ${midSentence(ago(lastDone, today))}"
 
 /**
  * What the Workout sheet holds (F6): "Start a workout" with New template and the sheet's menu, a search over the templates, Quick start,
@@ -178,6 +190,9 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
             SheetRow("Export templates", CleanIcons.Up) { menu = false; save("clean_templates_${LocalDate.now()}.json") }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("sheet list"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = Space.xxl)) {
+            // Round 63 (WO-17): with a program, the template Up next is the first thing on the sheet, with its own Start.
+            val upNextCardTemplate = if (rotation.isNotEmpty()) upNextId?.let { id -> allTemplates.firstOrNull { it.id == id } } else null
+            if (upNextCardTemplate != null) item(key = "up next card") { UpNextCard(model, upNextCardTemplate, lastDone[upNextCardTemplate.name], workouts) }
             item {
                 // Round 28: two ways to begin, side by side: nothing planned, or the exercises chosen first.
                 // The two are as tall as each other whatever their lines come to (2026-12-10, L-17: with Inter's own spacing one line fits where the other wraps): the row is as tall as the taller and each fills it.
@@ -214,7 +229,7 @@ fun WorkoutSheetContent(model: AppModel, header: Modifier = Modifier) {
             // Not in a program (the default) lists the plain templates; All lists every template, a program's copies with their tag. A to Z.
             val shown = (if (showAll) allTemplates else templates).filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }.sortedBy { it.name.lowercase() }
             if (allTemplates.isNotEmpty() && shown.isEmpty()) item { Text(if (query.isBlank()) "Every template is in a program." else "Nothing matches “${query.trim()}”", Modifier.padding(horizontal = Space.xl, vertical = Space.m), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (shown.isNotEmpty()) item(key = "list title") { SectionTitle(if (showAll) "All templates · ${shown.size}" else "Templates · ${shown.size}", Modifier.padding(start = Space.xl, end = Space.xl, top = Space.l)) }
+            if (shown.isNotEmpty()) item(key = "list title") { SectionTitle(if (showAll) "All templates (${shown.size})" else "Templates (${shown.size})", Modifier.padding(start = Space.xl, end = Space.xl, top = Space.l)) }
             items(shown, key = { it.id }) { template -> TemplateRow(model, template, lastDone[template.name], template.id == upNextShown, programs.firstOrNull { it.id == template.programId }) }
         }
     }
@@ -250,12 +265,13 @@ private fun TemplateRow(model: AppModel, template: Template, lastDone: String?, 
     ) {
         Column(Modifier.weight(1f).padding(vertical = Space.s)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Text(template.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(template.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 ProgramTag(program)
             }
             Text(ago(lastDone, model.today), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (upNext) Text("Up next", Modifier.padding(horizontal = Space.s), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (upNext) Text("Up next", Modifier.padding(horizontal = Space.s), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PlayButton(template.name) { model.start(template) }
         // Drawn 32 dp wide; its hit area is 48 dp, laid over the neighbours without moving them.
         Box(Modifier.size(32.dp).reach().clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
             Icon(CleanIcons.More, "Options for ${template.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -312,6 +328,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
         val motion = LocalMotion.current
         LazyColumn(Modifier.padding(padding).fillMaxSize(), state = list, contentPadding = room) {
             item { CleanTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(Space.l)) }
+            item { Text(SET_LETTER_LEGEND, Modifier.padding(horizontal = Space.l), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             itemsIndexed(blocks, key = { i, _ -> keys[i] }) { index, block ->
                 val at by rememberUpdatedState(index)
                 fun change(sets: List<SetType>?) {
@@ -333,7 +350,7 @@ fun TemplateEditScreen(model: AppModel, id: Long?) {
                         Text(block.sets.joinToString(" ") { it.letter.ifEmpty { "•" } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(enabled = block.sets.size > 1, onClick = { change(block.sets.dropLast(1)) }) { Text("−") }
-                    Text(plural(block.sets.size, "set"))
+                    Text(templateSetsText(block.sets))
                     TextButton(onClick = { change(block.sets + SetType.NORMAL) }) { Text("+") }
                     IconButton(onClick = { change(null) }) { Icon(CleanIcons.Close, "Remove exercise", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
@@ -382,7 +399,7 @@ private fun ImportTemplates(model: AppModel, incoming: List<Template>, workouts:
                 }
                 items(unknown) { name ->
                     Column(Modifier.fillMaxWidth().clickable { choosing = name }) {
-                        Text(name, fontWeight = FontWeight.Bold)
+                        Text(name, fontWeight = FontWeight.Medium)
                         Text(assigned[name]?.let { "Use: $it" } ?: "Create as new", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -468,12 +485,43 @@ private val TemplateBlocksSaver = Saver<List<TemplateBlock>, String>(
     restore = { Template.blocksOf(clean.app.data.JSONArray(it)) },
 )
 
+/** Round 63 (WO-17): a small round Start for a template's card or row; the card around it still opens the template's page. */
+@Composable
+internal fun PlayButton(templateName: String, modifier: Modifier = Modifier, onStart: () -> Unit) {
+    Box(
+        modifier.size(32.dp).reach().clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)).clickable(onClickLabel = "Start", role = Role.Button, onClick = onStart)
+            .testTag("play $templateName").semantics { contentDescription = "Start $templateName" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(CleanIcons.Play, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface) }
+}
+
+/** What the Up next card says under the name: when it was last done, its working sets and the time it usually takes. */
+internal fun upNextLine(lastDone: String?, today: LocalDate, sets: Int, usualSeconds: Long?): String =
+    listOfNotNull(ago(lastDone, today), "$sets sets", usualSeconds?.let { "about " + estimateText(it).removePrefix("~") }).joinToString(", ")
+
+/** The first card of the Workout sheet when a program is current: "Up next", the template's name (two lines at most), what it holds and a big Start. A tap elsewhere on the card opens the template's page. */
+@Composable
+private fun UpNextCard(model: AppModel, template: Template, lastDone: String?, workouts: List<Workout>) {
+    val usual = remember(workouts) { templateDurations(workouts) }
+    Tile("", Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s).testTag("up next card"), minHeight = 0.dp, onClick = { model.openFromSheet(Screen.TemplateStats(template.id)) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Up next", Modifier.testTag("up next caption"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                Text(template.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(upNextLine(lastDone, model.today, workingSets(template), usual[template.name]), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            MainButton("Start", { model.start(template) }, Modifier.testTag("up next start").semantics { contentDescription = "Start ${template.name}" })
+        }
+        Text(template.blocks.joinToString(", ") { it.exercise }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** One of the two ways to begin a workout at the top of the Workout sheet (round 28): a tile with a picture, what it does and one line on how. */
 @Composable
 private fun StartCard(title: String, line: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
     Tile("", modifier, onClick = onClick, minHeight = 104.dp) {
         Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -498,8 +546,8 @@ private fun ProposeTemplates(model: AppModel, onDismiss: () -> Unit) {
                     ) {
                         Checkbox(chosen[name] == true, null)
                         Column(Modifier.weight(1f)) {
-                            Text(name, fontWeight = FontWeight.Bold)
-                            Text("${prettyDay(p.latest.date)} · done ${p.times}×", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(name, fontWeight = FontWeight.Medium)
+                            Text("${prettyDay(p.latest.date)}, done ${p.times}×", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(p.latest.blocks.joinToString(", ") { it.exercise }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }

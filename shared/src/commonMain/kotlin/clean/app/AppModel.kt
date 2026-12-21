@@ -73,6 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import clean.core.SetItem
 import clean.core.NoteItem
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -202,6 +203,7 @@ import clean.core.PrKind
 import clean.core.prsOf
 import clean.core.suggest
 import clean.core.LoadType
+import clean.core.ABSURD_KG
 import clean.core.farAboveBest
 import clean.core.NewBlock
 import clean.core.NewItem
@@ -257,6 +259,11 @@ data class DraftSet(
      * not known: of a left and right round, the half with the smaller number was done first.
      */
     val ticked: Long = 0,
+    /**
+     * The stored kilograms [weight] was filled from on the Correct page of a pound exercise (KB-14): the box shows the nearest half pound, so while
+     * [weight] still reads as that, saving writes these kilograms back and not the rounded pounds. Null for a set typed in Clean.
+     */
+    val keptKg: Double? = null,
 ) : DraftItem
 
 /** [superset] is a tag shared with the card next to it when the two are done in turn; it lives in the workout in progress and in templates, not in the CSV. */
@@ -352,6 +359,12 @@ fun Draft.withoutCard(id: Long): Draft = copy(blocks = blocks.filter { it.id != 
 /** A new workout was asked for while another runs: what the new one is called, and how to start it once the running one is gone. */
 class Clash(val name: String, val action: () -> Unit)
 
+/**
+ * A switch of profile was asked for while a workout runs (B10, Rohan's Q17): [workout] is saved in [from]; the choices are Switch and discard it, Switch and
+ * bring it to [to], or Cancel. [bringWhy] says why bringing is not offered (the other profile counts weights in another unit, or has a workout running itself).
+ */
+class SwitchAsk(val from: Profile, val to: Profile, val workout: String, val bringWhy: String?)
+
 data class Draft(
     val name: String,
     val startMillis: Long,
@@ -386,7 +399,7 @@ data class Draft(
             JSONObject().put("exercise", b.exercise).also { o -> b.superset?.let { o.put("superset", it) }; if (b.targets.isNotEmpty()) o.put("targets", targetsJson(b.targets)); if (b.paired) o.put("paired", true) }.put("id", b.id).put("items", JSONArray(b.items.map { i ->
                 when (i) {
                     is DraftNote -> JSONObject().put("note", i.text)
-                    is DraftSet -> JSONObject().put("type", i.type.name).put("weight", i.weight).put("reps", i.reps).put("done", i.done).put("rpe", i.rpe).put("rest", i.rest).put("ticked", i.ticked).also { o -> i.exercise?.let { o.put("exercise", it) } }
+                    is DraftSet -> JSONObject().put("type", i.type.name).put("weight", i.weight).put("reps", i.reps).put("done", i.done).put("rpe", i.rpe).put("rest", i.rest).put("ticked", i.ticked).also { o -> i.exercise?.let { o.put("exercise", it) }; i.keptKg?.let { o.put("keptKg", it) } }
                 }
             }))
         }))
@@ -398,7 +411,7 @@ data class Draft(
             val blocks = o.getJSONArray("blocks").objects().map { b ->
                 DraftBlock(b.getString("exercise"), b.getJSONArray("items").objects().map { i ->
                     if (i.has("note")) DraftNote(i.getString("note"))
-                    else DraftSet(SetType.valueOf(i.getString("type")), i.getString("weight"), i.getString("reps"), i.getBoolean("done"), if (i.has("exercise")) i.getString("exercise") else null, i.optString("rpe"), i.optInt("rest"), i.optLong("ticked"))
+                    else DraftSet(SetType.valueOf(i.getString("type")), i.getString("weight"), i.getString("reps"), i.getBoolean("done"), if (i.has("exercise")) i.getString("exercise") else null, i.optString("rpe"), i.optInt("rest"), i.optLong("ticked"), if (i.has("keptKg")) i.getDouble("keptKg") else null)
                 }, if (b.has("superset")) b.getString("superset") else null, targetsOf(b.optJSONArray("targets")), b.optBoolean("paired", false), b.optLong("id").takeIf { it != 0L } ?: newCardId())
             }
             return Draft(o.getString("name"), o.getLong("start"), blocks, if (o.has("lastDone")) o.getLong("lastDone") else null, if (o.has("template")) o.getLong("template") else null,
@@ -529,6 +542,8 @@ sealed interface Screen {
     data object Bmi : Screen
     /** Push, pull and legs: the share of the working sets, what it is and what counts where (the Profile chip). */
     data object TrainingSplit : Screen
+    /** B10 (Q16): the workouts deleted in the last 30 days, each restorable (Settings, Backup). */
+    data object RecentlyDeleted : Screen
     /** Every variation of [exercise]'s overall exercise, taken together. */
     data class Overall(val exercise: String) : Screen
     /** Round 57: one exercise with its equipment and every variation of it the user has, together ([parent] is `Exercise (Equipment)`). */
@@ -622,7 +637,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         override fun buzz(kind: Haptic) = this@AppModel.buzz(kind)
         override fun pulse(millis: Long) = platform.pulse(millis)
         override fun bell(tone: RestTone) = platform.bell(tone)
-        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent)
+        override fun scheduleRestAlert(end: Long, key: String?, total: Int, next: String?, inWorkoutNotice: Boolean, accent: Int, buzz: Boolean, tone: RestTone?) = platform.scheduleRestAlert(end, key, total, next, inWorkoutNotice, accent, buzz, tone)
         override fun cancelRestAlert() = platform.cancelRestAlert()
         override fun postWorkoutNotice(name: String, since: Long, text: String?, rest: NoticeRest?, afterRest: Boolean) = platform.postWorkoutNotice(name, since, text, rest, afterRest)
         override fun cancelWorkoutNotice() = platform.cancelWorkoutNotice()
@@ -645,8 +660,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val source = this
         return firstPageDone.filter { it }.take(1).flatMapLatest { source }.state(initial)
     }
-    private fun <T> perProfile(empty: T, query: (Long) -> Flow<T>) =
-        activeId.flatMapLatest { id -> if (id == null) flowOf(empty) else query(id) }
+    private fun <T> perProfile(empty: T, query: (Long) -> Flow<T>) = activeId.perId(empty, query)
 
     val profiles = dao.profiles().state(emptyList())
     // Room reads the table again after every write to it, a workout's draft included (each tick and each number typed); the map is made
@@ -920,6 +934,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         all.map { it.file }.distinct().associateWith { measurementSeriesOf(all, it) }
     }.flowOn(Dispatchers.Default).state(emptyMap())
 
+    /** How many times the weigh-in log has been read out of [measurements] (SP-16): read by the tests. */
+    var weighInParses = 0
+        private set
+    private var weighInsMade: Pair<List<MeasurementEntity>, List<Pair<LocalDate, Double>>>? = null
+
+    /** The weigh-ins in [all] (day, kg), oldest first; the pages that show them in the same frame share one reading of the log. Main thread. */
+    fun weighInsOf(all: List<MeasurementEntity>): List<Pair<LocalDate, Double>> =
+        weighInsMade?.takeIf { it.first === all }?.second ?: measurementSeriesOf(all, "weight.csv").also { weighInParses++; weighInsMade = all to it }
+
     /** The bodyweight log, for the real load of bodyweight and assisted lifts. */
     val bodyweights: StateFlow<Bodyweights> = measurements.map { all ->
         Bodyweights(all.filter { it.file == "weight.csv" }.mapNotNull { m -> m.value.toDoubleOrNull()?.let { m.date to it } })
@@ -971,7 +994,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** [WorkoutFigures] of every workout by its date, worked out off the main thread whenever the history, the 1RM rule, the bodyweights or the settings change. */
     // Round 48: a workout that is the same object as last time, under the same rule, weigh-ins and settings, keeps its figures; only a saved or edited one is worked out.
-    private class KeptFigures(val rule: OneRm, val weights: Bodyweights, val settings: Map<String, ExerciseSetting>, val of: Map<String, Pair<Workout, WorkoutFigures>>)
+    // SP-8: the figures depend on the settings only through each exercise's load type, so a star, a note or a rest time keeps them ([types] says what they were made under).
+    private class KeptFigures(val rule: OneRm, val weights: Bodyweights, val settings: Map<String, ExerciseSetting>, val types: Map<String, LoadType>, val of: Map<String, Pair<Workout, WorkoutFigures>>)
+    /** How many workouts' figures [workoutFigures] has worked out in all (not kept from last time): read by the tests. */
+    var figuresWorkedOut = 0
+        private set
     @kotlin.concurrent.Volatile private var keptFigures: KeptFigures? = null
 
     /**
@@ -986,17 +1013,23 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
 
     val workoutFigures: StateFlow<Map<String, WorkoutFigures>> = combine(allWorkouts, oneRm, bodyweights, settings) { all, rule, weights, own ->
-        val kept = keptFigures?.takeIf { it.rule == rule && it.weights === weights && it.settings === own }?.of.orEmpty()
+        // The load type each exercise in the history is worked out under: the stored one, else the library's suggestion. A star on an exercise that had no entry adds one, with no change here.
+        val types = HashMap<String, LoadType>()
+        for (w in all) for (b in w.blocks) types.getOrPut(b.exercise) { own[b.exercise]?.let { runCatching { LoadType.valueOf(it.loadType) }.getOrNull() } ?: clean.core.suggest(b.exercise)?.loadType ?: LoadType.NORMAL }
+        val kept = keptFigures?.takeIf { it.rule == rule && it.weights === weights && (it.settings === own || it.types.all { (name, type) -> types[name].let { now -> now == null || now == type } }) }?.of.orEmpty()
         val next = HashMap<String, Pair<Workout, WorkoutFigures>>(all.size * 2)
         for (w in all) {
-            val figures = kept[w.date]?.takeIf { it.first === w }?.second ?: WorkoutFigures(
-                volumeOf(w, ::loadOf),
-                w.blocks.map { b -> if (b.paired) null else progressOf(listOf(Session(w.date, b.sets)), rule.shown(), loadTypeOf(b.exercise), weights::at).firstOrNull()?.estimated1Rm },
-                w.blocks.map { b -> if (b.paired && b.workingCount > 0.0) sideOneRms(w.date, b, rule.shown(), loadTypeOf(b.exercise), weights::at) else null },
-            )
+            val figures = kept[w.date]?.takeIf { it.first === w }?.second ?: run {
+                figuresWorkedOut++
+                WorkoutFigures(
+                    volumeOf(w, ::loadOf),
+                    w.blocks.map { b -> if (b.paired) null else progressOf(listOf(Session(w.date, b.sets)), rule.shown(), loadTypeOf(b.exercise), weights::at).firstOrNull()?.estimated1Rm },
+                    w.blocks.map { b -> if (b.paired && b.workingCount > 0.0) sideOneRms(w.date, b, rule.shown(), loadTypeOf(b.exercise), weights::at) else null },
+                )
+            }
             next[w.date] = w to figures
         }
-        keptFigures = KeptFigures(rule, weights, own, next)
+        keptFigures = KeptFigures(rule, weights, own, types, next)
         next.mapValues { it.value.second }
     }.flowOn(Dispatchers.Default).state(emptyMap())
 
@@ -1374,21 +1407,39 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         get() = notice?.text
         set(value) { notice = value?.let { Notice(it) } }
 
+    /** Counts up when the phone's notification permission may have changed (the app came back, a permission prompt was answered), so it is read again. */
+    var permissionChecks by mutableStateOf(0)
+        private set
+
+    /** The answer to a permission prompt; a refusal says [refused] with the way to the phone's settings, since Android stops asking after the second one. */
+    fun notificationsAnswered(granted: Boolean, refused: String) {
+        permissionChecks++
+        if (!granted) notice = Notice(refused, "Open settings") { platform.openNotificationSettings() }
+    }
+
     /** Whether "Back up now" (Settings, Data) is running. Kept here, so leaving the page does not stop a backup half way. */
     var backingUpNow by mutableStateOf(false)
         private set
+
+    /** "Back up now" found the data the same as in the latest backup: the page warns and offers Cancel or Back up anyway (B10). */
+    var backupSame by mutableStateOf(false)
+    private var backupChooser: (() -> Unit)? = null
+    fun backUpAnyway() = backUpNow(backupChooser, force = true)
 
     /**
      * Runs the scheduled backup into the chosen folder at once and says how it went in the notice; the last-backup time and the error are kept as the
      * scheduled run keeps them. When the folder may no longer be written to, the notice offers [chooseFolder] (Round 57).
      */
-    fun backUpNow(chooseFolder: (() -> Unit)? = null) {
+    fun backUpNow(chooseFolder: (() -> Unit)? = null, force: Boolean = false) {
         if (backingUpNow) return
         backingUpNow = true
+        backupSame = false
         val tree = kv.value[AutoBackupKeys.FOLDER].orEmpty()
         viewModelScope.launch {
-            val why = try { platform.backupNow() } catch (e: Exception) { e.message ?: "The backup could not be made" }
+            val why = try { platform.backupNow(force) } catch (e: Exception) { e.message ?: "The backup could not be made" }
             backingUpNow = false
+            // B10: the data is the same as in the latest backup: nothing was written; the page asks whether to back up anyway.
+            if (why == AutoBackupKeys.SAME) { backupSame = true; backupChooser = chooseFolder; return@launch }
             val folder = if (tree.isEmpty()) null else runCatching { platform.folderName(tree) }.getOrNull()
             notice = when {
                 why == null -> Notice("Backed up to ${folder ?: "the folder"}")
@@ -1399,14 +1450,16 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
 
     /** A finished workout's toast (B8): "Push saved" at once, then "Push saved · 3 PRs" when the records are worked out; View opens the workout. */
-    fun saidSaved(name: String, date: String) {
-        val first = Notice("$name saved", "View") { open(Screen.WorkoutDetail(date)) }
+    fun saidSaved(name: String, date: String, leftOut: Int = 0) {
+        // B2 WO-19: sets that were planned but not done are not saved; the toast says how many (Finish can be undone for ten minutes).
+        val left = if (leftOut > 0) ", $leftOut planned ${if (leftOut == 1) "set" else "sets"} left out" else ""
+        val first = Notice("$name saved$left", "View") { open(Screen.WorkoutDetail(date)) }
         notice = first
         viewModelScope.launch {
             val workout = kotlinx.coroutines.withTimeoutOrNull(5000) { workouts.first { list -> list.any { it.date == date } } }?.firstOrNull { it.date == date } ?: return@launch
             val kinds = kotlinx.coroutines.withTimeoutOrNull(2000) { prs.first { date in it } }?.get(date).orEmpty()
             val count = clean.core.recordCount(workout, kinds)
-            if (count > 0 && notice === first) notice = Notice("$name saved · ${shortNumber(count)} PR${if (count == 1.0) "" else "s"}", "View", first.onAction)
+            if (count > 0 && notice === first) notice = Notice("$name saved, ${shortNumber(count)} PR${if (count == 1.0) "" else "s"}$left", "View", first.onAction)
         }
     }
 
@@ -1415,6 +1468,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         private set
     var undoUntil by mutableStateOf(0L)
         private set
+    /** How long the bar stays after the last step: [UNDO_MILLIS], or longer with a screen reader or switch access running (audit AI-6, [Platform.accessibilityTimeoutMillis]). */
+    var undoSpan by mutableStateOf(UNDO_MILLIS)
+        private set
+    private fun restartUndoClock() {
+        undoSpan = platform.accessibilityTimeoutMillis(UNDO_MILLIS).coerceAtLeast(UNDO_MILLIS)
+        undoUntil = currentMillis() + undoSpan
+    }
 
     /**
      * Says [text] with an Undo that runs [undo]; the old value it puts back is kept in memory by the caller. A step taken while the bar
@@ -1423,13 +1483,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun say(text: String, expire: () -> Unit = {}, undo: () -> Unit) {
         val step = UndoStep(text, undo, expire)
         undos = undos?.plus(step) ?: Undos(step)
-        undoUntil = currentMillis() + UNDO_MILLIS
+        restartUndoClock()
+        platform.announce("$text. Undo available")
     }
 
     /** The Undo button: every step in the bar is taken back, newest first. */
     fun takeBack() {
         val all = undos ?: return
         buzz(Haptic.Reject)
+        // B2 (Q3): in a running workout each tap takes back only the newest step; the older ones stay on the bar, with the 8 s starting again.
+        if (draft != null && all.steps.size > 1) {
+            undos = all.withoutNewest()
+            restartUndoClock()
+            all.undoNewest()
+            return
+        }
         undos = null
         all.undoAll()
     }
@@ -1729,7 +1797,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             activeId.filterNotNull().collectLatest { id ->
                 adopted.first { it }
                 val goal = "goal.week:$id"
-                suspend fun rows() = buildWorkouts(dao.rowsNow(id).map { it.toRow() })
+                // SP-2: the three marks are almost always set; then the history is not read or built at all (it was, on Main, at every start and profile switch).
+                if (dao.get(goal) != null && dao.get("glint.seen:$id") != null && dao.get("reward.seen:$id") != null) return@collectLatest
+                suspend fun rows() = withContext(Dispatchers.Default) { buildWorkouts(dao.rowsNow(id).map { it.toRow() }) }
                 val all = rows()
                 val today = LocalDate.now()
                 val fixed = targetsOrDefault(decodeTargets(dao.get(goal)), all, today)
@@ -1755,6 +1825,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             snapshotFlow { loaded }.first { it }
             activeId.filterNotNull().collect { welcoming = welcomeDue(it) }
         }
+        // Workouts deleted more than 30 days ago are dropped from the record (B10).
+        viewModelScope.launch { activeId.filterNotNull().collect { runCatching { repo.recentlyDeleted(it) } } }
         viewModelScope.launch {
             if (dao.profilesNow().isEmpty()) switchTo(repo.createProfile("Me"))
             else if (dao.get("active") == null) switchTo(dao.profilesNow().first().id)
@@ -1991,6 +2063,54 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     // --- Profiles ---
 
     fun switchTo(id: Long) = viewModelScope.launch { dao.put(Kv("active", id.toString())) }
+
+    /** The question shown while a workout runs and another profile is chosen (see [requestSwitch]); null when none is asked. */
+    var switchAsk by mutableStateOf<SwitchAsk?>(null)
+
+    /** Switches to [id]; with a workout running it asks first instead (B10, Q17), so the rest, the notification and the draft never end up on the wrong profile. */
+    fun requestSwitch(id: Long) {
+        val from = profile.value
+        val to = profiles.value.firstOrNull { it.id == id }
+        val running = draft
+        if (from == null || to == null || from.id == to.id || running == null) { switchTo(id); return }
+        viewModelScope.launch {
+            val why = when {
+                from.unit != to.unit -> "${to.name} counts weights in ${to.unit} and ${from.name} in ${from.unit}, so the weights typed so far would change meaning"
+                dao.get("draft:${to.id}") != null -> "${to.name} has a workout running already"
+                else -> null
+            }
+            switchAsk = SwitchAsk(from, to, running.name, why)
+        }
+    }
+
+    /** Switch and discard: the running workout and its rest are thrown away (no Undo: it was asked), then the profile changes. */
+    fun switchDiscard() {
+        val ask = switchAsk ?: return
+        switchAsk = null
+        cancelWorkout(undoable = false)
+        switchTo(ask.to.id)
+    }
+
+    /** Switch and bring: the running workout (and its rest) moves to the other profile, written there before the old copy is removed. */
+    fun switchBring() {
+        val ask = switchAsk ?: return
+        switchAsk = null
+        val moving = draft
+        if (moving == null) { switchTo(ask.to.id); return }
+        val end = restEnd
+        val total = restTotal
+        viewModelScope.launch {
+            // Written under the new profile first, so a stop half way leaves the workout in at least one place.
+            draftLock.withLock { dao.put(Kv("draft:${ask.to.id}", moving.toJson())) }
+            putDraft(null)
+            startRest(0)
+            dao.put(Kv("active", ask.to.id.toString()))
+            if (end != null && end > currentMillis()) {
+                withTimeoutOrNull(3_000) { snapshotFlow { draft }.first { it != null } }
+                clock.resume(end, total)
+            }
+        }
+    }
     /** A profile made from Switch profile, already named: its welcome starts at the next question (kv `named:<id>`). */
     /**
      * Writes [import] into [profileId] and says so. Run here and not in the page's scope, and not to be cancelled once started, so leaving Settings
@@ -1999,15 +2119,17 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
      */
     fun importWorkouts(profileId: Long, import: WorkoutImport, then: () -> Unit = {}): Job {
         if (importRunning) { message = "An import is already running"; return viewModelScope.launch { } }
-        val run = ImportSheet.Progress("Adding ${plural(import.workouts, "workout")}", clean.app.data.ImportStep.SAVING, null)
+        val run = ImportSheet.Progress("Adding ${plural(import.workouts, "workout")}", clean.app.data.ImportStep.READING, null).also { it.workouts = import.workouts }
         importSheet = run
         return viewModelScope.launch {
             try {
-                withContext(NonCancellable) {
-                    repo.commit(profileId, import, progress = { step, f ->
-                        run.step = step
-                        run.fraction = when (step) { clean.app.data.ImportStep.SAVING -> 0.7f * f; clean.app.data.ImportStep.NUMBERING -> 0.7f + 0.15f * f; else -> 0.85f }
-                    })
+                // Reading file, Checking, Saving N workouts are shown for at least 0.7 s (B5 follow-up); the save itself runs at once, unslowed.
+                run.paced(700) { report ->
+                    withContext(NonCancellable) {
+                        repo.commit(profileId, import, progress = { step, f ->
+                            report(step, when (step) { clean.app.data.ImportStep.SAVING -> 0.7f * f; clean.app.data.ImportStep.NUMBERING -> 0.7f + 0.15f * f; else -> 0.85f })
+                        })
+                    }
                 }
                 run.step = clean.app.data.ImportStep.RECORDS
                 run.fraction = 0.85f
@@ -2061,14 +2183,43 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         }
     }
 
+    /** Whether another profile already has [name] (case ignored, spaces at the ends ignored): two profiles with one name cannot be told apart in a list or a backup folder (B10, IP-20). */
+    fun profileNameTaken(name: String, exceptId: Long? = null): Boolean = nameClash(name, profiles.value, exceptId)
+
+    /** What a profile holds, said in the Switch profile list and before it is deleted (B10, IP-20). */
+    class ProfileSummary(val workouts: Int, val weighIns: Int, val templates: Int, val last: String?)
+
+    suspend fun profileSummary(id: Long): ProfileSummary {
+        val dates = dao.datesNow(id)
+        return ProfileSummary(dates.size, dao.measurementsNow(id).count { it.file == "weight.csv" }, dao.templatesNow(id).size, dates.maxOrNull())
+    }
+
+    /** The "Back up this profile" and "Back up first" buttons: this profile's backup into the chosen folder, said in a notice. */
+    fun backUpProfile(id: Long) {
+        val name = profiles.value.firstOrNull { it.id == id }?.name ?: return
+        viewModelScope.launch {
+            val why = try { platform.backupProfile(id) } catch (e: Exception) { e.message ?: "The backup could not be made" }
+            notice = if (why == null) Notice("Backed up $name") else Notice("Backup failed. ${why.trimEnd('.')}.")
+        }
+    }
+
     fun createProfile(name: String) = viewModelScope.launch {
+        val name = name.trim()
+        if (name.isEmpty()) return@launch
+        if (nameClash(name, dao.profilesNow())) { message = "$name already exists"; return@launch }
         val id = repo.createProfile(name)
         dao.put(Kv("named:$id", "on"))
-        switchTo(id)
+        requestSwitch(id)
     }
     /** Whether [id] was given its name when it was made, so the welcome does not ask it again. */
     fun namedAtCreation(id: Long): Boolean = kv.value["named:$id"] != null
     fun update(profile: Profile) = viewModelScope.launch { dao.update(profile) }
+    fun setProfileName(id: Long, name: String) = viewModelScope.launch {
+        if (nameClash(name, dao.profilesNow(), id)) { message = "${name.trim()} already exists"; return@launch }
+        dao.setProfileName(id, name)
+    }
+    fun setProfileUnit(id: Long, unit: String) = viewModelScope.launch { dao.setProfileUnit(id, unit) }
+    fun setProfileHeight(id: Long, heightCm: Double?) = viewModelScope.launch { dao.setProfileHeight(id, heightCm) }
     fun deleteProfile(id: Long) = viewModelScope.launch {
         val other = profiles.value.firstOrNull { it.id != id } ?: return@launch
         if (activeId.value == id) dao.put(Kv("active", other.id.toString()))
@@ -2617,6 +2768,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     fun onStarted() {
         clock.started = true
+        permissionChecks++
         refreshToday()
         refreshSteps()
         syncAlerts()
@@ -2798,13 +2950,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         val current = draft ?: return
         val blocks = current.blocks.toMutableList()
         val ticked = changed != null && changed.items.count { it is DraftSet && it.done } > block.items.count { it is DraftSet && it.done }
+        // B2 WO-8: a set un-ticked starts over (no tick time); un-ticking the latest one stops the rest it started and the "since last set" clock goes back to the one before.
+        val unticks = if (changed == null || changed.items.size != block.items.size) emptyList() else block.items.indices.filter { i ->
+            (block.items[i] as? DraftSet)?.done == true && (changed.items[i] as? DraftSet)?.done == false
+        }
         @Suppress("NAME_SHADOWING")
         // A set just ticked keeps when it was, so a later change to the card can find it and count its rest from then.
-        val changed = if (!ticked || changed == null) changed else changed.copy(items = changed.items.mapIndexed { i, it ->
+        val changed = (if (!ticked || changed == null) changed else changed.copy(items = changed.items.mapIndexed { i, it ->
             if (it is DraftSet && it.done && it.ticked == 0L && (block.items.getOrNull(i) as? DraftSet)?.done != true) it.copy(ticked = currentMillis()) else it
-        })
+        })).let { c -> if (unticks.isEmpty() || c == null) c else c.copy(items = c.items.mapIndexed { i, it -> if (i in unticks && it is DraftSet) it.copy(ticked = 0) else it }) }
         if (changed == null) blocks.removeAt(index) else blocks[index] = changed
-        var after = current.copy(blocks = blocks, lastDoneMillis = if (ticked) currentMillis() else current.lastDoneMillis)
+        val latest = current.blocks.flatMap { it.items }.filterIsInstance<DraftSet>().filter { it.done }.maxOfOrNull { it.ticked } ?: 0L
+        val stopsRest = !ticked && latest > 0 && unticks.any { (block.items[it] as DraftSet).ticked == latest } &&
+            blocks.flatMap { it.items }.filterIsInstance<DraftSet>().none { it.done && it.ticked == latest }
+        var after = current.copy(blocks = blocks, lastDoneMillis = if (ticked) currentMillis() else if (stopsRest) blocks.flatMap { it.items }.filterIsInstance<DraftSet>().filter { it.done && it.ticked > 0 }.maxOfOrNull { it.ticked } else current.lastDoneMillis)
+        if (stopsRest) startRest(0)
         // A set just ticked starts the rest, unless the turn now goes to the other exercise of a superset.
         val partner = nextBlock(after)?.takeIf { it != index && block.superset != null && after.blocks.getOrNull(it)?.superset == block.superset }
         if (ticked && changed != null && partner == null) {
@@ -2816,13 +2976,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 val name = justDone.exercise ?: block.exercise
                 val kg = parseNumber(justDone.weight)?.let { toKg(it, unitOf(name)) }
                 if (kg != null && loadTypeOf(name) == LoadType.NORMAL && farAboveBest(kg, sessionsIn(allWorkouts.value, name))) say("That weight is far above your best") { putDraft(current) }
+                // B2: and with no history to compare with, a weight no one lifts (1000 kg or more) is a slip too.
+                else if (kg != null && loadTypeOf(name) != LoadType.CARDIO && kg >= ABSURD_KG) say("That weight looks very high") { putDraft(current) }
             }
             val seconds = if (at == null) restFor(block.exercise) else restAfter(changed, at)
             startRest(seconds)
             if (at != null && seconds > 0) after = after.copy(blocks = after.blocks.toMutableList().also { list ->
                 list[index] = changed.copy(items = changed.items.toMutableList().also { it[at] = (it[at] as DraftSet).copy(rest = seconds) })
             })
-        } else if (!ticked && changed != null && partner == null) after = restFollows(current, after, index, block, changed)
+        } else if (!ticked && !stopsRest && changed != null && partner == null) after = restFollows(current, after, index, block, changed)
         // A set or an exercise taken away can be put back for a few seconds.
         if (changed == null) say("Exercise removed") { putDraft(current) }
         else if (changed.items.count { it is DraftSet } < block.items.count { it is DraftSet }) say("Set removed") { putDraft(current) }
@@ -2875,10 +3037,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         if (seconds <= 0) return false
         val blocks = newBlocksOf(d.counted().blocks.flatMap { runsOf(it) })
         if (blocks.isEmpty()) return false
+        // Another workout starting then would merge with this one (KB-2): the page stays open to pick another time.
+        if (correctionClashes()) { message = "A workout already starts at that time"; return false }
         correctionFrom = null
         correction = null
         viewModelScope.launch {
-            repo.correctWorkout(id, from, date, d.name.ifBlank { "Workout" }, seconds, blocks, d.note)
+            if (!repo.correctWorkout(id, from, date, d.name.ifBlank { "Workout" }, seconds, blocks, d.note)) {
+                message = "A workout already starts at that time"
+                return@launch
+            }
             // The tag goes with the workout to its new start.
             if (from != date) dao.remove("tag:$id:$from")
             if (d.tag.isEmpty()) dao.remove("tag:$id:$date") else dao.put(Kv("tag:$id:$date", d.tag))
@@ -2888,6 +3055,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
             platform.refreshWidgets()
         }
         return true
+    }
+
+    /** Whether the correction's start is the start of another workout than the one it was opened from. */
+    fun correctionClashes(): Boolean {
+        val d = correction ?: return false
+        val date = d.pastDate ?: return false
+        return date != d.editOf && allWorkouts.value.any { it.date == date }
     }
 
     /** A correction's sets as saved: each one that holds what its exercise logs counts as done, the others are left out. */
@@ -3004,8 +3178,11 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** Makes a program and returns its id; the first one is not made current. */
     suspend fun createProgram(name: String, author: String = "", source: String = "", description: String = "", notes: String = "", colour: String = ""): Long? =
-        // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
-        activeId.value?.let { dao.insert(ProgramEntity(profileId = it, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })) }
+        activeId.value?.let { dao.insert(newProgram(it, name, author, source, description, notes, colour)) }
+
+    // A program with no colour chosen gets the next of the theme's chart colours (an index; see `programColour`).
+    private fun newProgram(profile: Long, name: String, author: String, source: String, description: String, notes: String, colour: String) =
+        ProgramEntity(profileId = profile, name = name, author = author, source = source, description = description, notes = notes, colour = colour.ifEmpty { (1 + programs.value.size % 4).toString() })
 
     /** Changes a program's own fields. */
     fun updateProgram(program: TrainingProgram) = viewModelScope.launch {
@@ -3029,26 +3206,25 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         }
     }
 
+    /** Room does not start two writes in the order they were asked, and a move reads the order the one before it left: every program change takes this lock in turn (a Mutex is first come, first served). */
+    private val programLock = Mutex()
+
     /** Moves the program's template [id] to place [to] of the order. */
     fun moveInProgram(programId: Long, id: Long, to: Int) = viewModelScope.launch {
-        val all = templates.value
-        val before = membersOf(all.map { it.row() }, programId)
-        for (r in reordered(all.map { it.row() }, programId, id, to)) if (before.firstOrNull { it.id == r.id }?.position != r.position) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = r.position)).join() }
+        val profile = activeId.value ?: return@launch
+        programLock.withLock { repo.reorderProgram(profile, programId, id, to) }
     }
 
     /** Takes the copy [id] out of its program, and closes the gap in the order. */
     fun removeFromProgram(id: Long) = viewModelScope.launch {
-        val all = templates.value
-        val gone = all.firstOrNull { it.id == id && it.programId != 0L } ?: return@launch
-        dao.deleteTemplate(id)
-        membersOf(all.map { it.row() }, gone.programId).filter { it.id != id }.forEachIndexed { i, r -> if (r.position != i) all.firstOrNull { it.id == r.id }?.let { save(it.copy(position = i)).join() } }
+        val profile = activeId.value ?: return@launch
+        programLock.withLock { repo.removeFromProgram(profile, id) }
     }
 
     /** Deletes a program and its copies; the plain templates stay. */
     fun deleteProgram(id: Long) = viewModelScope.launch {
-        if (currentProgram.value?.id == id) setCurrentProgram(null)
-        dao.deleteProgramTemplates(id)
-        dao.deleteProgram(id)
+        val profile = activeId.value ?: return@launch
+        programLock.withLock { repo.deleteProgram(profile, id) }
     }
 
     /** The program [id] as a file to share: its fields and templates with exercises, sets and reps, no weights. Null when it is gone. */
@@ -3064,11 +3240,9 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     /** Makes a program from a file [readProgramFile] read (a [ProgramFileException] says why it cannot be read); not current. Returns the new program's id. */
     suspend fun importProgram(file: SharedProgram): Long? {
         val profile = activeId.value ?: return null
-        val id = createProgram(file.name, file.author, file.source, file.description, file.notes, file.colour) ?: return null
-        file.templates.forEachIndexed { i, t ->
-            dao.insert(TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), programId = id, position = i, programNote = t.note))
-        }
-        return id
+        val made = newProgram(profile, file.name, file.author, file.source, file.description, file.notes, file.colour)
+        val templates = file.templates.mapIndexed { i, t -> TemplateEntity(profileId = profile, name = t.name, blocks = Template(0, t.name, t.blocks).blocksJson().toString(), position = i, programNote = t.note) }
+        return programLock.withLock { repo.importProgram(profile, made, templates) }
     }
 
     /**
@@ -3092,12 +3266,7 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         var name = "${program.name} copy"
         var n = 2
         while (programs.value.any { it.name == name }) name = "${program.name} copy ${n++}"
-        val made = createProgram(name, program.author, program.source, program.description, program.notes) ?: return null
-        val have = dao.templatesNow(profile)
-        membersOf(templates.value.map { it.row() }, id).forEachIndexed { i, r ->
-            have.firstOrNull { it.id == r.id }?.let { dao.insert(it.copy(id = 0, folder = "", programId = made, copyOf = it.id, position = i)) }
-        }
-        return made
+        return programLock.withLock { repo.copyProgram(profile, id, newProgram(profile, name, program.author, program.source, program.description, program.notes, "")) }
     }
 
     fun saveAsTemplate(workout: Workout) {
@@ -3106,8 +3275,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     }
     fun deleteTemplate(id: Long) = viewModelScope.launch {
         val template = templates.value.firstOrNull { it.id == id }
-        dao.deleteTemplate(id)
-        if (template != null) say("Template deleted") { save(template) }
+        val profile = activeId.value
+        // B10 gap (2026-12-21): a plain template also waits 30 days in Recently deleted; Undo takes it back out of there.
+        if (profile != null) repo.deleteTemplateKept(profile, id) else dao.deleteTemplate(id)
+        if (template != null) say("Template deleted") { viewModelScope.launch { if (profile == null || !repo.restoreDeletedTemplate(profile, id)) save(template) } }
     }
 
     /** The workout names with no template yet, to choose from, the one trained most recently first. */
@@ -3132,6 +3303,21 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
 
     /** A workout as a template, for sending to someone or saving. */
     fun templateFrom(workout: Workout) = templateOf(workout, 0)
+
+    /**
+     * A file another app handed over: a templates file goes to the Workout sheet's import, a CSV or a zip (Strong's export, a backup) to Settings' import,
+     * as if picked there (AI-3: the same on Android and iPhone).
+     */
+    fun receiveSharedFile(file: String, templates: Boolean) {
+        if (templates) {
+            stack.clear()
+            openWorkoutSheet()
+            sharedFile = file
+        } else {
+            sharedImport = file
+            if (!welcoming) { settingsPage = PAGE_TRANSFER; stack.clear(); open(Screen.Settings) }
+        }
+    }
 
     /** A templates file handed to the app by another one (a shared file opened with Clean), waiting to be looked at. */
     var sharedFile by mutableStateOf<String?>(null)
@@ -3202,14 +3388,15 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
      * be running meanwhile: its sets and notes as cards, its name, note, start and end to change, and Save puts the corrected
      * workout in its place. It is then written the way Clean writes a workout, so rest-timer rows from Strong are not carried over.
      */
-    fun editWorkout(workout: Workout) {
+    fun editWorkout(workout: Workout, focus: Pair<Int, Int>? = null) {
+        correctionFocus = focus
         val blocks = workout.blocks.map { b ->
             val unit = unitOf(b.exercise)
             val type = loadTypeOf(b.exercise)
             fun draftSet(item: SetItem) = when (type) {
                 LoadType.CARDIO -> DraftSet(item.type, item.distance?.let { shortNumber(it / 1000) }.orEmpty(), item.seconds?.let { shortNumber(it / 60) }.orEmpty(), true, rpe = item.row.rpe)
-                LoadType.TIMED -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.seconds?.let { shortNumber(it) }.orEmpty(), true, rpe = item.row.rpe)
-                else -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.reps?.toString().orEmpty(), true, rpe = item.row.rpe)
+                LoadType.TIMED -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.seconds?.let { shortNumber(it) }.orEmpty(), true, rpe = item.row.rpe, keptKg = item.weight.takeIf { unit == "lb" })
+                else -> DraftSet(item.type, item.weight?.let { entryWeight(it, unit) }.orEmpty(), item.reps?.toString().orEmpty(), true, rpe = item.row.rpe, keptKg = item.weight.takeIf { unit == "lb" })
             }
             if (b.paired) {
                 // Every round has both halves in the card: one that was not done is an empty, unticked place, which is never saved.
@@ -3236,10 +3423,26 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         open(Screen.Correct)
     }
 
+    /** Round 63 (WO-23): the card and row the Correct page opens on, with the pad on its weight (a tap on a set of the workout's page); taken once by the page. */
+    var correctionFocus: Pair<Int, Int>? = null
+
     /** How many sets not ticked yet hold what their exercise logs (`isValidSet`): what finishing asks about. */
     fun validUnfinished(d: Draft): Int = d.blocks.sumOf { b ->
         b.items.count { it is DraftSet && !it.done && isValidSet(loadTypeOf(it.exercise ?: b.exercise), it.weight, it.reps) }
     }
+
+    /** The sets [validUnfinished] counts, as card name and the set's place among the card's sets, in workout order (B2 WO-19: the Finish dialog names them). */
+    fun unfinishedSets(d: Draft): List<Pair<String, Int>> = d.blocks.flatMap { b ->
+        var number = 0
+        b.items.mapNotNull { item ->
+            if (item !is DraftSet) return@mapNotNull null
+            number++
+            if (!item.done && isValidSet(loadTypeOf(item.exercise ?: b.exercise), item.weight, item.reps)) (item.exercise ?: b.exercise) to number else null
+        }
+    }
+
+    /** How many sets are not done, with numbers or without: what saving the workout as it is leaves out. */
+    fun notDoneSets(d: Draft): Int = d.blocks.sumOf { b -> b.items.count { it is DraftSet && !it.done } }
 
     /** Ticks every set [validUnfinished] counts, as ticking it would (its rest length is kept for the export), but without starting a rest. */
     fun completeUnfinished() {
@@ -3379,6 +3582,10 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
     fun undoFinish() { viewModelScope.launch { if (reopenFinished()) resumeWorkout() } }
 
     /** The blocks a workout's cards are saved as: the ticked sets and the notes, a left and right run as rounds (see [pairedBlocks]). */
+    /** The set's weight in kilograms: the stored one while its box still reads as that (KB-14), else what was typed. */
+    private fun weightKgOf(item: DraftSet, unit: String): Double? =
+        item.keptKg?.takeIf { item.weight == entryWeight(it, unit) } ?: parseNumber(item.weight)?.let { toKg(it, unit) }
+
     private fun newBlocksOf(runs: List<DraftBlock>): List<NewBlock> {
         // Strong stopped writing a row for each rest; Clean writes them only when asked to (Settings, Data).
         val restRows = options.value["export.rest"] == "on"
@@ -3388,8 +3595,8 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
                 when (loadTypeOf(b.exercise)) {
                     // The two boxes are kilometres and minutes for cardio, weight and seconds for a timed hold.
                     LoadType.CARDIO -> NewSet(item.type, distanceMeters = parseNumber(item.weight)?.times(1000), seconds = parseNumber(item.reps)?.times(60), rpe = item.rpe)
-                    LoadType.TIMED -> NewSet(item.type, parseNumber(item.weight)?.let { toKg(it, unit) }, seconds = parseNumber(item.reps), rpe = item.rpe)
-                    else -> NewSet(item.type, parseNumber(item.weight)?.let { toKg(it, unit) }, item.reps.trim().toIntOrNull(), rpe = item.rpe)
+                    LoadType.TIMED -> NewSet(item.type, weightKgOf(item, unit), seconds = parseNumber(item.reps), rpe = item.rpe)
+                    else -> NewSet(item.type, weightKgOf(item, unit), item.reps.trim().toIntOrNull(), rpe = item.rpe)
                 },
             ) + if (restRows && item.rest > 0) listOf(NewRest(item.rest)) else emptyList()
         }
@@ -3530,10 +3737,36 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         // The rows are kept in memory, as they were stored, for the few seconds the delete can be taken back.
         if (rows.isNotEmpty()) say("Workout deleted") {
             viewModelScope.launch {
-                if (!repo.restoreWorkout(id, rows)) return@launch
+                if (!repo.restoreDeleted(id, rows.first().date)) return@launch
                 platform.refreshWidgets()
+                loadDeleted()
             }
         }
+    }
+
+    /** The active profile's recently deleted workouts, for the page (see [loadDeleted]). */
+    var deleted by mutableStateOf<List<clean.app.data.DeletedWorkout>>(emptyList())
+        private set
+
+    /** The active profile's recently deleted templates, for the same page. */
+    var deletedTemplates by mutableStateOf<List<clean.app.data.DeletedTemplate>>(emptyList())
+        private set
+
+    fun loadDeleted() { viewModelScope.launch { deleted = activeId.value?.let { repo.recentlyDeleted(it) }.orEmpty(); deletedTemplates = activeId.value?.let { repo.recentlyDeletedTemplates(it) }.orEmpty() } }
+
+    /** Restore a template on the page. */
+    fun restoreDeletedTemplate(id: Long) = viewModelScope.launch {
+        val profile = activeId.value ?: return@launch
+        message = if (repo.restoreDeletedTemplate(profile, id)) "Template restored" else "That template is gone"
+        loadDeleted()
+    }
+
+    /** Restore on the page: the workout is back in the history with its tag and gym; a workout that now starts at that time stops it, and the page says so. */
+    fun restoreDeleted(date: String) = viewModelScope.launch {
+        val id = activeId.value ?: return@launch
+        if (repo.restoreDeleted(id, date)) { platform.refreshWidgets(); message = "Workout restored" }
+        else message = "A workout already starts at that time, so this one was not restored"
+        loadDeleted()
     }
 
     /** What a tap on a home-screen widget asks for: `start`, `week`, `last`, `calendar`, `workout`, `weight` or `template:<id>`. */
@@ -3625,3 +3858,13 @@ class AppModel(val platform: Platform, private val saved: SavedStateHandle) : Vi
         else dao.insertFiles(listOf(MeasurementFileEntity(profileId = id, name = file, header = if (unit.isEmpty()) label else "$label ($unit)")))
     }
 }
+
+/** The flow of what [query] gives for the profile [this] names ([empty] for none), starting again from [empty] whenever the profile changes, so one profile's list is never shown as another's. */
+fun <T> Flow<Long?>.perId(empty: T, query: (Long) -> Flow<T>): Flow<T> =
+    flatMapLatest { id -> if (id == null) flowOf(empty) else flow { emit(empty); emitAll(query(id)) } }
+
+/** Whether a handed-over file named [name] is a templates file (JSON); anything else is history to import. */
+fun isTemplatesFile(name: String?): Boolean = name?.endsWith(".json", ignoreCase = true) == true
+
+/** Whether a profile other than [exceptId] already has [name] (case ignored, spaces at the ends ignored), B10. */
+fun nameClash(name: String, profiles: List<clean.app.data.Profile>, exceptId: Long? = null): Boolean = profiles.any { it.id != exceptId && it.name.trim().equals(name.trim(), ignoreCase = true) }

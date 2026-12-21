@@ -459,7 +459,7 @@ fun PhotosScreen(model: AppModel, first: PhotoFilter = PhotoFilter.ALL) {
                     item(key = "day-${day.day}") {
                         Column(Modifier.padding(start = Space.l, end = Space.l, top = Space.xl, bottom = Space.s)) {
                             SectionTitle(prettyDay(day.day))
-                            val quiet = listOfNotNull(agoText(day.day, today), weighIns[day.day]?.let { model.weightText(it) }).joinToString(" · ")
+                            val quiet = listOfNotNull(agoText(day.day, today), weighIns[day.day]?.let { model.weightText(it) }).joinToString(", ")
                             Text(quiet, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -539,7 +539,7 @@ fun PhotoScreen(model: AppModel, name: String, filter: PhotoFilter) {
                 IconButton(onClick = { menu = 1 }) { Icon(CleanIcons.More, "Photo options", tint = PHOTO_INK) }
             }
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(PHOTO_BAR).navigationBarsPadding().padding(horizontal = Space.l, vertical = Space.m)) {
-                Text("${prettyDay(photo.day)} · ${photo.label}", color = PHOTO_INK, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("${prettyDay(photo.day)}, ${photo.label}", color = PHOTO_INK, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(all.lastOrNull()?.let { afterFirstText(it.day, photo.day) }.orEmpty(), color = PHOTO_QUIET, style = MaterialTheme.typography.bodyMedium)
                     weighIns[photo.day]?.let { kg ->
@@ -619,10 +619,10 @@ fun PhotoCompareScreen(model: AppModel, asked: Pose?) {
                 change?.let { if (abs(it) < 0.05) "Body weight unchanged" else "Body weight ${if (it > 0) "+" else "−"}${model.weightText(abs(it))}" },
             )
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.l), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(apart, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(apart, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 if (before != null && after != null) {
                     Text(
-                        "${model.weightText(before)} → ${model.weightText(after)}" + (change?.let { " · ${if (abs(it) < 0.05) "no change" else (if (it > 0) "+" else "−") + model.weightText(abs(it))}" } ?: ""),
+                        "${model.weightText(before)} → ${model.weightText(after)}" + (change?.let { ", ${if (abs(it) < 0.05) "no change" else (if (it > 0) "+" else "−") + model.weightText(abs(it))}" } ?: ""),
                         Modifier.minTouch().clickable { model.open(Screen.MeasurementDetail("weight.csv")) }.padding(vertical = Space.m),
                         color = MaterialTheme.colorScheme.primary,
                     )

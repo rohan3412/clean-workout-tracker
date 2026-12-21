@@ -128,14 +128,14 @@ class AuditRound8InsightsTest {
         openPage(Screen.Trends)
         see("One point a week")
         assertEquals("the page's explanation, once", 1, count("Dashed: this week so far"))
-        see("Last 4 weeks · average")
+        see("Last 4 weeks, average")
         assertEquals("the old plain rows are gone", 0, count("Average", exact = true))
         // Further down, past the first charts, the explanation is not said again under them.
         val lists = compose.onAllNodes(SemanticsMatcher("lazy list") { it.config.contains(SemanticsActions.ScrollToIndex) }, useUnmergedTree = true).fetchSemanticsNodes()
         compose.runOnIdle { for (list in lists) runCatching { list.config[SemanticsActions.ScrollToIndex].action!!.invoke(4) } }
         compose.waitForIdle(); compose.mainClock.advanceTimeBy(600); compose.waitForIdle()
         assertEquals("not under each chart", 0, count("Dashed: this week so far"))
-        assertTrue("a headline further down", count("Last 4 weeks · average") > 0)
+        assertTrue("a headline further down", count("Last 4 weeks, average") > 0)
         val texts = compose.onAllNodes(SemanticsMatcher("t") { it.config.contains(SemanticsProperties.Text) }, useUnmergedTree = true).fetchSemanticsNodes()
         assertTrue(texts.isNotEmpty())
     }
