@@ -75,6 +75,9 @@ object CleanIcons {
     val Check = line("Check", "M5 12.5 L10 17.5 L19 7")
     val More = line("More", "M11.1 5.5 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0", "M11.1 12 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0", "M11.1 18.5 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0")
     val Delete = line("Delete", "M4.5 7 H19.5", "M9.5 7 V4.8 H14.5 V7", "M6.5 7 L7.4 19.5 H16.6 L17.5 7", "M10.2 10.5 V16", "M13.8 10.5 V16")
+    /** [Delete] in two pieces, for the lid that opens (Touches.kt). */
+    val BinLid = line("BinLid", "M4.5 7 H19.5", "M9.5 7 V4.8 H14.5 V7")
+    val BinBody = line("BinBody", "M6.5 7 L7.4 19.5 H16.6 L17.5 7", "M10.2 10.5 V16", "M13.8 10.5 V16")
     val Share = line("Share", "M15.7 5.5 a2.3 2.3 0 1 0 4.6 0 a2.3 2.3 0 1 0 -4.6 0", "M3.7 12 a2.3 2.3 0 1 0 4.6 0 a2.3 2.3 0 1 0 -4.6 0", "M15.7 18.5 a2.3 2.3 0 1 0 4.6 0 a2.3 2.3 0 1 0 -4.6 0", "M8.1 10.9 L15.9 6.6", "M8.1 13.1 L15.9 17.4")
     val Back = line("Back", "M19 12 H5.5", "M11 6 L5 12 L11 18")
     val Forward = line("Forward", "M5 12 H18.5", "M13 6 L19 12 L13 18")

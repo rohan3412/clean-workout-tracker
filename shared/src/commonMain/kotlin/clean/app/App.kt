@@ -882,6 +882,19 @@ fun TabBar(model: AppModel, order: List<Tab>, modifier: Modifier, current: Tab =
         flash.value = null
     }
     val haptic = rememberHaptic()
+    // 2026-12-25 (he overrode "the dock does not answer"): a tab chosen by a tap sends a small light to it, once. Full only.
+    val lights = lightOn()
+    val light = remember { Animatable(1f) }
+    // Where the light comes from, and the slot it was last at.
+    val lightFrom = remember { order.indexOf(shownTab).let { intArrayOf(it, it) } }
+    val lightTo = order.indexOf(shownTab)
+    LaunchedEffect(lightTo) {
+        val from = lightFrom[1]
+        lightFrom[1] = lightTo
+        if (from == lightTo) return@LaunchedEffect
+        lightFrom[0] = from
+        if (lights && !touching && !dragging && from >= 0) { light.snapTo(0f); light.animateTo(1f, Motion.tabLight()) } else light.snapTo(1f)
+    }
     val look = LocalLook.current
     val dark = look.dark
     val capsule = if (dark) ComposeColor.White.copy(alpha = 0.12f) else ComposeColor.Black.copy(alpha = 0.07f)
@@ -913,6 +926,7 @@ fun TabBar(model: AppModel, order: List<Tab>, modifier: Modifier, current: Tab =
                         )
                     }
                 }
+                if (light.value < 1f) drawTabLight(light.value, (lightFrom[0] + 0.5f) * slot, (lightTo + 0.5f) * slot, look.orange)
             }
             // A slide along the dock is relative (round 30): it starts from the tab that was current, not the slot under the finger. The selection is that tab
             // plus the drag in slot widths, rounded and clamped, so nothing changes before half a slot, and the indicator follows the same position. A flick moves

@@ -757,7 +757,8 @@ private fun RunningBand(model: AppModel, draft: Draft) {
 @Composable
 private fun AddToWorkout(model: AppModel, exercise: String, draft: Draft) {
     val look = LocalLook.current
-    if (draft.holds(exercise)) {
+    // 2026-12-25: the + widens into the chip and back (Undo), the + turning as it goes.
+    Opening(draft.holds(exercise)) { held, turned -> if (held) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier.background(look.orange.copy(alpha = 0.16f), CircleShape).padding(horizontal = Space.m, vertical = Space.s)
                 .semantics(mergeDescendants = true) { contentDescription = "$exercise is in ${draft.name}" },
@@ -766,7 +767,7 @@ private fun AddToWorkout(model: AppModel, exercise: String, draft: Draft) {
             Icon(CleanIcons.Check, null, Modifier.size(16.dp), tint = look.orange)
             Text("Added", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = look.orange)
         }
-    } else GlassButton("Add $exercise to ${draft.name}", { model.addToRunning(exercise) }) { Icon(CleanIcons.Add, null, Modifier.size(18.dp)) }
+    } else GlassButton("Add $exercise to ${draft.name}", { model.addToRunning(exercise) }) { Icon(CleanIcons.Add, null, Modifier.size(18.dp).graphicsLayer { rotationZ = 90f * turned() }) } }
 }
 
 /**

@@ -221,6 +221,9 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     // Today's square fills in once when Home is shown again after a workout was finished.
     val fresh = remember { Animatable(1f) }
+    // 2026-12-25: then a ring leaves it and passes the trained days, once; every square is there from the first frame (he took the loading wave out in round 9).
+    val ripple = remember { Animatable(1f) }
+    val rippled = lightOn()
     val onHome = model.tab == Tab.Home && model.stack.isEmpty()
     if (tab == Tab.Home && !overlay) LaunchedEffect(model.freshDay, onHome, motion) {
         if (model.freshDay == null) return@LaunchedEffect
@@ -230,6 +233,7 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
         if (motion) {
             delay(250)
             fresh.animateTo(1f, Motion.freshDay())
+            if (rippled) { ripple.snapTo(0f); ripple.animateTo(1f, Motion.ripple()) }
         }
         model.freshDay = null
     }
@@ -254,7 +258,7 @@ fun ActivityBody(model: AppModel, tab: Tab, overlay: Boolean = false) {
         // The calendar is there whole from the first frame: no wave of squares coming in from the left (the user, round 9: "it should be fully loaded").
         val spot = rememberSpot()
         Box(spot.modifier.then(if (overlay) Modifier else Modifier.nestedScroll(SwallowSideways))) {
-            Calendar(model, values, byDay, today, first, palette, scroll, null, live = !overlay, fresh = { fresh.value }) { day -> model.open(Screen.Calendar(day.toString())) }
+            Calendar(model, values, byDay, today, first, palette, scroll, null, live = !overlay, fresh = { fresh.value }, ripple = { ripple.value }) { day -> model.open(Screen.Calendar(day.toString())) }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
@@ -623,7 +627,7 @@ fun weekSpoken(monday: LocalDate, today: LocalDate, byDay: Map<String, List<Work
 @Composable
 private fun Calendar(
     model: AppModel, values: Map<LocalDate, Double>, byDay: Map<String, List<Workout>>, today: LocalDate, first: LocalDate?, palette: List<Color>, scroll: ScrollState,
-    wave: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null, live: Boolean = true, fresh: () -> Float = { 1f }, onTap: (LocalDate) -> Unit,
+    wave: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null, live: Boolean = true, fresh: () -> Float = { 1f }, ripple: () -> Float = { 1f }, onTap: (LocalDate) -> Unit,
 ) {
     val tap by rememberUpdatedState(onTap)
     val tick = rememberTick()
@@ -742,10 +746,11 @@ private fun Calendar(
                         // Today's square, once, after a workout was finished: it grows from 60 % and its colour eases in from the empty square's.
                         val filled = if (at == todayAt && value > 0) fresh() else 1f
                         val target = if (value <= 0 || max <= 0) empty else palette[(ceil(value / max * 4).toInt() - 1).coerceIn(0, 3)]
-                        val color = (if (filled < 1f) lerp(empty, target, filled) else target).let { it.copy(alpha = it.alpha * came) }
+                        val lit = if (value > 0) rippleAt(ripple(), todayAt / 7 - week, abs(todayAt % 7 - day)) else 0f
+                        val color = (if (filled < 1f) lerp(empty, target, filled) else target).let { it.copy(alpha = it.alpha * came) }.let { if (lit > 0f) lerp(it, outline, 0.35f * lit) else it }
                         val full = Size(c - gap, c - gap)
-                        val shrink = if (came < 1f) 0.6f + 0.4f * came else 0.6f + 0.4f * filled
-                        val box = if (shrink >= 1f) full else Size(full.width * shrink, full.height * shrink)
+                        val shrink = (if (came < 1f) 0.6f + 0.4f * came else 0.6f + 0.4f * filled) + 0.14f * lit
+                        val box = if (shrink == 1f) full else Size(full.width * shrink, full.height * shrink)
                         val origin = Offset(week * c + gap / 2 + (full.width - box.width) / 2, top + day * c + gap / 2 + (full.height - box.height) / 2)
                         drawRoundRect(color, origin, box, CornerRadius(c * 0.2f))
                         if (at == todayAt) drawRoundRect(outline.copy(alpha = outline.alpha * came), origin, box, CornerRadius(c * 0.2f), style = Stroke(1.5.dp.toPx()))

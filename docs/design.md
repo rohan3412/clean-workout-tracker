@@ -1909,3 +1909,12 @@ Two rows at the end of Settings > Workout > Auto-fill, each opening a `Sheet` (t
 
 ## Past workout page: records are named badges at the set (v59; supersedes WO-22/WO-24 for PRs)
 Records are not folded into a "PR n" mark beside the exercise name. Each set carries its own badges under it, indented past the set number, each saying only its kind, with no "PR" on each (Rohan, 2026-12-21; the gold plaque already says it is a record): "Weight", "Reps", "1RM", "Set volume"; "Weight matched" in grey; "First: 1RM" outlined; program PRs keep their mark. Short words ("Wt") when the row is tight. The rest of B6's one-line-per-exercise calm stands.
+
+## Small touches from the three posts, stage 1 (2026-12-25, picked by Rohan from before and after pages; not run on a device)
+
+- **Two steps in performance mode.** `flourishOn()` (Full and Balanced) plays the small movements; `lightOn()` (Full only) plays what draws the most: the dock light and the calendar ripple. Light swaps at once. What a thing does never depends on the tier.
+- **The action bar is one capsule.** Holding an icon names it above the finger and sliding goes along the icons; letting go does the one under the finger, once, and off the capsule does nothing. Share widens into "Shared" (`Opening`). The delete question grows from the bin and answers only once it is fully open, so a double tap never deletes.
+- **`Opening`** is the one way a small control widens into another. The Library's plus becomes "Added" through it.
+- **The dock answers** (this replaces the decision of 2026-12-15): light lands on the tab chosen. **The calendar** brightens in a ring from today, once, after a finished workout.
+- **The rest's digits roll** when its time is changed. The "+15" that flies into the clock goes when the rest bar loses its buttons (Rohan, 2026-12-25).
+- **The bin's lid** opens with the finger over the last 25 dp before a swipe deletes.

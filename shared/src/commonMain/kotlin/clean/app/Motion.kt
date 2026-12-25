@@ -429,6 +429,28 @@ object Motion {
     /** The action bar's labelled row giving way to the Delete question and back: a quick cross-fade. */
     const val ACTION_SWAP = 150
     fun <T> actionSwap(): TweenSpec<T> = tween(scaled(ACTION_SWAP))
+    // The touches of 2026-12-25 (Touches.kt).
+    /** A control opening into its own words and closing again: + into "Added", Share into "Shared". */
+    const val WIDEN = 240
+    fun <T> widen(): TweenSpec<T> = tween(scaled(WIDEN), easing = Emphasized)
+    /** The Delete question growing out of the bin. */
+    const val ASK = 300
+    fun <T> ask(): TweenSpec<T> = tween(scaled(ASK), easing = Emphasized)
+    /** The pin up and in, then the line under it. */
+    const val PIN_FALL = 290
+    const val PIN_REST = 120
+    fun <T> pinFall(): TweenSpec<T> = tween(scaled(PIN_FALL), easing = LinearEasing)
+    fun <T> pinRest(): TweenSpec<T> = tween(scaled(PIN_REST), easing = LinearEasing)
+    /** A number travelling to where it belongs (last time's set into its boxes, "+15" into the clock); [index] is its turn, [FLY_STAGGER] apart. */
+    const val FLY = 240
+    const val FLY_STAGGER = 40
+    fun <T> fly(index: Int = 0): TweenSpec<T> = tween(scaled(FLY), delayMillis = scaled(FLY_STAGGER) * index, easing = Standard)
+    /** The ring that leaves today's square after a finished workout. */
+    const val RIPPLE = 700
+    fun <T> ripple(): TweenSpec<T> = tween(scaled(RIPPLE), easing = LinearEasing)
+    /** The light running to a dock tab and fading there. */
+    const val TAB_LIGHT = 900
+    fun <T> tabLight(): TweenSpec<T> = tween(scaled(TAB_LIGHT), easing = LinearEasing)
     /** iPhone press highlight (audit round 11, P-4): shows at once, fades out over this long once the finger is up. */
     const val HIGHLIGHT_FADE = 150
     fun <T> highlightFade(): TweenSpec<T> = tween(scaled(HIGHLIGHT_FADE), easing = LinearEasing)

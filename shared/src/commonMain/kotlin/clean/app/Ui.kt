@@ -654,6 +654,7 @@ fun SwipeRow(
     val rightNow by rememberUpdatedState(right)
     val hapticNow by rememberUpdatedState(haptic)
     val watchNow by rememberUpdatedState(LocalSwipeWatch.current)
+    val follows = flourishOn()
     val past = abs(offset.value) > threshold
     LaunchedEffect(past) { if (past) hapticNow?.let { buzz(it) } }
     Box(modifier.onSizeChanged { width = it.width }) {
@@ -665,7 +666,9 @@ fun SwipeRow(
                 val grow by animateFloatAsState(if (past) 1.25f else 1f, Motion.short(), label = "bin")
                 // Icon and word, so the meaning never rests on the colour.
                 if (open > 40.dp) Column(Modifier.graphicsLayer { scaleX = grow; scaleY = grow }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(action.icon, null, tint = action.color.readableOn())
+                    // The lid follows the finger over the last 25 dp before the line, so it is open where letting go deletes; a cut in Light and with animations off.
+                    if (action.icon === CleanIcons.Delete) BinIcon(action.color.readableOn()) { if (!follows) { if (abs(offset.value) > threshold) 1f else 0f } else (abs(offset.value) / threshold * 4.4f - 3.4f).coerceIn(0f, 1f) }
+                    else Icon(action.icon, null, tint = action.color.readableOn())
                     if (open > 72.dp) Text(action.word, style = MaterialTheme.typography.labelSmall, color = action.color.readableOn(), maxLines = 1)
                 }
             }

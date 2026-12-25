@@ -157,7 +157,7 @@ class Round62ActionBarTest {
         deleted = 0; tick = 0
         compose.setContent {
             CleanTheme(resolveLook(), 1f) {
-                CompositionLocalProvider(LocalMotion provides motion) {
+                CompositionLocalProvider(clean.app.platform.LocalPlatform provides (androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>() as CleanApplication).platform, LocalMotion provides motion) {
                     Surface { Column { ActionBar("Do again", {}, {}, {}, tick, { deleted++ }, "Delete workout?") } }
                 }
             }

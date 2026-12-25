@@ -40,6 +40,8 @@ import androidx.compose.runtime.remember
 import clean.app.ui.theme.orange
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -198,7 +200,7 @@ internal fun rememberRestLeft(end: Long?, totalMillis: Long, now: Long, steps: I
 
 /** The bar itself, with E14's swipe: down follows the finger with resistance, then either hides it or springs back. [kept] is the rest's end and its length in seconds. */
 @Composable
-internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (Int) -> Unit, onSkip: () -> Unit, onHide: () -> Unit, onOptions: () -> Unit, mark: Modifier = Modifier, joined: Boolean = false) {
+fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (Int) -> Unit, onSkip: () -> Unit, onHide: () -> Unit, onOptions: () -> Unit, mark: Modifier = Modifier, joined: Boolean = false) {
     val now = nowMillis()
     val left = ((kept[0] - now) / 1000).coerceAtLeast(0)
     var width by remember { mutableStateOf(0) }
@@ -216,6 +218,30 @@ internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (I
     val away = with(density) { 80.dp.toPx() }
     val track = MaterialTheme.colorScheme.primary
     val compact = androidx.compose.foundation.layout.PaddingValues(horizontal = Space.m, vertical = Space.xs)
+    // 2026-12-25: "+15" flies from its button into the clock and the digits roll up; −15 rolls them down. The rest itself changes on the tap.
+    // [was] is what the clock showed then, while it rolls; the places are the clock's and the button's middles, plain holders.
+    val flourish = flourishOn()
+    var was by remember { mutableStateOf<String?>(null) }
+    var less by remember { mutableStateOf(false) }
+    val rolled = remember { Animatable(1f) }
+    val flown = remember { Animatable(1f) }
+    val spots = remember { arrayOf(Offset.Zero, Offset.Zero) }
+    val base = remember { arrayOf(Offset.Zero) }
+    val turn = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    fun step(by: Int) {
+        if (flourish) {
+            turn[0]?.cancel()
+            was = was ?: clock(left); less = by < 0
+            turn[0] = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                try {
+                    rolled.snapTo(0f)
+                    if (by > 0) { flown.snapTo(0f); flown.animateTo(1f, Motion.fly()) }
+                    rolled.animateTo(1f, Motion.widen())
+                } finally { if (turn[0] === coroutineContext[kotlinx.coroutines.Job]) { was = null } }
+            }
+        }
+        onAdd(by)
+    }
     // B2 WO-5: over the number pad the bar is the pad's own top strip (full width, no gap, square below), not a second floating card.
     val shape = if (joined) clean.app.ui.theme.SheetTopShape else GlassWindowShape
     Box(
@@ -245,20 +271,39 @@ internal fun RestBar(kept: LongArray, next: NextSet?, motion: Boolean, onAdd: (I
                 .padding(start = Space.l, end = Space.s, top = Space.xs, bottom = Space.m),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Box(Modifier.weight(1f).onPlaced { spots[0] = it.positionInRoot() + Offset(0f, it.size.height / 2f) }, contentAlignment = Alignment.CenterStart) {
+                val rolling = was
                 Text(
-                    clock(left), Modifier.weight(1f).clickable(onClickLabel = "Rest options", onClick = onOptions).minTouch().wrapContentHeight(Alignment.CenterVertically)
+                    clock(left), Modifier.fillMaxWidth().graphicsLayer { alpha = if (rolling != null) 0f else 1f }.clickable(onClickLabel = "Rest options", onClick = onOptions).minTouch().wrapContentHeight(Alignment.CenterVertically)
                         .semantics { contentDescription = "Rest, ${clock(left)} left" },
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
                 )
+                if (rolling != null) RollOverlay(
+                    androidx.compose.ui.text.AnnotatedString(rolling), androidx.compose.ui.text.AnnotatedString(clock(left)), { rolled.value },
+                    MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.primary), FontWeight.Bold, down = less,
+                )
+                }
                 // B2 WO-6: each button 48 dp tall to the finger, and Skip no louder than the two that adjust, a gap away from +15 s.
                 val tall = Modifier.heightIn(min = 48.dp)
-                QuietButton("−15 s", { onAdd(-15) }, tall, contentPadding = compact)
-                QuietButton("+15 s", { onAdd(15) }, tall, contentPadding = compact)
+                QuietButton("−15 s", { step(-15) }, tall, contentPadding = compact)
+                QuietButton("+15 s", { step(15) }, tall.onPlaced { spots[1] = it.positionInRoot() + Offset(0f, it.size.height / 2f) }, contentPadding = compact)
                 Spacer(Modifier.width(Space.s))
                 QuietButton("Skip", onSkip, tall, contentPadding = compact)
             }
             if (next != null) Text(next.words(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+        val flying by remember { androidx.compose.runtime.derivedStateOf { flown.value < 1f } }
+        if (flying) Text(
+            "+15", Modifier.onPlaced { base[0] = it.parentLayoutCoordinates?.positionInRoot() ?: Offset.Zero }.graphicsLayer {
+                val p = flown.value
+                val from = spots[1] - base[0] + Offset(12.dp.toPx(), 0f)
+                val to = spots[0] - base[0]
+                translationX = from.x + (to.x - from.x) * p
+                translationY = from.y + (to.y - from.y) * p - size.height / 2f - 14.dp.toPx() * kotlin.math.sin(kotlin.math.PI.toFloat() * p)
+                alpha = ((1f - p) * 4f).coerceAtMost(1f)
+            },
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

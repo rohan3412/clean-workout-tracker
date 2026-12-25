@@ -100,11 +100,11 @@ fun rememberRoll(text: AnnotatedString): Roll {
  * a changed unit or word crosses over. Drawn over the text at rest (which is hidden meanwhile), so the layout never moves.
  *
  * Each character is a slice of the whole text laid out once, so it sits exactly where the text at rest puts it: letter spacing and kerning
- * included, and the last frame of the roll is the text at rest (Rohan's video, 2026-12-15: drawn one character at a time, the figures had gaps
+ * included. [down] rolls the other way (a figure made smaller). And the last frame of the roll is the text at rest (Rohan's video, 2026-12-15: drawn one character at a time, the figures had gaps
  * that closed with a jump after they had stopped; `RollLandsTest`).
  */
 @Composable
-fun RollOverlay(from: AnnotatedString, to: AnnotatedString, progress: () -> Float, style: TextStyle, fontWeight: FontWeight?, modifier: Modifier = Modifier) {
+fun RollOverlay(from: AnnotatedString, to: AnnotatedString, progress: () -> Float, style: TextStyle, fontWeight: FontWeight?, modifier: Modifier = Modifier, down: Boolean = false) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val shown = if (fontWeight != null) style.merge(TextStyle(fontWeight = fontWeight)) else style
     val color = shown.color.takeOrElse { androidx.compose.material3.LocalContentColor.current }
@@ -126,8 +126,8 @@ fun RollOverlay(from: AnnotatedString, to: AnnotatedString, progress: () -> Floa
                     continue
                 }
                 val digits = old?.isDigit() == true || new?.isDigit() == true
-                if (old != null) slice(was, i, color, 1f - p, 0f, if (digits) -size.height * p else 0f)
-                if (new != null) slice(now, i, color, p, 0f, if (digits) size.height * (1f - p) else 0f)
+                if (old != null) slice(was, i, color, 1f - p, 0f, if (digits) -size.height * p * (if (down) -1f else 1f) else 0f)
+                if (new != null) slice(now, i, color, p, 0f, if (digits) size.height * (1f - p) * (if (down) -1f else 1f) else 0f)
             }
         }
     })
